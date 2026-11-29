@@ -104,6 +104,7 @@ var customerLookups = map[string]lookupClass{
 	"cluster_runs.go:agentForProject":                               {lookupInternal, whyCluster},
 	"cost_api.go:collectIdentitySpend":                              {lookupGated, "sums spend per identity: fleet-wide only for user.manage, which the ceiling takes from everyone inside a customer, else the caller's own, which names no project"},
 	"customers_api.go:assignableProject":                            {lookupOperator, "POST /api/customers/assign, user.manage and customersManageable's hub administrator"},
+	"customer_admin_api.go:customerProjects":                        {lookupGated, "the projects the customer its route names owns, which customerGate checked first (scopeCustomer) and customerManagement admitted the caller to manage; names and paths only"},
 	"denials_api.go:executorOfTask":                                 {lookupGated, "the executor a task of the gate-authorized project ran on (scopeProject)"},
 	"dispatch_intent.go:reapDispatch":                               {lookupInternal, whyDispatch},
 	"executor.go:resolve":                                           {lookupInternal, whyDispatch},
@@ -271,6 +272,7 @@ var tenancyReaders = map[string]string{
 	"pkg/ui/customers.go:refuseShareAcrossCustomers":       "words a refusal more fully for a hub administrator",
 	"pkg/ui/executors_api.go:handleExecutorsList":          "skips the narrowing for a caller the boundary does not hold",
 	"pkg/ui/customers_api.go:customerForNewProject":        "which of a caller's customers a new project is for — a choice, not access",
+	"pkg/ui/invite_api.go:handleInvitationLookup":          "warns an invitee in no customer that joining one confines them — a warning, not access",
 	"pkg/ui/authz.go:tenancy":                              "a grant's standing: its token's owner, its subject, or the operator",
 	"pkg/ui/secrets_api.go:handleLeasesList":               "skips the filter for a caller the boundary does not hold",
 	"pkg/ui/executors_api.go:reachableExecutorViews":       "skips the filter for a caller the boundary does not hold",
@@ -308,6 +310,13 @@ var boundaryAsks = []struct{ file, fn, callee string }{
 	{"pkg/ui/executor_pools.go", "identityMayReadProject", "authz.CustomerAllows"},
 	{"pkg/ui/secrets_owner.go", "visibleGrants", "s.callerReachesGrantSubject"},
 	{"pkg/ui/customers_api.go", "customersManageable", "s.callerIsHubAdministrator"},
+	// A customer's own administration (Task 20523): a hub administrator, or
+	// the customer's own customer.admin, and a refusal for anybody joining a
+	// customer whose hub-wide administration it would end.
+	{"pkg/ui/customer_admin_api.go", "customerManagement", "s.callerAdministersCustomers"},
+	{"pkg/ui/customer_admin_api.go", "customerTeamAt", "hubteam.ManagedBy"},
+	{"pkg/ui/invite_api.go", "handleInvitationAccept", "s.refusalToJoin"},
+	{"pkg/ui/members_api.go", "shareableTeams", "s.projectCustomer"},
 }
 
 // customerFuncCalls maps "file:function" to the calls each function body makes, as

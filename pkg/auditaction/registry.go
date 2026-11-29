@@ -3307,7 +3307,20 @@ var registry = []Entry{
 		Read:      authz.PermAuditRead,
 		Note: "Removes the named membership only: somebody in the customer through its identity-provider or SCIM group stays in it " +
 			"until the group changes. Offboarding a person leaves their customer memberships in place, so that taking " +
-			"their access away never also releases them from their customer's boundary.",
+			"their access away never also releases them from their customer's boundary. `held` is true when a customer's " +
+			"administrator removed them: they stay held at the boundary, reaching nothing, until a hub administrator lets " +
+			"them go (`customer.member.release`).",
+	},
+	{
+		Action:    ActionCustomerMemberRelease,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator lets go a person a customer's administrator took off the customer.",
+		Payload:   customerPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "Until this row the person stood inside the customer boundary as if they still belonged to a customer, and " +
+			"reached nothing; from it they hold what the role policy gives people in no customer.",
 	},
 	{
 		Action:    ActionCustomerAssign,
@@ -3321,6 +3334,39 @@ var registry = []Entry{
 			"or the team's slug; `customer` and `previous_customer` the owner after and before, empty for none. " +
 			"An assignment that would leave a project paired with another customer's executor, pool, team or project is " +
 			"refused and writes no row.",
+	},
+	{
+		Action:    ActionCustomerInvitationCreate,
+		Home:      HomeControlPlane,
+		Entity:    "customer_invitation",
+		Trigger:   "A customer's administrator, or a hub administrator, invites a person into the customer by email.",
+		Payload:   customerInvitationPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`invitation` is the invitation's id; the token in its link is never recorded, and the hub keeps only its " +
+			"SHA-256. `superseded` lists the pending invitations to the same address this one replaced. `expires_at` " +
+			"is when the link stops working.",
+	},
+	{
+		Action:    ActionCustomerInvitationRevoke,
+		Home:      HomeControlPlane,
+		Entity:    "customer_invitation",
+		Trigger:   "An administrator withdraws a pending invitation.",
+		Payload:   customerInvitationPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "An invitation that was used cannot be withdrawn: the person it let in is taken off the customer instead.",
+	},
+	{
+		Action:    ActionCustomerInvitationAccept,
+		Home:      HomeControlPlane,
+		Entity:    "customer_invitation",
+		Trigger:   "The invited person signs in as the invited address and joins the customer.",
+		Payload:   customerInvitationPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "Committed with the membership it makes. `identity` is the person's member key, `role` the role they hold " +
+			"after it, and `previous_role` the one they held by name before, when they did. An invitation is used once.",
 	},
 
 	// ── audit ──────────────────────────────────────────────────────────────
@@ -3520,7 +3566,7 @@ var (
 	// on top of its own counts.
 	offboardPayload = []string{"identity", "identity_input", "subjects", "emails", "reason", "via"}
 
-	projectMemberPayload = []string{"project", "project_path", "identity", "team", "role", "previous_role", "reason", "via", "left"}
+	projectMemberPayload = []string{"project", "project_path", "identity", "team", "role", "previous_role", "reason", "via", "left", "customer"}
 
 	// projectReaderPayload is what every project.reader row carries.
 	projectReaderPayload = []string{"id", "project", "project_path", "reader", "reader_path", "reason", "via"}
@@ -3528,9 +3574,14 @@ var (
 	// projectMovePayload is what every project.move row carries.
 	projectMovePayload = []string{"move", "project", "project_path", "source", "target", "phase", "abandon_source",
 		"failed_phase", "error", "delivery", "captured_bytes"}
-	teamPayload = []string{"team", "name", "idp_group", "scim_group", "previous", "identity", "members", "shares", "via", "reason", "os_user"}
+	teamPayload = []string{"team", "name", "idp_group", "scim_group", "previous", "identity", "members", "shares", "customer", "via", "reason", "os_user"}
 
 	// customerPayload is what every customer row carries.
 	customerPayload = []string{"customer", "slug", "name", "status", "billing_contact", "idp_group", "scim_group", "previous",
-		"identity", "role", "previous_role", "kind", "resource", "previous_customer", "via", "reason", "os_user"}
+		"identity", "role", "previous_role", "held", "invitation", "kind", "resource", "previous_customer", "via", "reason", "os_user"}
+
+	// customerInvitationPayload is what every invitation row carries (Task
+	// 20523).
+	customerInvitationPayload = []string{"customer", "invitation", "email", "role", "expires_at", "superseded",
+		"identity", "previous_role", "via", "reason", "os_user"}
 )

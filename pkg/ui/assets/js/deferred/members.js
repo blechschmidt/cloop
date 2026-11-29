@@ -113,7 +113,7 @@
     // How a team row describes who is on the team.
     function teamMeta(t) {
       if (!t) return '';
-      if (t.builtin) return 'every signed-in identity';
+      if (t.builtin) return t.customer ? 'everyone in the customer' : 'every signed-in identity';
       const parts = [t.members === 1 ? '1 person by name' : t.members + ' people by name'];
       if (t.idp_group) parts.push('everyone in group ' + t.idp_group);
       if (t.scim_group) parts.push('everyone in provisioned group ' + t.scim_group);
@@ -128,6 +128,7 @@
     const VISIBILITY = {
       private: ['private', 'Only its owner, the hub’s administrators and the people and teams below can see it'],
       everyone: ['everyone', 'Every signed-in user of this hub can see it'],
+      customer: ['customer', 'Everyone in its customer can see it'],
       policy: ['role policy', 'Nobody owns it: the hub’s role mappings decide who can see it'],
     };
 

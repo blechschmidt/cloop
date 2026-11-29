@@ -367,7 +367,7 @@ func plainTeamError(err error) error {
 		return errors.New("there is no such team on this hub")
 	}
 	msg := err.Error()
-	for _, prefix := range []string{"team: ", "statedb: "} {
+	for _, prefix := range []string{"team: ", "statedb: ", "team limit reached: "} {
 		msg = strings.ReplaceAll(msg, prefix, "")
 	}
 	return errors.New(msg)

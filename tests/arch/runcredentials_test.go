@@ -154,6 +154,12 @@ var publicRoutes = map[string]runRoute{
 	"/api/device/approve": {class: refusedClass, handlers: []string{"handleDeviceApprove"}, why: behindAuth},
 	"/api/device/deny":    {class: refusedClass, handlers: []string{"handleDeviceDeny"}, why: behindAuth},
 	"/device":             {class: refusedClass, handlers: []string{"handleDevicePage"}, why: behindAuth},
+	// Joining a customer through an invitation (Task 20523): the page is a
+	// static document; the two requests it makes need a signed-in session,
+	// which a run credential never is.
+	"/invite":                 {class: refusedClass, handlers: []string{"handleInvitePage"}, why: staticBytes},
+	"/api/invitations/lookup": {class: refusedClass, handlers: []string{"handleInvitationLookup"}, why: behindAuth},
+	"/api/invitations/accept": {class: refusedClass, handlers: []string{"handleInvitationAccept"}, why: behindAuth},
 
 	"/":                     {class: refusedClass, handlers: []string{"handleDashboard"}, why: behindAuth},
 	"/assets/":              {class: refusedClass, handlers: []string{"handleAsset"}, why: staticBytes},
@@ -247,6 +253,7 @@ var beforeAuth = map[string]string{
 	"isPoolControllerEndpoint": "/api/pool-controller/",
 	"isPublicChart":            "/charts/cloop-executor-controller.tgz",
 	"isDeviceInstallScript":    "/install.sh/{enrollment}",
+	"isInvitePage":             "/invite",
 }
 
 // listeners classifies every function in pkg/ui that serves HTTP on a
@@ -281,6 +288,8 @@ var credentialShapes = map[string]string{
 	"cloop-enrollment-token":   "device: an edge device's single-use enrollment, at /api/executors/connect",
 	"cloop-enrollment-bundle":  "device: the bundle carrying an enrollment token",
 	"cloop-agent-credential":   "device: an enrolled agent's, at /api/executors/connect",
+	"cloop-customer-invitation": "person: the token in an invitation link, which only a signed-in session " +
+		"redeems (/api/invitations/accept); it authenticates nothing",
 }
 
 func TestEveryRouteARunCredentialReachesIsClassified(t *testing.T) {

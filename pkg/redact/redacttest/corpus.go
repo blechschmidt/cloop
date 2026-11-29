@@ -520,6 +520,13 @@ func positives(r *rand.Rand) []Positive {
 		Text:    "CLOOP_KNOWLEDGE_URL=https://hub.example.com/api/run/knowledge\nCLOOP_KNOWLEDGE_TOKEN=" + know,
 		Secrets: []string{know}, Keep: []string{"CLOOP_KNOWLEDGE_URL=https://hub.example.com/api/run/knowledge", "CLOOP_KNOWLEDGE_TOKEN="}})
 
+	// An invitation into a customer (Task 20523), as the link the
+	// administrator copied into an email carries it.
+	inv := "cloop_inv1_" + generated(r, b64url, 43)
+	add(Positive{Name: "cloop-customer-invitation/invite-link", Detector: "cloop-customer-invitation",
+		Text:    "Join Acme on cloop: https://hub.example.com/invite#" + inv + " (open for 7 days)",
+		Secrets: []string{inv}, Keep: []string{"Join Acme on cloop: https://hub.example.com/invite#", " (open for 7 days)"}})
+
 	return out
 }
 

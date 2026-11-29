@@ -138,7 +138,11 @@ func overlayMoving(statuses []multiui.ProjectStatus, moving map[string]multiui.M
 // refresh racing a move's step cannot leave a stale word behind, and the
 // index's TTL bounds how old it can be.
 func (s *Server) withMoving(statuses []multiui.ProjectStatus) []multiui.ProjectStatus {
-	out := append([]multiui.ProjectStatus(nil), statuses...)
+	// make, not append to nil: a caller who sees no project gets an empty
+	// list, which the dashboard reads as one, where append would hand it a
+	// nil that marshals as null and keeps its boot asking again (Task 20523).
+	out := make([]multiui.ProjectStatus, len(statuses))
+	copy(out, statuses)
 	overlayMoving(out, s.movingProjects())
 	return out
 }

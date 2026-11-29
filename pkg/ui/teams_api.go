@@ -328,6 +328,9 @@ func (s *Server) writeTeamError(w http.ResponseWriter, err error) {
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict, "a team with that slug already exists"))
 	case errors.Is(err, statedb.ErrTeamNotFound):
 		apierror.WriteError(w, apierror.New(apierror.CodeNotFound, "that team no longer exists on this hub"))
+	case errors.Is(err, statedb.ErrTeamLimit):
+		// A customer's teams, or the people on one, at their bound.
+		apierror.WriteError(w, apierror.New(apierror.CodeConflict, strings.ReplaceAll(msg, "team limit reached: ", "")))
 	case strings.HasPrefix(err.Error(), "team: ") && !strings.Contains(err.Error(), "statedb"):
 		// A refusal of the request itself: a bad slug, an unparseable
 		// identity, a field too long.

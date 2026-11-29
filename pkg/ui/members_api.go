@@ -45,6 +45,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/apierror"
 	"github.com/blechschmidt/cloop/pkg/auditaction"
 	"github.com/blechschmidt/cloop/pkg/authz"
+	"github.com/blechschmidt/cloop/pkg/customer"
 	"github.com/blechschmidt/cloop/pkg/hubteam"
 	"github.com/blechschmidt/cloop/pkg/jsonbody"
 	"github.com/blechschmidt/cloop/pkg/logger"
@@ -89,8 +90,12 @@ type teamRef struct {
 	Members   int    `json:"members"`
 	IdPGroup  string `json:"idp_group,omitempty"`
 	SCIMGroup string `json:"scim_group,omitempty"`
-	// Builtin marks Everyone, the team of every signed-in identity.
+	// Builtin marks Everyone, the team of every signed-in identity, and a
+	// customer's team of everyone in it (Task 20523).
 	Builtin bool `json:"builtin,omitempty"`
+	// Customer is the customer that owns the team, or whose people a
+	// built-in team is; "" for none.
+	Customer string `json:"customer,omitempty"`
 }
 
 // membersResponse is what GET returns.
@@ -105,8 +110,9 @@ type membersResponse struct {
 	// Visibility is "private" — its owner, the hub's administrators and the
 	// people and teams below — or "everyone" when it is shared with the
 	// built-in team of every signed-in identity, or nobody owns it on a hub
-	// without role mappings; "policy" for a project nobody owns on a hub with
-	// them, which the mappings decide.
+	// without role mappings; "customer" when it is shared with everyone in
+	// its customer (Task 20523); "policy" for a project nobody owns on a hub
+	// with them, which the mappings decide.
 	Visibility string `json:"visibility"`
 
 	// Teams are the teams the caller may share this project with, Everyone
@@ -199,39 +205,73 @@ func (s *Server) handleProjectMembers(w http.ResponseWriter, r *http.Request) {
 			v.Kind = "team"
 			ref := s.teamRefFor(slug)
 			v.Team = &ref
-			if ref.Builtin && project.Owner != "" {
+			switch {
+			case ref.Builtin && ref.Customer == "" && project.Owner != "":
 				resp.Visibility = "everyone"
+			case ref.Builtin && project.Owner != "" && resp.Visibility == "private":
+				resp.Visibility = "customer"
 			}
 		}
 		resp.Members = append(resp.Members, v)
 	}
 	if resp.CanShare {
-		resp.Teams = s.shareableTeams()
+		resp.Teams = s.shareableTeams(project.Path)
 	}
 	jsonOK(w, resp)
 }
 
 // teamRefFor describes the team slug for the Members card. A share naming a
 // team the store does not list — it cannot outlive its team, but a cache may
-// lag a deletion by a moment — is shown by its slug.
+// lag a deletion by a moment — is shown by its slug. A customer's team of
+// everyone in it is shown by the customer's name (Task 20523).
 func (s *Server) teamRefFor(slug string) teamRef {
+	if id, builtin := hubteam.CustomerOfBuiltin(slug); builtin {
+		label := id
+		if c, found := s.customerStore().Get(id); found {
+			label = c.Label()
+		}
+		t := hubteam.CustomerTeam(id, label)
+		return teamRef{Slug: t.Slug, Name: t.Name, Builtin: true, Customer: id}
+	}
 	t, ok := s.teamStore().Get(slug)
 	if !ok {
 		return teamRef{Slug: slug, Name: slug}
 	}
 	return teamRef{Slug: t.Slug, Name: t.Label(), Members: len(t.Members),
-		IdPGroup: t.IdPGroup, SCIMGroup: t.SCIMGroup, Builtin: t.Builtin()}
+		IdPGroup: t.IdPGroup, SCIMGroup: t.SCIMGroup, Builtin: t.Builtin(), Customer: s.teamCustomer(t.Slug)}
 }
 
-// shareableTeams lists every team a project can be shared with: Everyone,
-// then the hub's teams by slug.
-func (s *Server) shareableTeams() []teamRef {
-	out := []teamRef{s.teamRefFor(hubteam.Everyone)}
+// shareableTeams lists the teams the project at path can be shared with: for
+// a project no customer owns, Everyone and the teams no customer owns; for a
+// customer's project, everyone in that customer and the customer's own teams
+// (Task 20523). A customer's team is shared only with its customer's projects,
+// and another customer's is not even named.
+func (s *Server) shareableTeams(path string) []teamRef {
+	owner := s.projectCustomer(path)
+	builtin := hubteam.Everyone
+	if owner != "" {
+		builtin = owner
+	}
+	out := []teamRef{s.teamRefFor(builtin)}
 	for _, t := range s.teamStore().All() {
+		if s.teamCustomer(t.Slug) != owner {
+			continue
+		}
 		out = append(out, teamRef{Slug: t.Slug, Name: t.Label(), Members: len(t.Members),
-			IdPGroup: t.IdPGroup, SCIMGroup: t.SCIMGroup})
+			IdPGroup: t.IdPGroup, SCIMGroup: t.SCIMGroup, Customer: owner})
 	}
 	return out
+}
+
+// teamExists reports whether a share may name slug: a team the hub keeps, the
+// hub's Everyone, or the team of everyone in a customer that is not closed.
+func (s *Server) teamExists(slug string) bool {
+	if id, builtin := hubteam.CustomerOfBuiltin(slug); builtin {
+		c, found := s.customerStore().Get(id)
+		return found && c.ID == id && c.Status != customer.StatusClosed
+	}
+	_, ok := s.teamStore().Get(slug)
+	return ok
 }
 
 // handleProjectMemberAdd serves POST /api/projects/{idx}/members.
@@ -260,7 +300,7 @@ func (s *Server) handleProjectMemberAdd(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if slug, isTeam := hubteam.SlugOfShareKey(key); isTeam {
-		if _, exists := s.teamStore().Get(slug); !exists {
+		if !s.teamExists(slug) {
 			apierror.WriteError(w, apierror.New(apierror.CodeNotFound,
 				"there is no team "+slug+" on this hub — an administrator creates teams under Settings → Teams"))
 			return

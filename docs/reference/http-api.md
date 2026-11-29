@@ -93,11 +93,11 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-399 endpoints, by the permission each one requires:
+414 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `public` (no permission) | 77 |
+| `public` (no permission) | 80 |
 | `audit.read` | 5 |
 | `config.write` | 19 |
 | `executor.manage` | 50 |
@@ -116,8 +116,8 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `session.admin` | 2 |
 | `task.mutate` | 43 |
 | `token.admin` | 6 |
-| `user.manage` | 38 |
-| `view.prefs` | 4 |
+| `user.manage` | 36 |
+| `view.prefs` | 18 |
 
 | Method | Path | Permission | Scope |
 |--------|------|------------|-------|
@@ -182,10 +182,22 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/customers/{id}` | `view.prefs` | global |
 | PATCH | `/api/customers/{id}` | `user.manage` | global |
 | POST | `/api/customers/{id}/close` | `user.manage` | global |
-| POST | `/api/customers/{id}/members` | `user.manage` | global |
-| DELETE | `/api/customers/{id}/members` | `user.manage` | global |
+| GET | `/api/customers/{id}/invitations` | `view.prefs` | customer |
+| POST | `/api/customers/{id}/invitations` | `view.prefs` | customer |
+| DELETE | `/api/customers/{id}/invitations/{inv}` | `view.prefs` | customer |
+| GET | `/api/customers/{id}/members` | `view.prefs` | customer |
+| POST | `/api/customers/{id}/members` | `view.prefs` | customer |
+| DELETE | `/api/customers/{id}/members` | `view.prefs` | customer |
 | POST | `/api/customers/{id}/resume` | `user.manage` | global |
 | POST | `/api/customers/{id}/suspend` | `user.manage` | global |
+| GET | `/api/customers/{id}/teams` | `view.prefs` | customer |
+| POST | `/api/customers/{id}/teams` | `view.prefs` | customer |
+| PATCH | `/api/customers/{id}/teams/{slug}` | `view.prefs` | customer |
+| DELETE | `/api/customers/{id}/teams/{slug}` | `view.prefs` | customer |
+| POST | `/api/customers/{id}/teams/{slug}/members` | `view.prefs` | customer |
+| DELETE | `/api/customers/{id}/teams/{slug}/members` | `view.prefs` | customer |
+| POST | `/api/customers/{id}/teams/{slug}/projects` | `view.prefs` | customer |
+| DELETE | `/api/customers/{id}/teams/{slug}/projects` | `view.prefs` | customer |
 | GET | `/api/deps` | `project.read` | project |
 | POST | `/api/device/approve` | `public` | global |
 | POST | `/api/device/code` | `public` | global |
@@ -286,6 +298,8 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/instructions` | `project.read` | project |
 | POST | `/api/instructions` | `project.write` | project |
 | PUT | `/api/instructions` | `project.write` | project |
+| POST | `/api/invitations/accept` | `public` | global |
+| POST | `/api/invitations/lookup` | `public` | global |
 | GET | `/api/kb` | `project.read` | project |
 | POST | `/api/kb` | `task.mutate` | project |
 | GET | `/api/kb/search` | `project.read` | project |
@@ -496,6 +510,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/install.sh` | `executor.manage` | global |
 | HEAD | `/install.sh` | `executor.manage` | global |
 | GET | `/install.sh/{enrollment}` | `public` | global |
+| GET | `/invite` | `public` | global |
 | GET | `/manifest.webmanifest` | `public` | global |
 | GET | `/metrics` | `audit.read` | global |
 | GET | `/scim/v2/` *(subtree)* | `public` | global |

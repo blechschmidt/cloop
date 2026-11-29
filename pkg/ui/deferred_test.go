@@ -25,11 +25,18 @@ func TestDeferredScriptsAreOnDemand(t *testing.T) {
 		stem := strings.TrimSuffix(d.token, ".js")
 		meta := regexp.MustCompile(`<meta name="cloop-` + regexp.QuoteMeta(stem) + `-src" content="(/assets/` +
 			regexp.QuoteMeta(stem) + `\.[0-9a-f]{16}\.js)">`).FindStringSubmatch(set.page.contents)
-		if meta == nil {
-			t.Errorf("%s: the page names no cloop-%s-src <meta>", d.token, stem)
+		var url string
+		switch parent, nested := namedByDeferred(set, d.token); {
+		case meta != nil:
+			url = meta[1]
+		case parent != "":
+			// A sub-panel only another deferred script loads (Task 20523):
+			// that script carries its URL, and the page nothing.
+			url = nested
+		default:
+			t.Errorf("%s: the page names no cloop-%s-src <meta>, and no deferred script carries its URL", d.token, stem)
 			continue
 		}
-		url := meta[1]
 		a := set.byPath[url]
 		if a == nil {
 			t.Errorf("%s: %s, which the <meta> names, is not served", d.token, url)
@@ -51,6 +58,41 @@ func TestDeferredScriptsAreOnDemand(t *testing.T) {
 		if !strings.HasPrefix(strings.TrimSpace(stripLeadingComments(set.deferred[d.token].raw)), "(function () {") {
 			t.Errorf("%s is not wrapped in an IIFE, so its helpers would be globals", d.path)
 		}
+	}
+}
+
+// namedByDeferred returns the deferred script that carries token's URL —
+// its {{asset:…}} placeholder filled in by buildAssets — and the URL, or "".
+func namedByDeferred(set *assetSet, token string) (string, string) {
+	stem := strings.TrimSuffix(token, ".js")
+	re := regexp.MustCompile(`/assets/` + regexp.QuoteMeta(stem) + `\.[0-9a-f]{16}\.js`)
+	for _, d := range deferredScripts {
+		if d.token == token {
+			continue
+		}
+		if url := re.FindString(set.deferred[d.token].served); url != "" {
+			return d.token, url
+		}
+	}
+	return "", ""
+}
+
+// TestADeferredScriptNamesAnotherByItsServedURL pins the arrangement that
+// lets a sub-panel skip the page's <meta> (Task 20523): every {{asset:…}} in
+// a deferred script is filled in, with the URL the named script is served at.
+func TestADeferredScriptNamesAnotherByItsServedURL(t *testing.T) {
+	set := loadAssets()
+	for _, d := range deferredScripts {
+		if strings.Contains(set.deferred[d.token].served, "{{asset:") {
+			t.Errorf("%s still carries an {{asset:…}} placeholder: it names a script queued after it, or none", d.path)
+		}
+	}
+	parent, url := namedByDeferred(set, "customers.js")
+	if parent != "settings.js" || set.byPath[url] == nil || set.byPath[url].contents != set.deferred["customers.js"].served {
+		t.Fatalf("settings.js should carry the URL customers.js is served at: parent %q, url %q", parent, url)
+	}
+	if strings.Contains(set.page.contents, "cloop-customers-src") {
+		t.Fatal("the page names customers.js: a first paint pays for a sub-panel of Settings")
 	}
 }
 

@@ -690,9 +690,16 @@ func (s *Server) filterStatusesForRecipient(user *oidcauth.Identity, tok *apitok
 	// re-derives the stats because Aggregate discounts hidden projects.
 	marked, changed := markHiddenFor(viewerKeyFor(user), entries, statuses)
 	if !changed {
-		return statuses, stats
+		marked = statuses
+	} else {
+		stats = multiui.Aggregate(marked)
 	}
-	return marked, multiui.Aggregate(marked)
+	// Never nil: a recipient who sees no project is sent an empty list, not a
+	// null the dashboard cannot read as one (Task 20523).
+	if marked == nil {
+		marked = []multiui.ProjectStatus{}
+	}
+	return marked, stats
 }
 
 // markHiddenFor returns statuses with Hidden stamped for the projects viewer

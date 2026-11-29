@@ -131,6 +131,17 @@ type Customer struct {
 	ClosedAt        time.Time `json:"closed_at,omitzero"`
 	// Members are the people added by name, ordered by identity.
 	Members []Member `json:"members"`
+	// Held are the people its administrators took off it (Task 20523),
+	// ordered by identity: until a hub administrator lets them go they stand
+	// inside the customer boundary and reach nothing.
+	Held []Departure `json:"held,omitempty"`
+}
+
+// Departure is somebody a customer's administrator took off the customer.
+type Departure struct {
+	IdentityKey string    `json:"identity"`
+	DepartedAt  time.Time `json:"departed_at"`
+	DepartedBy  string    `json:"departed_by,omitempty"`
 }
 
 // Active reports whether the customer is active.
@@ -212,6 +223,9 @@ type snapshot struct {
 	// linked lists the customers that follow a group.
 	linked []int
 	scim   bool
+	// held are the people a customer's administrator took off a customer:
+	// confined, acting in no customer, until a hub administrator lets them go.
+	held map[string]bool
 	// own is who owns what; empty on a hub with no customers.
 	own statedb.CustomerOwnership
 }
@@ -346,10 +360,14 @@ func (s *Store) load() (*snapshot, error) {
 		return nil, fmt.Errorf("customer: load customers: %w", err)
 	}
 	var members []statedb.CustomerMemberRow
+	var departures []statedb.CustomerDepartureRow
 	own := statedb.CustomerOwnership{}
 	if len(rows) > 0 {
 		if members, err = s.db.ListCustomerMembers(); err != nil {
 			return nil, fmt.Errorf("customer: load customer members: %w", err)
+		}
+		if departures, err = s.db.ListCustomerDepartures(); err != nil {
+			return nil, fmt.Errorf("customer: load the people held at the boundary: %w", err)
 		}
 		if own, err = s.db.CustomerOwnershipAll(); err != nil {
 			return nil, fmt.Errorf("customer: load what customers own: %w", err)
@@ -359,13 +377,24 @@ func (s *Store) load() (*snapshot, error) {
 	for _, m := range members {
 		byCustomer[m.CustomerID] = append(byCustomer[m.CustomerID], m)
 	}
+	heldBy := make(map[string][]Departure, len(rows))
+	for _, d := range departures {
+		key := projectmember.NormalizeKey(d.IdentityKey)
+		if key == "" {
+			continue
+		}
+		heldBy[d.CustomerID] = append(heldBy[d.CustomerID], Departure{IdentityKey: key, DepartedAt: d.DepartedAt, DepartedBy: d.DepartedBy})
+	}
 	customers := make([]Customer, 0, len(rows))
 	for _, row := range rows {
 		if !strings.HasPrefix(row.ID, IDPrefix) {
 			s.report(fmt.Errorf("customer: skipping customer %q: not a customer id", row.ID))
 			continue
 		}
-		customers = append(customers, fromRow(row, byCustomer[row.ID]))
+		c := fromRow(row, byCustomer[row.ID])
+		c.Held = heldBy[row.ID]
+		sort.Slice(c.Held, func(i, j int) bool { return c.Held[i].IdentityKey < c.Held[j].IdentityKey })
+		customers = append(customers, c)
 	}
 	return newSnapshot(customers, own, s.now()), nil
 }
@@ -373,9 +402,12 @@ func (s *Store) load() (*snapshot, error) {
 func newSnapshot(customers []Customer, own statedb.CustomerOwnership, at time.Time) *snapshot {
 	sort.Slice(customers, func(i, j int) bool { return customers[i].Slug < customers[j].Slug })
 	snap := &snapshot{at: at, customers: customers, byID: make(map[string]int, len(customers)),
-		bySlug: make(map[string]int, len(customers)), byKey: map[string][]Membership{}, own: own}
+		bySlug: make(map[string]int, len(customers)), byKey: map[string][]Membership{}, own: own, held: map[string]bool{}}
 	for i, c := range customers {
 		snap.byID[c.ID], snap.bySlug[c.Slug] = i, i
+		for _, d := range c.Held {
+			snap.held[d.IdentityKey] = true
+		}
 		for _, m := range c.Members {
 			snap.byKey[m.IdentityKey] = append(snap.byKey[m.IdentityKey],
 				Membership{CustomerID: c.ID, Slug: c.Slug, Status: c.Status, Role: m.Role, Via: "name"})
@@ -431,6 +463,9 @@ func diff(old, next *snapshot) Change {
 		b.WriteString(c.Status + "\x00" + c.IdPGroup + "\x00" + c.SCIMGroup + "\x00")
 		for _, m := range c.Members {
 			b.WriteString(m.IdentityKey + "=" + m.Role + "\x00")
+		}
+		for _, d := range c.Held {
+			b.WriteString("held:" + d.IdentityKey + "\x00")
 		}
 		return b.String()
 	}
@@ -571,6 +606,12 @@ func (s *Store) TenancyOf(f Facts, operator bool) authz.Tenancy {
 	}
 	ms := s.MembershipsOf(f)
 	if len(ms) == 0 {
+		// Taken off a customer by its administrator (Task 20523): held at the
+		// boundary, acting in no customer, until a hub administrator lets
+		// them go — never handed what the role policy gives people in none.
+		if key := projectmember.NormalizeKey(f.Key); key != "" && s.current().held[key] {
+			t.Confined, t.Customers = true, map[string]bool{}
+		}
 		return t
 	}
 	t.Confined = true
@@ -837,7 +878,62 @@ func (s *Store) afterWrite() {
 
 func cloneCustomer(c Customer) Customer {
 	c.Members = append([]Member{}, c.Members...)
+	if c.Held != nil {
+		c.Held = append([]Departure{}, c.Held...)
+	}
 	return c
+}
+
+// Held reports whether the person with member key is held at the boundary:
+// taken off a customer by its administrator and not let go since.
+func (s *Store) Held(key string) bool {
+	if s == nil {
+		return false
+	}
+	key = projectmember.NormalizeKey(key)
+	return key != "" && s.current().held[key]
+}
+
+// Depart takes a person off a customer as one of its administrators does
+// (Task 20523): their named membership goes, and they are held at the
+// boundary — confined, reaching nothing — until a hub administrator lets them
+// go, so the removal cannot hand them what the role policy gives people in no
+// customer. A person not named on it is refused with an error wrapping
+// ErrMemberNotFound. In force in this process when it returns.
+func (s *Store) Depart(idOrSlug, identityKey, by string, audit Audit) (Member, error) {
+	c, ok := s.Get(idOrSlug)
+	if !ok {
+		return Member{}, fmt.Errorf("customer: %w: %s", ErrNotFound, idOrSlug)
+	}
+	key := projectmember.NormalizeKey(identityKey)
+	if key == "" {
+		return Member{}, errors.New("customer: an identity is required")
+	}
+	row, err := s.db.DepartCustomerMember(c.ID, key, strings.TrimSpace(by), s.now(), audit)
+	if err != nil {
+		return Member{}, fmt.Errorf("customer: take %s off %s: %w", key, c.Slug, err)
+	}
+	s.afterWrite()
+	return Member{IdentityKey: row.IdentityKey, Role: row.Role, AddedAt: row.AddedAt, AddedBy: row.AddedBy}, nil
+}
+
+// Release lets go somebody a customer's administrator took off the customer,
+// reporting whether they were held there. A hub administrator's decision.
+func (s *Store) Release(idOrSlug, identityKey string, audit Audit) (bool, error) {
+	c, ok := s.Get(idOrSlug)
+	if !ok {
+		return false, fmt.Errorf("customer: %w: %s", ErrNotFound, idOrSlug)
+	}
+	key := projectmember.NormalizeKey(identityKey)
+	if key == "" {
+		return false, errors.New("customer: an identity is required")
+	}
+	row, err := s.db.ReleaseCustomerDeparture(c.ID, key, audit)
+	if err != nil {
+		return false, fmt.Errorf("customer: let %s go from %s: %w", key, c.Slug, err)
+	}
+	s.afterWrite()
+	return row != nil, nil
 }
 
 // ── names ────────────────────────────────────────────────────────────────────

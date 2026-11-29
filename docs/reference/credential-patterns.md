@@ -60,6 +60,7 @@ value that ends that way (`GITHUB_TOKEN=ghp_xxxx…`) or is a template
 | `cloop-kube-guard-session` | cloop Kubernetes monitor session token | `cloop_kube1_<id>.<secret>`, the bearer token a sandbox's kubectl presents to the hub's Kubernetes access monitor (Task 20454). Tokens minted before that task are a bare `<id>.<secret>`, which has no shape. |
 | `cloop-egress-session` | cloop egress proxy session password | `cloop_egress1_<64 hex>`, the password in the HTTPS_PROXY a sandbox reaches the Internet through (Task 20454). Passwords minted before that task are bare hex, which has no shape. |
 | `cloop-knowledge-session` | cloop run knowledge session token | `cloop_know1_<id>.<secret>`, the bearer token a run presents to the hub's run-scoped knowledge search (Task 20472). |
+| `cloop-customer-invitation` | cloop customer invitation token | `cloop_inv1_<43 base64url>`, the single-use token in the link a customer's administrator sends to invite somebody into the customer (Task 20523). The hub keeps only its SHA-256. |
 | `cloop-enrollment-token` | cloop executor enrollment token | `clet1.<id>.<secret>.<mac>`, the single-use token an edge device enrolls with. |
 | `cloop-runner-token` | cloop executor pool runner token | `clrt1.<id>.<secret>.<mac>`, the single-use token an executor pool's ephemeral runner enrolls with (Task 20482). |
 | `cloop-runner-credential` | cloop executor pool runner credential | `clrc1.<agent>.<secret>.<mac>`, the credential an executor pool's ephemeral runner reconnects with during its one run (Task 20482). |

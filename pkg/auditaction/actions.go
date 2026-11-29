@@ -926,6 +926,20 @@ const (
 	// ActionCustomerAssign records a project, executor, executor pool or team
 	// moved to a customer, or off one.
 	ActionCustomerAssign Action = "customer.assign"
+	// ActionCustomerMemberRelease records a hub administrator letting go a
+	// person a customer's administrator had taken off the customer, who was
+	// held at the boundary until then (Task 20523).
+	ActionCustomerMemberRelease Action = "customer.member.release"
+	// ActionCustomerInvitationCreate records a customer's administrator, or a
+	// hub administrator, inviting a person into the customer by email (Task
+	// 20523).
+	ActionCustomerInvitationCreate Action = "customer.invitation.create"
+	// ActionCustomerInvitationRevoke records an invitation withdrawn before it
+	// was used.
+	ActionCustomerInvitationRevoke Action = "customer.invitation.revoke"
+	// ActionCustomerInvitationAccept records the invited person signing in
+	// and joining the customer through the invitation.
+	ActionCustomerInvitationAccept Action = "customer.invitation.accept"
 
 	// ── audit ──────────────────────────────────────────────────────────────
 

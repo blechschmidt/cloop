@@ -50,7 +50,7 @@ the other.
 
 ## Who may read these
 
-Reading all 283 of the actions below requires the `audit.read` permission, held by `admin`.
+Reading all 287 of the actions below requires the `audit.read` permission, held by `admin`.
 
 The trail is one table behind one pair of admin-only endpoints, so the
 permission does not vary by action today. It is recorded per action anyway,
@@ -76,7 +76,7 @@ whichever one happened to be opened.
 
 | Home | Meaning | Actions |
 | --- | --- | --- |
-| `control-plane` | the hub's own state.db | 249 |
+| `control-plane` | the hub's own state.db | 253 |
 | `project` | the project's .cloop/state.db | 30 |
 | `either` | whichever chain the decision was scoped to | 4 |
 
@@ -88,10 +88,10 @@ Everything else is recorded in the hub's own state.db.
 
 ## Actions by family
 
-283 actions in 56 families. Every action is listed: this section is the whole
+287 actions in 56 families. Every action is listed: this section is the whole
 vocabulary of the `event_type` column.
 
-[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (4) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (17) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`team.*`](#team) (5) · [`customer.*`](#customer) (8) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
+[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (4) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (17) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`team.*`](#team) (5) · [`customer.*`](#customer) (12) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
 
 ### task.*
 
@@ -1144,7 +1144,7 @@ Payload keys:
 | `project.member.leave` | `project_member` | control-plane | beta | A member removes themselves from a project. |
 | `project.member.revoke` | `project_member` | control-plane | beta | A member is removed from a project, or the project itself is removed from the hub. |
 
-Payload keys, on every action above: `project`, `project_path`, `identity`, `team`, `role`, `previous_role`, `reason`, `via`, `left`
+Payload keys, on every action above: `project`, `project_path`, `identity`, `team`, `role`, `previous_role`, `reason`, `via`, `left`, `customer`
 
 - `project.member.change` — `previous_role` is the role replaced; a change in either direction is recorded.
 - `project.member.grant` — `via` is "api" or "cli". A membership only adds access: the hub unions its role with whatever the identity already holds.
@@ -1173,7 +1173,7 @@ Payload keys, on every action above: `id`, `project`, `project_path`, `reader`, 
 | `team.member.remove` | `team` | control-plane | beta | An administrator takes a person off a team. |
 | `team.update` | `team` | control-plane | beta | An administrator renames a team, or changes the groups it follows. |
 
-Payload keys, on every action above: `team`, `name`, `idp_group`, `scim_group`, `previous`, `identity`, `members`, `shares`, `via`, `reason`, `os_user`
+Payload keys, on every action above: `team`, `name`, `idp_group`, `scim_group`, `previous`, `identity`, `members`, `shares`, `customer`, `via`, `reason`, `os_user`
 
 - `team.create` — `via` is "api" or "cli". `idp_group` and `scim_group` name the groups whose members are on the team without being added by name.
 - `team.delete` — `members` lists the people it named and `shares` counts the projects it was shared with. Each of those shares is removed in the same commit and recorded as its own project.member.revoke, with `reason` saying the team was deleted.
@@ -1187,19 +1187,40 @@ Payload keys, on every action above: `team`, `name`, `idp_group`, `scim_group`, 
 | `customer.assign` | `customer` | control-plane | beta | A project, executor, executor pool or team is moved to a customer or off one, or a project is created for one. |
 | `customer.close` | `customer` | control-plane | beta | A hub administrator closes a customer. |
 | `customer.create` | `customer` | control-plane | beta | A hub administrator creates a customer account. |
+| `customer.invitation.accept` | `customer_invitation` | control-plane | beta | The invited person signs in as the invited address and joins the customer. |
+| `customer.invitation.create` | `customer_invitation` | control-plane | beta | A customer's administrator, or a hub administrator, invites a person into the customer by email. |
+| `customer.invitation.revoke` | `customer_invitation` | control-plane | beta | An administrator withdraws a pending invitation. |
 | `customer.member.add` | `customer` | control-plane | beta | A hub administrator adds a person to a customer by name, or changes their role on it. |
+| `customer.member.release` | `customer` | control-plane | beta | A hub administrator lets go a person a customer's administrator took off the customer. |
 | `customer.member.remove` | `customer` | control-plane | beta | A hub administrator takes a person off a customer. |
 | `customer.resume` | `customer` | control-plane | beta | A hub administrator resumes a suspended customer. |
 | `customer.suspend` | `customer` | control-plane | beta | A hub administrator suspends a customer. |
 | `customer.update` | `customer` | control-plane | beta | A hub administrator renames a customer, changes its billing contact, or changes the groups it follows. |
 
-Payload keys, on every action above: `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
+Payload keys:
+
+- `customer.assign` — `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `held`, `invitation`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
+- `customer.close` — `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `held`, `invitation`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
+- `customer.create` — `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `held`, `invitation`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
+- `customer.invitation.accept` — `customer`, `invitation`, `email`, `role`, `expires_at`, `superseded`, `identity`, `previous_role`, `via`, `reason`, `os_user`
+- `customer.invitation.create` — `customer`, `invitation`, `email`, `role`, `expires_at`, `superseded`, `identity`, `previous_role`, `via`, `reason`, `os_user`
+- `customer.invitation.revoke` — `customer`, `invitation`, `email`, `role`, `expires_at`, `superseded`, `identity`, `previous_role`, `via`, `reason`, `os_user`
+- `customer.member.add` — `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `held`, `invitation`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
+- `customer.member.release` — `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `held`, `invitation`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
+- `customer.member.remove` — `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `held`, `invitation`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
+- `customer.resume` — `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `held`, `invitation`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
+- `customer.suspend` — `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `held`, `invitation`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
+- `customer.update` — `customer`, `slug`, `name`, `status`, `billing_contact`, `idp_group`, `scim_group`, `previous`, `identity`, `role`, `previous_role`, `held`, `invitation`, `kind`, `resource`, `previous_customer`, `via`, `reason`, `os_user`
 
 - `customer.assign` — `kind` is project, executor, pool or team; `resource` the project's hub path, the executor's or pool's id, or the team's slug; `customer` and `previous_customer` the owner after and before, empty for none. An assignment that would leave a project paired with another customer's executor, pool, team or project is refused and writes no row.
 - `customer.close` — A closed customer is never reopened. What it owns stays its own, out of everybody's reach but the hub administrators', until they assign it elsewhere.
 - `customer.create` — `via` is "api" or "cli". `idp_group` and `scim_group` name the groups whose members belong to the customer without being added by name. The first customer turns the customer boundary on for the whole hub.
+- `customer.invitation.accept` — Committed with the membership it makes. `identity` is the person's member key, `role` the role they hold after it, and `previous_role` the one they held by name before, when they did. An invitation is used once.
+- `customer.invitation.create` — `invitation` is the invitation's id; the token in its link is never recorded, and the hub keeps only its SHA-256. `superseded` lists the pending invitations to the same address this one replaced. `expires_at` is when the link stops working.
+- `customer.invitation.revoke` — An invitation that was used cannot be withdrawn: the person it let in is taken off the customer instead.
 - `customer.member.add` — `role` is customer.admin or customer.member; `previous_role` is set when a role changed.
-- `customer.member.remove` — Removes the named membership only: somebody in the customer through its identity-provider or SCIM group stays in it until the group changes. Offboarding a person leaves their customer memberships in place, so that taking their access away never also releases them from their customer's boundary.
+- `customer.member.release` — Until this row the person stood inside the customer boundary as if they still belonged to a customer, and reached nothing; from it they hold what the role policy gives people in no customer.
+- `customer.member.remove` — Removes the named membership only: somebody in the customer through its identity-provider or SCIM group stays in it until the group changes. Offboarding a person leaves their customer memberships in place, so that taking their access away never also releases them from their customer's boundary. `held` is true when a customer's administrator removed them: they stay held at the boundary, reaching nothing, until a hub administrator lets them go (`customer.member.release`).
 - `customer.suspend` — From this row on the customer's projects start no new run, and its people's open streams and sandbox terminals into what it owns are closed. `reason` is the administrator's.
 - `customer.update` — `previous` holds the fields as they were. Relinking a group changes who belongs to the customer.
 

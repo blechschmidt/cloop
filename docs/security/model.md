@@ -4020,9 +4020,10 @@ See `TestCustomerBoundaryCapsHubWideAuthority`, `TestCustomerCeiling`,
 shared with a team, or on another project's readers list pairs two owners. A
 customer's executor or pool runs that customer's projects alone, not another
 customer's and not the operator's own; one no customer owns runs anybody's,
-which is how the hub's administrators lend shared capacity. A team or a
-readers-list entry may pair a customer's project with something no customer
-owns, never with another customer's. The write that makes a pairing and the
+which is how the hub's administrators lend shared capacity. A team follows the
+same rule: a customer's team is shared with that customer's projects alone, and
+one no customer owns with anybody's. A readers-list entry may pair a customer's
+project with a project no customer owns, never with another customer's. The write that makes a pairing and the
 assignment that changes an owner each check this inside their own transaction,
 and the refusal names every pairing it found
 (`TestPairingsNeverJoinTwoCustomers`,
@@ -4058,12 +4059,111 @@ role hub-wide. Offboarding a person leaves their
 customer memberships in place, so that taking their access away never also
 releases them from their customer's boundary.
 
-**Only the hub's administrators keep customers.** Creating, changing,
-suspending, resuming and closing a customer, its named people, and assigning a
-project, executor, pool or team to it need `user.manage`, a recent sign-in on a
-hub with single sign-on, and a hub administrator behind them: `/api/customers`
-or `cloop customer`. A hub without a role policy gives everyone in no customer
-`user.manage`, which is why the routes also ask for a hub administrator.
+**Only the hub's administrators create and assign customers.** Creating,
+changing, suspending, resuming and closing a customer, adding a person to it by
+name, and assigning a project, executor, pool or team to it need `user.manage`,
+a recent sign-in on a hub with single sign-on, and a hub administrator behind
+them: `/api/customers` or `cloop customer`. A hub without a role policy gives
+everyone in no customer `user.manage`, which is why the routes also ask for a
+hub administrator.
+
+**A customer's administrators keep its people, teams and invitations.** A
+person named in a customer at `customer.admin` manages that customer, and only
+that one, while it is active: from Settings → Customer, from
+`/api/customers/{id}/members`, `/teams` and `/invitations`, or with
+`cloop customer member` and `cloop customer team` at the hub host. They change
+the role of people in it by name and take people off it, invite people, create,
+rename and delete its teams, put its people on them, and share its projects with
+its teams or with everyone in it. Each change asks for a recent sign-in on a hub
+with single sign-on and comes from the person's own session, not an API token.
+The customer's members are refused, and another customer's people and people in
+no customer find no such customer
+(`TestCustomerAdministrationPermissionMatrix`). Nothing here gives a customer's
+administrator anything outside their customer: the routes check the customer
+they name, and the customer ceiling still caps everything else, so the hub's
+teams, audit trail and customer routes stay out of their reach. The hub's
+administrators keep every customer the same way. A customer's administrator may
+share any of the customer's projects with its teams, at any role and with a team
+they are on themselves: they administer the customer's projects, and each share
+is audited as a `project.member.*` row naming the customer.
+
+**Taking somebody off a customer releases nobody.** When a customer's
+administrator removes a person, the person is held at the boundary: they stand
+as if they still belonged to a customer and reach nothing, until a hub
+administrator lets them go (`cloop customer member remove`, or the same removal
+from the dashboard) and they get what the role policy gives people in no
+customer. Without the hold, a removal would hand the person that policy, and a
+customer's administrator with a second account could remove themselves into it;
+on a hub that maps a customer's people to a hub-wide role, that is the hub
+(`TestARemovalCannotReleaseAnybodyFromTheBoundary`,
+`TestARemovedPersonIsHeldUntilLetGo`). A removal by a hub administrator lets the
+person go at once, recorded as
+[`customer.member.release`](../reference/audit-events.md#customer) when they were
+held.
+
+**Belonging to a customer is enough to sign in.** A person in an active
+customer can use the dashboard even where the role policy names them nowhere,
+so somebody an invitation just let in, on a hub whose default role is `none`,
+can open it, see what was shared with them and, as the customer's
+administrator, keep the customer. What belonging gives is `view.prefs` outside
+any one project, the permission the customer's own pages ask for, and nothing
+else: no read of the hub's settings, rate limits or fleet comes with it. What
+they see of projects comes from what is shared with them
+(`TestACustomersAdministratorNeedsNoRoleMapping`). Somebody held at the boundary
+gets nothing.
+
+**People join a customer by invitation.** A customer's administrator cannot add
+a person by name. Belonging to a customer holds a person inside it, so naming
+somebody could shut a hub administrator, or another customer's person, out of
+what they reach today. They invite an email address instead. The hub mints a
+random token, shows its link once and keeps only the token's SHA-256
+(`TestInvitationTokensAreKeptAsAHashOnly`). The person opens the link, signs in
+through the identity provider and presses Join. Only an identity whose email is
+the invited address can use the link, the hub trusting the provider's email
+claim as it does for owners and administrators. An invitation works once,
+expires after 7 days unless its sender chose otherwise (30 days at most), can be
+withdrawn, is replaced by a newer invitation to the same address, and is never
+accepted into a customer that is suspended or closed
+(`TestAnInvitationIsAcceptedOnceByItsAddress`,
+`TestCustomerInvitationIsUsedOnceByItsAddress`). An invitation a customer's
+administrator sent works only while they still administer the customer, so
+removing or demoting them voids what they sent
+(`TestAnInvitationDiesWithItsSendersStanding`). The token travels in the link's
+fragment, which browsers never send to a server, and the invitation page takes it
+out of the address bar before doing anything else. Somebody who administers the
+hub through its role policy cannot accept an invitation, because joining would
+end that (`TestAnInvitationCannotEndAHubAdministratorsStanding`). Invitations are
+recorded as [`customer.invitation.create`](../reference/audit-events.md#customer),
+[`customer.invitation.revoke`](../reference/audit-events.md#customer) and
+[`customer.invitation.accept`](../reference/audit-events.md#customer).
+
+**A customer's teams stay inside it.** A team made for a customer belongs to it
+from its first commit and is named inside the customer's part of the hub's team
+names (`acme.payments` for customer `acme`), so its administrators cannot take a
+name another tenant wants or learn which names others use. The name after the
+prefix has no dot: customer slugs may, and without the rule acme's
+administrator could name teams inside the part that belongs to a customer
+called `acme.eu` (`TestACustomersTeamNamesHaveNoDotOfTheirOwn`). Only the customer's
+own people are on its teams, whoever is named on them and whatever group they
+follow (`TestACustomersTeamHoldsItsOwnPeopleAlone`), and a team is shared only
+with its customer's own projects: storage refuses a customer's team on any other
+project, and refuses moving a project off its customer, or a team onto one,
+while that would leave such a share
+(`TestACustomersTeamIsSharedWithItsOwnProjectsAlone`). A project's Members card
+offers a customer's project that customer's teams alone
+(`TestTheMembersCardOffersOnlyTheProjectsOwnCustomersTeams`). A team is read from
+its rows before a customer's administrator changes it, so a team a hub
+administrator has just moved is not theirs to change, and a rename does not
+write back a description somebody has just changed elsewhere
+(`TestATeamsOwnerIsReadFreshBeforeACustomerAdministratorChangesIt`). A customer
+keeps at most 100 teams of up to 500 people by name, counted in the
+transaction that would pass either (`TestACustomersTeamsAreBoundedInStorage`),
+and only a hub administrator links a team to a provisioned (SCIM) group. Each customer has a
+built-in team of everyone in it, whose slug is the customer's id; no team can be
+created under such a slug (`TestCustomerTeamsAndTheBuiltinTeamOfEveryoneInACustomer`).
+Every change goes through the store that keeps it, so taking a person off the
+customer, or off a team, closes their open streams into what they lost before the
+request returns (`TestRemovingACustomerMemberClosesTheirStreamAtOnce`).
 
 **Suspending a customer stops it.** Its projects start no new run, by any path:
 a person's Start, an automatic resume, a failover or a pool's queue

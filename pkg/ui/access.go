@@ -54,6 +54,7 @@ import (
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/authz"
+	"github.com/blechschmidt/cloop/pkg/customer"
 	"github.com/blechschmidt/cloop/pkg/hubteam"
 	"github.com/blechschmidt/cloop/pkg/logger"
 	"github.com/blechschmidt/cloop/pkg/multiui"
@@ -213,8 +214,16 @@ func (s *Server) teamsOf(sub *authz.Subject) map[string]bool {
 	}
 	store := s.teamStore()
 	f := hubteam.Facts{Key: key, Groups: sub.Groups}
-	if store.NeedsDirectory() {
+	if store.NeedsDirectory() || s.customerStore().NeedsDirectory() {
 		f.SCIMGroups = s.Authz.DirectoryGroups(sub)
+	}
+	// Everyone in a customer is on its built-in team (Task 20523), in any
+	// status: whether a suspended customer's projects are reached at all is
+	// the boundary's to decide, in viewerSees and grant.decide.
+	if cs := s.customerStore(); cs.Any() {
+		for _, m := range cs.MembershipsOf(customer.Facts{Key: key, Groups: sub.Groups, SCIMGroups: f.SCIMGroups}) {
+			f.Customers = append(f.Customers, m.CustomerID)
+		}
 	}
 	return store.TeamsOf(f)
 }

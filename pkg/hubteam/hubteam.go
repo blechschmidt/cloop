@@ -28,13 +28,22 @@
 // its member and no row: sharing a project with it is how a project is opened
 // to the whole hub.
 //
+// Every customer (pkg/customer) has a built-in team too (Task 20523): everyone
+// in that customer, its slug the customer's own id ("cus_…"), with no row.
+// Sharing one of the customer's projects with it opens the project to the
+// whole customer and to nobody else. Facts.Customers says which customers a
+// person belongs to; no team may be created under such a slug.
+//
 // # Who keeps the list
 //
-// The hub's administrators (user.manage). Whoever decides who is on a team
+// A team no customer owns is kept by the hub's administrators (user.manage).
+// A team a customer owns (Team.CustomerID) is kept by that customer's
+// administrators (customer.admin) as well as by the hub's (Task 20523), and by
+// nobody else: ManagedBy is the rule. Whoever decides who is on a team
 // decides who reaches every project shared with it, so letting a project's
 // maintainer edit a team would let them reach every other project that team
 // was given. This package does not know who is asking; pkg/ui and the CLI
-// enforce it.
+// work out the Manager and enforce it.
 //
 // # Freshness and failure
 //
@@ -93,12 +102,20 @@ type Team struct {
 	CreatedBy   string    `json:"created_by,omitempty"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	UpdatedBy   string    `json:"updated_by,omitempty"`
+	// CustomerID is the customer that owns the team, "" for none (Task
+	// 20523): its administrators keep the team, and it is shared only with
+	// that customer's projects.
+	CustomerID string `json:"customer_id,omitempty"`
 	// Members are the people added by name, ordered by identity.
 	Members []Member `json:"members"`
 }
 
-// Builtin reports whether t is the built-in team.
-func (t Team) Builtin() bool { return t.Slug == Everyone }
+// Builtin reports whether t is a built-in team: Everyone, or everyone in a
+// customer.
+func (t Team) Builtin() bool {
+	_, customer := CustomerOfBuiltin(t.Slug)
+	return t.Slug == Everyone || customer
+}
 
 // Label is how the team is shown: its name, or its slug when it has none.
 func (t Team) Label() string {
@@ -124,6 +141,12 @@ type Facts struct {
 	Groups []string
 	// SCIMGroups are the groups the provisioning directory places it in.
 	SCIMGroups []string
+	// Customers are the ids of the customers it belongs to, in any status:
+	// it is on each one's built-in team (Task 20523), and only somebody in a
+	// customer is on that customer's teams. Whether a suspended customer's
+	// projects are reached at all is the customer boundary's to decide, not
+	// a team's.
+	Customers []string
 }
 
 // Change is what a reload found different.
@@ -296,6 +319,33 @@ func (s *Store) All() []Team {
 	return out
 }
 
+// Read reads one team from the database, its owner and the people named on
+// it included: for somebody about to change the team on a customer's behalf,
+// who must not go by a snapshot up to a TTL old, nor write one's fields back.
+// Two small queries, where a Refresh reads every team and everybody on one.
+// What the store would skip — a slug it cannot carry, a built-in one — is
+// not found.
+func (s *Store) Read(slug string) (Team, bool, error) {
+	slug = NormalizeSlug(slug)
+	if s == nil || slug == "" || slug == Everyone {
+		return Team{}, false, nil
+	}
+	if _, customer := CustomerOfBuiltin(slug); customer {
+		return Team{}, false, nil
+	}
+	if _, err := ParseSlug(slug); err != nil {
+		return Team{}, false, nil
+	}
+	row, members, found, err := s.db.GetTeam(slug)
+	if err != nil {
+		return Team{}, false, fmt.Errorf("team: read %s: %w", slug, err)
+	}
+	if !found {
+		return Team{}, false, nil
+	}
+	return fromRow(row, members), true, nil
+}
+
 // Any reports whether any team is stored.
 func (s *Store) Any() bool { return s != nil && len(s.current().teams) > 0 }
 
@@ -322,6 +372,53 @@ func BuiltinTeam() Team {
 		Description: "Every identity that can sign in to this hub.", Members: []Member{}}
 }
 
+// CustomerOfBuiltin returns the customer whose built-in team slug names, and
+// whether it names one: a slug starting "cus_" is a customer's id.
+func CustomerOfBuiltin(slug string) (string, bool) {
+	return statedb.CustomerOfBuiltinTeam(NormalizeSlug(slug))
+}
+
+// CustomerTeam describes the built-in team of everyone in the customer with
+// id, shown under label.
+func CustomerTeam(customerID, label string) Team {
+	if strings.TrimSpace(label) == "" {
+		label = customerID
+	}
+	return Team{Slug: customerID, Name: "Everyone in " + label, CustomerID: customerID,
+		Description: "Everyone who belongs to " + label + ".", Members: []Member{}}
+}
+
+// Manager is somebody asking to change a team, as far as ManagedBy needs to
+// know: pkg/ui and the CLI work it out from the person's standing.
+type Manager struct {
+	// Hub is a hub administrator, or the operator at the CLI: they keep every
+	// team.
+	Hub bool
+	// Unowned is somebody who holds user.manage hub-wide and belongs to no
+	// customer: they keep the teams no customer owns.
+	Unowned bool
+	// CustomerAdmin are the active customers the person is a customer.admin
+	// of: they keep those customers' teams.
+	CustomerAdmin map[string]bool
+}
+
+// ManagedBy reports whether m may change t — rename it, relink it, delete it,
+// and add or remove its people — and share projects with it from the
+// customer's side. A built-in team has no definition to change and is managed
+// by nobody; who may share a project with one is decided where the share is
+// made.
+func ManagedBy(t Team, m Manager) bool {
+	switch {
+	case t.Builtin():
+		return false
+	case m.Hub:
+		return true
+	case t.CustomerID == "":
+		return m.Unowned
+	}
+	return m.CustomerAdmin[t.CustomerID]
+}
+
 // NeedsDirectory reports whether any team follows a provisioned group, i.e.
 // whether a decision has to ask the SCIM directory for an identity's groups.
 func (s *Store) NeedsDirectory() bool { return s != nil && s.current().scim }
@@ -336,16 +433,32 @@ func (s *Store) TeamsOf(f Facts) map[string]bool {
 		return nil
 	}
 	out := map[string]bool{Everyone: true}
+	for _, id := range f.Customers {
+		if id = strings.TrimSpace(id); id != "" {
+			out[id] = true
+		}
+	}
 	if s == nil {
 		return out
 	}
 	snap := s.current()
+	// A team a customer owns holds that customer's people alone (Task
+	// 20523): nobody outside it is on it, by name or through a group, so
+	// whatever the team reaches — a project that has since left the
+	// customer, say — no one outside the customer reaches through it.
+	in := make(map[string]bool, len(f.Customers))
+	for _, id := range f.Customers {
+		in[strings.TrimSpace(id)] = true
+	}
+	mayHold := func(t Team) bool { return t.CustomerID == "" || in[t.CustomerID] }
 	for _, slug := range snap.byKey[key] {
-		out[slug] = true
+		if i, ok := snap.bySlug[slug]; ok && mayHold(snap.teams[i]) {
+			out[slug] = true
+		}
 	}
 	for _, i := range snap.linked {
 		t := snap.teams[i]
-		if out[t.Slug] {
+		if out[t.Slug] || !mayHold(t) {
 			continue
 		}
 		if t.IdPGroup != "" && authz.ClaimValueIn(f.Groups, t.IdPGroup) {
@@ -373,6 +486,12 @@ func (s *Store) Create(t Team, audit Audit) (Team, error) {
 	if row.Slug == Everyone {
 		return Team{}, fmt.Errorf("team: %q is the built-in team of every signed-in identity and cannot be created", Everyone)
 	}
+	if _, customer := CustomerOfBuiltin(row.Slug); customer {
+		return Team{}, fmt.Errorf("team: a slug starting %q names a customer's built-in team, everyone in that customer, and cannot be created", statedb.CustomerTeamPrefix)
+	}
+	if row.CustomerID = strings.TrimSpace(t.CustomerID); row.CustomerID != "" && !strings.HasPrefix(row.CustomerID, statedb.CustomerTeamPrefix) {
+		return Team{}, fmt.Errorf("team: %q is not a customer id", t.CustomerID)
+	}
 	row.CreatedBy = strings.TrimSpace(t.CreatedBy)
 	row.CreatedAt = s.now()
 	stored, err := s.db.CreateTeam(row, audit)
@@ -394,8 +513,8 @@ func (s *Store) Update(t Team, audit Audit) (Team, Team, error) {
 	if err != nil {
 		return Team{}, Team{}, err
 	}
-	if row.Slug == Everyone {
-		return Team{}, Team{}, fmt.Errorf("team: the built-in team %q cannot be changed", Everyone)
+	if _, customer := CustomerOfBuiltin(row.Slug); row.Slug == Everyone || customer {
+		return Team{}, Team{}, fmt.Errorf("team: the built-in team %q cannot be changed", row.Slug)
 	}
 	row.UpdatedBy = strings.TrimSpace(t.UpdatedBy)
 	row.UpdatedAt = s.now()
@@ -415,8 +534,8 @@ func (s *Store) Update(t Team, audit Audit) (Team, Team, error) {
 // and reports the shares removed.
 func (s *Store) Delete(slug string, audit Audit) (Team, []projectmember.Member, error) {
 	slug = NormalizeSlug(slug)
-	if slug == Everyone {
-		return Team{}, nil, fmt.Errorf("team: the built-in team %q cannot be deleted", Everyone)
+	if _, customer := CustomerOfBuiltin(slug); slug == Everyone || customer {
+		return Team{}, nil, fmt.Errorf("team: the built-in team %q cannot be deleted", slug)
 	}
 	if slug == "" {
 		return Team{}, nil, errors.New("team: a team is required")
@@ -442,6 +561,9 @@ func (s *Store) AddMember(slug, identityKey, by string, audit Audit) (Member, bo
 	slug = NormalizeSlug(slug)
 	if slug == Everyone {
 		return Member{}, false, fmt.Errorf("team: every signed-in identity is already on %q", Everyone)
+	}
+	if _, customer := CustomerOfBuiltin(slug); customer {
+		return Member{}, false, errors.New("team: everyone in a customer is on its built-in team: add them to the customer instead")
 	}
 	key, err := ParseMemberKey(identityKey)
 	if err != nil {
@@ -504,6 +626,13 @@ func (s *Store) load() ([]Team, error) {
 			s.report(fmt.Errorf("team: skipping team %q: not a valid slug", row.Slug))
 			continue
 		}
+		if _, customer := CustomerOfBuiltin(row.Slug); customer {
+			// A row under a customer's built-in slug, written before such
+			// slugs were reserved: its people must never pass for everyone
+			// in that customer.
+			s.report(fmt.Errorf("team: skipping team %q: the slug names a customer's built-in team", row.Slug))
+			continue
+		}
 		out = append(out, fromRow(row, bySlug[row.Slug]))
 	}
 	return out, nil
@@ -514,7 +643,7 @@ func fromRow(row statedb.TeamRow, members []statedb.TeamMemberRow) Team {
 		Slug: row.Slug, Name: row.Name, Description: row.Description,
 		IdPGroup: row.IdPGroup, SCIMGroup: row.SCIMGroup,
 		CreatedAt: row.CreatedAt, CreatedBy: row.CreatedBy, UpdatedAt: row.UpdatedAt, UpdatedBy: row.UpdatedBy,
-		Members: make([]Member, 0, len(members)),
+		CustomerID: row.CustomerID, Members: make([]Member, 0, len(members)),
 	}
 	for _, m := range members {
 		key := projectmember.NormalizeKey(m.IdentityKey)
@@ -550,14 +679,14 @@ func newSnapshot(teams []Team, at time.Time) *snapshot {
 	return snap
 }
 
-// diff names the teams whose definition or member list differs. Display-only
-// fields (name, description, provenance) are not access changes and are not
-// reported.
+// diff names the teams whose definition, owner or member list differs.
+// Display-only fields (name, description, provenance) are not access changes
+// and are not reported.
 func diff(old, next *snapshot) Change {
 	changed := map[string]bool{}
 	sig := func(t Team) string {
 		var b strings.Builder
-		b.WriteString(t.IdPGroup + "\x00" + t.SCIMGroup + "\x00")
+		b.WriteString(t.IdPGroup + "\x00" + t.SCIMGroup + "\x00" + t.CustomerID + "\x00")
 		for _, m := range t.Members {
 			b.WriteString(m.IdentityKey + "\x00")
 		}

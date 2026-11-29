@@ -43,6 +43,9 @@ type TeamRow struct {
 	CreatedBy   string
 	UpdatedAt   time.Time
 	UpdatedBy   string
+	// CustomerID is the customer that owns the team, "" for none (Task
+	// 20522). CreateTeam stores it; AssignCustomer is the only other writer.
+	CustomerID string
 }
 
 // TeamMemberRow is one row of team_members.
@@ -78,6 +81,37 @@ func TeamShareKey(slug string) string { return TeamKeyPrefix + slug }
 // MaxTeamSlugLen bounds a team slug.
 const MaxTeamSlugLen = 63
 
+// MaxCustomerTeams bounds the teams one customer owns, and MaxCustomerTeamMembers
+// the people named on one of them (Task 20523): checked in the transaction that
+// would pass either, so what one tenant's administrators keep — which every
+// decision about a team reads — cannot grow without limit.
+const (
+	MaxCustomerTeams       = 100
+	MaxCustomerTeamMembers = 500
+)
+
+// ErrTeamLimit is returned when a customer's team, or its people, are at the
+// bound.
+var ErrTeamLimit = errors.New("statedb: team limit reached")
+
+// GetTeam reads one team, its owner included, and the people named on it,
+// and reports whether it exists: for somebody about to change the team, who
+// must not go by a cache a TTL old (Task 20523).
+func (d *DB) GetTeam(slug string) (TeamRow, []TeamMemberRow, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	slug = strings.TrimSpace(slug)
+	rows, err := queryTeams(d.conn, `WHERE slug = ?`, slug)
+	if err != nil || len(rows) == 0 {
+		return TeamRow{}, nil, false, err
+	}
+	members, err := queryTeamMembers(d.conn, `WHERE team_slug = ? ORDER BY identity_key`, slug)
+	if err != nil {
+		return TeamRow{}, nil, false, err
+	}
+	return rows[0], members, true, nil
+}
+
 // ValidTeamSlug reports whether slug is a team slug as stored: lowercase
 // letters, digits, "-", "_" and ".", starting with a letter or digit, at most
 // MaxTeamSlugLen characters. The one definition, read by pkg/hubteam when a
@@ -98,6 +132,21 @@ func ValidTeamSlug(slug string) bool {
 	return true
 }
 
+// CustomerTeamPrefix starts the slug of a customer's built-in team (Task
+// 20523): the customer's own id, "cus_…". Its members are everyone who belongs
+// to that customer, and it has no row, as "everyone" has none. No team may be
+// created under such a slug, so a share naming one always means the customer.
+const CustomerTeamPrefix = "cus_"
+
+// CustomerOfBuiltinTeam returns the customer whose built-in team slug is, and
+// whether it is one.
+func CustomerOfBuiltinTeam(slug string) (string, bool) {
+	if len(slug) > len(CustomerTeamPrefix) && strings.HasPrefix(slug, CustomerTeamPrefix) {
+		return slug, true
+	}
+	return "", false
+}
+
 // TeamSlugOfKey returns the team a project_members identity key names, and
 // whether it names one.
 func TeamSlugOfKey(key string) (string, bool) {
@@ -108,7 +157,7 @@ func TeamSlugOfKey(key string) (string, bool) {
 	return slug, slug != ""
 }
 
-const teamColumns = `slug, name, description, idp_group, scim_group, created_at, created_by, updated_at, updated_by`
+const teamColumns = `slug, name, description, idp_group, scim_group, created_at, created_by, updated_at, updated_by, customer_id`
 const teamMemberColumns = `team_slug, identity_key, added_at, added_by`
 
 // ListTeams returns every team, ordered by slug.
@@ -128,14 +177,19 @@ func (d *DB) ListTeamMembers() ([]TeamMemberRow, error) {
 }
 
 // CreateTeam inserts a team, refusing a slug already taken with an error
-// wrapping ErrTeamExists.
+// wrapping ErrTeamExists. A team created for a customer (CustomerID) is that
+// customer's from its first commit; the customer must exist and not be
+// closed.
 func (d *DB) CreateTeam(row TeamRow, audit TeamAudit) (TeamRow, error) {
-	row.Slug = strings.TrimSpace(row.Slug)
+	row.Slug, row.CustomerID = strings.TrimSpace(row.Slug), strings.TrimSpace(row.CustomerID)
 	if row.Slug == "" {
 		return TeamRow{}, errors.New("statedb: a team needs a slug")
 	}
 	if row.Slug == EveryoneTeam {
 		return TeamRow{}, fmt.Errorf("%w: %q is the built-in team of every signed-in identity", ErrTeamExists, row.Slug)
+	}
+	if _, builtin := CustomerOfBuiltinTeam(row.Slug); builtin {
+		return TeamRow{}, fmt.Errorf("%w: a slug starting %q names a customer's built-in team", ErrTeamExists, CustomerTeamPrefix)
 	}
 	now := time.Now().UTC()
 	if row.CreatedAt.IsZero() {
@@ -149,9 +203,30 @@ func (d *DB) CreateTeam(row TeamRow, audit TeamAudit) (TeamRow, error) {
 		} else if found {
 			return nil, fmt.Errorf("%w: %s", ErrTeamExists, row.Slug)
 		}
-		if _, err := tx.Exec(`INSERT INTO teams (`+teamColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		var owner any
+		if row.CustomerID != "" {
+			c, found, err := getCustomerTx(tx, row.CustomerID)
+			if err != nil {
+				return nil, err
+			}
+			if !found {
+				return nil, fmt.Errorf("%w: %s", ErrCustomerNotFound, row.CustomerID)
+			}
+			if c.Status == CustomerStatusClosed {
+				return nil, fmt.Errorf("%w: %s takes on nothing new", ErrCustomerClosed, c.Slug)
+			}
+			var n int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM teams WHERE customer_id = ?`, row.CustomerID).Scan(&n); err != nil {
+				return nil, fmt.Errorf("statedb: count %s's teams: %w", c.Slug, classifyDriverErr(err))
+			}
+			if n >= MaxCustomerTeams {
+				return nil, fmt.Errorf("%w: %s has %d teams, as many as a customer keeps", ErrTeamLimit, c.Slug, n)
+			}
+			owner = row.CustomerID
+		}
+		if _, err := tx.Exec(`INSERT INTO teams (`+teamColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			row.Slug, row.Name, row.Description, row.IdPGroup, row.SCIMGroup,
-			formatOptionalTime(row.CreatedAt), row.CreatedBy, formatOptionalTime(row.UpdatedAt), row.UpdatedBy,
+			formatOptionalTime(row.CreatedAt), row.CreatedBy, formatOptionalTime(row.UpdatedAt), row.UpdatedBy, owner,
 		); err != nil {
 			return nil, fmt.Errorf("statedb: insert team %s: %w", row.Slug, classifyDriverErr(err))
 		}
@@ -186,7 +261,7 @@ func (d *DB) UpdateTeam(row TeamRow, audit TeamAudit) (TeamRow, TeamRow, error) 
 			return nil, fmt.Errorf("%w: %s", ErrTeamNotFound, row.Slug)
 		}
 		prev = existing
-		row.CreatedAt, row.CreatedBy = existing.CreatedAt, existing.CreatedBy
+		row.CreatedAt, row.CreatedBy, row.CustomerID = existing.CreatedAt, existing.CreatedBy, existing.CustomerID
 		if _, err := tx.Exec(
 			`UPDATE teams SET name = ?, description = ?, idp_group = ?, scim_group = ?, updated_at = ?, updated_by = ? WHERE slug = ?`,
 			row.Name, row.Description, row.IdPGroup, row.SCIMGroup, formatOptionalTime(row.UpdatedAt), row.UpdatedBy, row.Slug,
@@ -269,7 +344,8 @@ func (d *DB) AddTeamMember(row TeamMemberRow, audit TeamAudit) (TeamMemberRow, b
 	row.AddedAt = row.AddedAt.UTC()
 	existed := false
 	err := d.teamTx(func(tx *sql.Tx) ([]*AuditEvent, error) {
-		if _, found, err := getTeamTx(tx, row.TeamSlug); err != nil {
+		team, found, err := getTeamTx(tx, row.TeamSlug)
+		if err != nil {
 			return nil, err
 		} else if !found {
 			return nil, fmt.Errorf("%w: %s", ErrTeamNotFound, row.TeamSlug)
@@ -282,6 +358,15 @@ func (d *DB) AddTeamMember(row TeamMemberRow, audit TeamAudit) (TeamMemberRow, b
 			existed = true
 			row = have[0]
 			return nil, nil
+		}
+		if team.CustomerID != "" {
+			var n int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM team_members WHERE team_slug = ?`, row.TeamSlug).Scan(&n); err != nil {
+				return nil, fmt.Errorf("statedb: count team %s's people: %w", row.TeamSlug, classifyDriverErr(err))
+			}
+			if n >= MaxCustomerTeamMembers {
+				return nil, fmt.Errorf("%w: %s has %d people by name, as many as a customer's team holds", ErrTeamLimit, row.TeamSlug, n)
+			}
 		}
 		if _, err := tx.Exec(`INSERT INTO team_members (`+teamMemberColumns+`) VALUES (?, ?, ?, ?)`,
 			row.TeamSlug, row.IdentityKey, formatOptionalTime(row.AddedAt), row.AddedBy,
@@ -361,11 +446,13 @@ func queryTeams(q memberQuerier, where string, args ...any) ([]TeamRow, error) {
 	for rows.Next() {
 		var r TeamRow
 		var created, updated string
+		var owner sql.NullString
 		if err := rows.Scan(&r.Slug, &r.Name, &r.Description, &r.IdPGroup, &r.SCIMGroup,
-			&created, &r.CreatedBy, &updated, &r.UpdatedBy); err != nil {
+			&created, &r.CreatedBy, &updated, &r.UpdatedBy, &owner); err != nil {
 			return nil, fmt.Errorf("statedb: scan team: %w", classifyDriverErr(err))
 		}
 		r.CreatedAt, r.UpdatedAt = parseOptionalTime(created), parseOptionalTime(updated)
+		r.CustomerID = strings.TrimSpace(owner.String)
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -410,6 +497,21 @@ func getTeamTx(tx *sql.Tx, slug string) (TeamRow, bool, error) {
 func requireTeamForShareTx(tx *sql.Tx, identityKey string) error {
 	slug, isTeam := TeamSlugOfKey(identityKey)
 	if !isTeam || slug == EveryoneTeam {
+		return nil
+	}
+	// The team of everyone in a customer (Task 20523) exists while its
+	// customer does and is not closed.
+	if id, builtin := CustomerOfBuiltinTeam(slug); builtin {
+		c, found, err := getCustomerTx(tx, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("%w: %s", ErrTeamNotFound, slug)
+		}
+		if c.Status == CustomerStatusClosed {
+			return fmt.Errorf("%w: %s", ErrCustomerClosed, c.Slug)
+		}
 		return nil
 	}
 	if _, found, err := getTeamTx(tx, slug); err != nil {

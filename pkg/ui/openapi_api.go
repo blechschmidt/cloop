@@ -54,6 +54,8 @@ func scopeName(k scopeKind) string {
 		return "stream"
 	case scopePool:
 		return "pool"
+	case scopeCustomer:
+		return "customer"
 	default:
 		return "global"
 	}

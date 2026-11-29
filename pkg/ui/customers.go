@@ -232,6 +232,36 @@ func (s *Server) subjectTenancy(sub *authz.Subject) authz.Tenancy {
 	return t
 }
 
+// customerFloor adds to d, a person's decision outside any one project, what
+// belonging to an active customer gives them (Task 20523): authz.CustomerFloor,
+// so somebody the role policy names nowhere — a person an invitation just let
+// in, on a hub whose default role is none — can still use the dashboard and,
+// as the customer's administrator, keep the customer. What they see of
+// projects comes from what is shared with them; nothing of the hub's own
+// reads or telemetry comes with the floor.
+func (s *Server) customerFloor(sub *authz.Subject, scope authz.Scope, d authz.Decision) authz.Decision {
+	store := s.customerStore()
+	if sub == nil || !s.oidcEnabled() || !store.Any() {
+		return d
+	}
+	f := customer.Facts{Key: subjectMemberKey(sub), Groups: sub.Groups}
+	if store.NeedsDirectory() {
+		f.SCIMGroups = s.Authz.DirectoryGroups(sub)
+	}
+	for _, m := range store.MembershipsOf(f) {
+		if m.Status == customer.StatusActive {
+			floor := authz.CustomerFloor(sub.Label(), scope)
+			if len(d.Permissions()) == 0 {
+				// The floor is all they hold: say so, rather than name the
+				// default role that granted nothing.
+				return floor
+			}
+			return authz.Union(d, floor)
+		}
+	}
+	return d
+}
+
 // identityTenancy is subjectTenancy for an identity; nil is no person.
 func (s *Server) identityTenancy(user *oidcauth.Identity) authz.Tenancy {
 	if user == nil {
@@ -401,9 +431,9 @@ func (s *Server) kickWithdrawnTerminals() {
 }
 
 // customerGate refuses a request naming an executor ({id} on an executor
-// route) or an executor pool ({id} on a pool route) that the caller's tenancy
-// does not reach, with the 404 a resource that does not exist gets, and records
-// the refusal. Projects need no step here: the index a request names is
+// route), an executor pool ({id} on a pool route) or a customer ({id} on a
+// customer route) that the caller's tenancy does not reach, with the 404 a
+// resource that does not exist gets, and records the refusal. Projects need no step here: the index a request names is
 // resolved against the caller's own project list, which the boundary already
 // filtered, and an index-less one is refused by decide on the project it
 // falls back to.
@@ -420,6 +450,13 @@ func (s *Server) customerGate(w http.ResponseWriter, r *http.Request, rs routeSp
 		owner = s.executorCustomer(scope.Executor)
 	case scopePool:
 		owner = s.poolCustomer(r.PathValue("id"))
+	case scopeCustomer:
+		// The customer is its own owner (Task 20523); one that does not
+		// exist is nobody's to reach.
+		owner = unreadableOwner
+		if c, ok := s.customerStore().Get(r.PathValue("id")); ok {
+			owner = c.ID
+		}
 	default:
 		return true
 	}
@@ -550,17 +587,30 @@ func (s *Server) refuseShareAcrossCustomers(w http.ResponseWriter, r *http.Reque
 			return false
 		}
 		tc := s.teamCustomer(slug)
+		if id, builtin := hubteam.CustomerOfBuiltin(slug); builtin {
+			tc = id
+		}
 		if !authz.CustomerAllows(s.requestTenancy(r), tc) {
 			apierror.WriteError(w, apierror.New(apierror.CodeNotFound,
 				"there is no team "+slug+" on this hub — an administrator creates teams under Settings → Teams"))
 			return true
 		}
-		if tc != "" && owner != "" && tc != owner {
-			writeCustomerBoundary(w, &statedb.CustomerBoundaryError{Pairings: []statedb.CustomerPairing{{
-				Kind: "share", Project: projectPath, Other: key, ProjectCustomer: owner, OtherCustomer: tc}}})
+		switch {
+		case tc == "" || tc == owner:
+			return false
+		case owner == "":
+			// A customer's team, and its team of everyone in it, is shared
+			// with that customer's projects alone (Task 20523): on a project
+			// no customer owns it would reach nobody, until the project was
+			// given to the customer.
+			writeJSONStatus(w, http.StatusConflict, map[string]any{
+				"error": "a customer's team is shared only with that customer's projects, and this project belongs to no customer",
+				"code":  "customer_boundary"})
 			return true
 		}
-		return false
+		writeCustomerBoundary(w, &statedb.CustomerBoundaryError{Pairings: []statedb.CustomerPairing{{
+			Kind: "share", Project: projectPath, Other: key, ProjectCustomer: owner, OtherCustomer: tc}}})
+		return true
 	}
 	known := s.personCustomers(key)
 	if len(known) == 0 || (owner != "" && known[owner]) {

@@ -182,7 +182,13 @@ func personKey(key string) string {
 // owning it or having it shared with them grants.
 func (s *Server) subjectAuthority(sub *authz.Subject, scope authz.Scope) authz.Decision {
 	d := s.Authz.Resolve(sub, scope)
-	if scope.ProjectPath == "" || !s.oidcEnabled() || d.Source == authz.SourceRuntimeDeny {
+	if d.Source == authz.SourceRuntimeDeny {
+		return d
+	}
+	if scope.ProjectPath == "" {
+		return s.customerFloor(sub, scope, d)
+	}
+	if !s.oidcEnabled() {
 		return d
 	}
 	owned := s.projectOwner(policyProjectPath(scope.ProjectPath)) != ""

@@ -791,6 +791,13 @@ const (
 	// customer, the hub operator's own. A denial under it is never about the
 	// caller's role, and no share or mapping changes it.
 	SourceCustomer Source = "customer"
+
+	// SourceCustomerMember means belonging to an active customer is what
+	// granted the decision (Task 20523): CustomerFloor, outside any one
+	// project, so a person the role policy names nowhere — somebody an
+	// invitation just let in — can use the dashboard and, as the customer's
+	// administrator, keep the customer.
+	SourceCustomerMember Source = "customer_member"
 )
 
 // Decision is the resolved authority of one subject over one scope.
@@ -1228,6 +1235,25 @@ func CustomerCeiling(d Decision) Decision {
 		perms[p] = struct{}{}
 	}
 	return Intersect(d, Decision{Role: RoleMaintainer, perms: perms})
+}
+
+// customerFloor is what belonging to an active customer gives a person
+// outside any one project (Task 20523), whatever the role policy says: their
+// own dashboard presentation, which is the permission a customer's own
+// administration routes ask the policy for. Nothing that reads the hub, its
+// telemetry or its fleet: what a customer's people see of projects comes from
+// what is shared with them, and the rest from the role policy.
+var customerFloor = []Permission{PermViewPrefs}
+
+// CustomerFloor is what belonging to an active customer grants a person at
+// scope. It carries no role, only its permissions, so a union with it never
+// makes anybody a viewer or more.
+func CustomerFloor(subjectLabel string, scope Scope) Decision {
+	perms := make(map[Permission]struct{}, len(customerFloor))
+	for _, p := range customerFloor {
+		perms[p] = struct{}{}
+	}
+	return Decision{Role: RoleNone, Source: SourceCustomerMember, Scope: scope, SubjectLabel: subjectLabel, perms: perms}
 }
 
 // customerProjectWithheld are what a confined caller never holds on a

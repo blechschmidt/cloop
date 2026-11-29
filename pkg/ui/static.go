@@ -50,7 +50,7 @@ import (
 // The icon set (Task 20228) is listed explicitly rather than as a directory
 // glob so that an asset which is never served cannot slip into the binary.
 //
-//go:embed assets/index.html assets/glasses.html assets/device.html assets/app.css assets/chart.umd.min.js assets/js
+//go:embed assets/index.html assets/glasses.html assets/device.html assets/invite.html assets/app.css assets/chart.umd.min.js assets/js
 //go:embed assets/favicon.ico assets/icon-192.png assets/icon-512.png
 //go:embed assets/apple-touch-icon.png assets/icon.svg assets/manifest.webmanifest
 var assetFS embed.FS
@@ -152,6 +152,13 @@ var deferredScripts = []struct{ token, path string }{
 	// open (Task 20386): 01-overview.js's openDeferredTab loads them. Their
 	// handlers are data-act attributes that mountPanel routes, since a
 	// deferred script cannot put functions on window for an inline onclick.
+	// Settings → Customer (Task 20523): a customer's people, teams and
+	// invitations, fetched when Settings opens for somebody who keeps a
+	// customer. The page names it in no <meta>: settings.js carries its URL
+	// ({{asset:…}} filled in by buildAssets), so a first paint pays nothing
+	// for it at all. Listed before settings.js, which buildAssets requires of
+	// a script another names.
+	{"customers.js", "assets/js/deferred/customers.js"},
 	{"settings.js", "assets/js/deferred/settings.js"},
 	{"budget.js", "assets/js/deferred/budget.js"},
 	{"secrets.js", "assets/js/deferred/secrets.js"},
@@ -254,6 +261,9 @@ var pageScripts = []struct{ token, path string }{
 	// The terminal sign-in approval page's (Task 20412), a document of its
 	// own like the glasses front end.
 	{"device.js", "assets/js/page/device.js"},
+	// The page an invitation into a customer opens (Task 20523), a document
+	// of its own too: it costs the dashboard's first paint nothing.
+	{"invite.js", "assets/js/page/invite.js"},
 }
 
 // Cache-Control values. Hashed asset URLs change whenever their bytes change,
@@ -308,6 +318,11 @@ type assetSet struct {
 	// address. Its script is the hashed device.js (pageScripts).
 	device *staticAsset
 
+	// invite is the page an invitation link opens, served from /invite (Task
+	// 20523). Not content-addressed either: the link names it. Its script is
+	// the hashed invite.js (pageScripts).
+	invite *staticAsset
+
 	// The individual sources, kept so tests can assert over the whole front
 	// end the way they used to assert over the dashboardHTML constant.
 	css    string
@@ -342,6 +357,9 @@ type assetSet struct {
 	// deviceTmpl and renderedDevice are the same pair for /device.
 	deviceTmpl     string
 	renderedDevice string
+	// inviteTmpl and renderedInvite are the same pair for /invite.
+	inviteTmpl     string
+	renderedInvite string
 }
 
 // deferredScript is one of deferredScripts, as written and as served (its
@@ -381,6 +399,7 @@ func buildAssets() *assetSet {
 
 	glassesTmpl := read("assets/glasses.html")
 	deviceTmpl := read("assets/device.html")
+	inviteTmpl := read("assets/invite.html")
 
 	// Comments are for maintainers, not for every browser that paints the
 	// dashboard; they were over a third of its script's wire bytes, and of its
@@ -413,6 +432,7 @@ func buildAssets() *assetSet {
 		indexTmpl:      string(indexTmpl),
 		glassesTmpl:    string(glassesTmpl),
 		deviceTmpl:     string(deviceTmpl),
+		inviteTmpl:     string(inviteTmpl),
 	}
 
 	// name → (placeholder token, base file name, content type, bytes).
@@ -429,20 +449,30 @@ func buildAssets() *assetSet {
 		{"chart.js", "chart", "js", jsContentType, chart},
 	}
 	// script reads one deferred or page script, strips it like the bundle, and
-	// queues it to be hashed under its token.
+	// queues it to be hashed under its token. A script may name another
+	// deferred script queued before it as {{asset:<token>}} (Task 20523):
+	// a sub-panel only its parent panel loads then needs no <meta> on every
+	// page. The name is filled in before the script is hashed, so its URL
+	// changes with the script it names.
+	queued := map[string]string{}
 	script := func(token, path string) deferredScript {
 		raw := string(read(path))
+		for t, url := range queued {
+			raw = strings.ReplaceAll(raw, "{{asset:"+t+"}}", url)
+		}
 		served, err := stripJSLineComments(raw)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ui: serving %s with its comments: %v\n", path, err)
 		}
+		stem := strings.TrimSuffix(token, ".js")
 		hashed = append(hashed, struct {
 			token string
 			stem  string
 			ext   string
 			ctype string
 			body  []byte
-		}{token, strings.TrimSuffix(token, ".js"), "js", jsContentType, []byte(served)})
+		}{token, stem, "js", jsContentType, []byte(served)})
+		queued[token] = "/assets/" + stem + "." + contentHash([]byte(served)) + ".js"
 		return deferredScript{raw: raw, served: served}
 	}
 	set.deferred = make(map[string]deferredScript, len(deferredScripts))
@@ -454,7 +484,7 @@ func buildAssets() *assetSet {
 		set.pageScripts[d.token] = script(d.token, d.path)
 	}
 
-	page, glasses, device := set.indexTmpl, set.glassesTmpl, set.deviceTmpl
+	page, glasses, device, invite := set.indexTmpl, set.glassesTmpl, set.deviceTmpl, set.inviteTmpl
 	for _, h := range hashed {
 		url := "/assets/" + h.stem + "." + contentHash(h.body) + "." + h.ext
 		a := newStaticAsset(h.ctype, cacheImmutable, h.body)
@@ -462,6 +492,7 @@ func buildAssets() *assetSet {
 		page = strings.ReplaceAll(page, "{{asset:"+h.token+"}}", url)
 		glasses = strings.ReplaceAll(glasses, "{{asset:"+h.token+"}}", url)
 		device = strings.ReplaceAll(device, "{{asset:"+h.token+"}}", url)
+		invite = strings.ReplaceAll(invite, "{{asset:"+h.token+"}}", url)
 	}
 
 	// And the page's own comments, the last prose on the first paint: 22 KB
@@ -486,6 +517,13 @@ func buildAssets() *assetSet {
 		fmt.Fprintf(os.Stderr, "ui: serving the approval page with its comments: %v\n", deviceErr)
 	}
 	set.device = newStaticAsset("text/html; charset=utf-8", cacheNoCache, []byte(servedDevice))
+	// The invitation page's comments are its maintainers', stripped too.
+	set.renderedInvite = invite
+	servedInvite, inviteErr := stripHTMLComments(invite)
+	if inviteErr != nil {
+		fmt.Fprintf(os.Stderr, "ui: serving the invitation page with its comments: %v\n", inviteErr)
+	}
+	set.invite = newStaticAsset("text/html; charset=utf-8", cacheNoCache, []byte(servedInvite))
 	return set
 }
 

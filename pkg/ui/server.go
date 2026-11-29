@@ -2245,8 +2245,17 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 func servedBeforeAuth(r *http.Request) bool {
 	return isPublicShell(r) || isPublicIcon(r) || isPublicAsset(r) || isCSPReport(r) || isCIFederationEndpoint(r) ||
 		isDeviceGrantEndpoint(r) || isSCIMEndpoint(r) || isModelRelayEndpoint(r) || isKnowledgeRunEndpoint(r) ||
-		isPoolControllerEndpoint(r) || isPublicChart(r) || isDeviceInstallScript(r)
+		isPoolControllerEndpoint(r) || isPublicChart(r) || isDeviceInstallScript(r) || isInvitePage(r)
 }
+
+// The invitation page (Task 20523, isInvitePage) is the first kind: a static
+// document compiled into the binary, identical on every hub, carrying no
+// project's, tenant's or user's data. The invitation's token is in the link's
+// fragment, which no browser sends, and the page's script asks the hub about
+// it only with a signed-in session. It is exempt so that a person following
+// the link without a session is not redirected to sign in before the page has
+// taken the token out of the address bar: a redirect carries the fragment
+// along, to the identity provider's page.
 
 // The device installer (Task 20521, isDeviceInstallScript) is a little of
 // both kinds. What it answers with is the first kind's: a script holding no

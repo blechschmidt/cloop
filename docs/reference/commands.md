@@ -2118,6 +2118,67 @@ running hubs close the open dashboards of anybody who lost a project through it.
 | `--workdir` | all | Hub directory holding `.cloop/state.db` |
 | `--json` | `list`, `show` | Machine-readable output |
 
+### `cloop customer`
+
+Keep the hub's customer accounts, for a hub you run for several organisations.
+A person who belongs to a customer reaches that customer's projects, executors
+and pools and nothing else. Like the `cloop hub` commands, these write the
+control-plane database directly, check no role, record each change with your
+`--reason`, and tell running hubs at once.
+
+```bash
+cloop customer create acme --name "Acme Corp" --idp-group acme-users --reason "contract signed"
+cloop customer assign acme --project /srv/projects/acme-web --reason "their project"
+cloop customer member add acme ada@acme.example --role customer.admin --reason "their administrator"
+cloop customer member list acme
+cloop customer member invite acme nia@acme.example --expires 7d --reason "new starter"
+cloop customer member invitations acme
+cloop customer member uninvite acme inv_0123456789abcdef01234567 --reason "sent to the wrong address"
+cloop customer team create acme payments --name "Payments" --reason "payments squad"
+cloop customer team add acme payments nia@acme.example --reason "joined payments"
+cloop customer team share acme payments acme-web --role operator --reason "payments works on it"
+cloop customer team share acme everyone acme-web --role viewer --reason "open to all of acme"
+cloop customer team list acme
+```
+
+A customer's administrators (`customer.admin`) do the same from Settings →
+Customer in the dashboard, for their own customer only: they change people's
+roles, take people off, invite people, and keep the customer's teams and what
+each is shared with. Adding a person by name (`member add`) is the hub
+administrators' alone; a customer's administrators invite instead.
+
+`member invite` prints a link once. The person opens it, signs in as that
+address, and joins at `--role`. The link works once, only for that address, and
+until `--expires` (1 hour to 30 days, 7 days by default); the hub keeps only a
+hash of the token in it. An invitation a customer's administrator sent from the
+dashboard stops working if they stop administering the customer; one sent here
+does not. Inviting the same address again replaces the pending
+invitation. `--hub-url` sets the address the link starts with; without it the
+hub's `ui.external_url` is used, or the address of its sign-in callback.
+
+`team` commands work on the customer's own teams. A team you create is named
+inside the customer's part of the hub's team names: `team create acme payments`
+makes `acme.payments`, and the other `team` commands accept either name.
+`everyone` names the customer's built-in team of everyone in it, which can be
+shared but not changed. A customer's team holds only people in the customer, and
+is shared only with the customer's own projects.
+
+Somebody a customer's administrator took off the customer in the dashboard is
+held: they reach nothing until a hub administrator lets them go. `member list`
+shows them, and `member remove` lets them go.
+
+| Flag | Applies to | Description |
+|------|-----------|-------------|
+| `--role` | `member add`, `member invite`, `team share` | The customer role (`customer.admin`, `customer.member`), or the project role a team gets |
+| `--expires` | `member invite` | How long the link works: days such as `7d`, or a duration such as `48h` |
+| `--hub-url` | `member invite` | The hub's public address, for the link |
+| `--name`, `--idp-group`, `--scim-group` | `create`, `update`, `team create`, `team update` | How the customer or team is shown, and the groups whose members belong to it |
+| `--billing-contact` | `create`, `update` | Who receives the customer's invoices |
+| `--description` | `team create`, `team update` | What the team is for |
+| `--reason` | every change | Required. Recorded in the audit trail |
+| `--workdir` | all | Hub directory holding `.cloop/state.db` |
+| `--json` | `list`, `show`, `member list`, `member invitations`, `team list` | Machine-readable output |
+
 ### `cloop hub telemetry`
 
 Read the diagnostic trail that the dashboard and the display-glasses page

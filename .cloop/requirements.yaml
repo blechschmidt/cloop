@@ -973,3 +973,34 @@ requirements:
       - name: a suspension over HTTP, a dispatch it refuses and the sockets it closes
         command: go test ./pkg/ui -run '^(TestSuspendingACustomerShutsItsPeopleOutAndRefusesRuns|TestSuspendingACustomerClosesItsPeoplesLiveSockets)$'
         timeout: 20m
+  - id: R-44
+    title: A customer's administrators shall keep its people, teams and invitations, and gain nothing outside the customer.
+    status: approved
+    priority: must
+    tags: [security, tenancy, customers]
+    details: |-
+      A person named in a customer at customer.admin manages that customer
+      alone, while it is active, from a signed-in session: the roles of the
+      people in it by name, taking them off it, its invitations, its teams and
+      their people, and which of its projects each team (or everyone in the
+      customer) is shared with. The customer's members are refused, and
+      another customer's people and people in no customer find no such
+      customer. Adding a person by name is the hub administrators' alone, and
+      somebody a customer's administrator removes stays held at the boundary,
+      reaching nothing, until a hub administrator lets them go; everybody else
+      joins by invitation, accepted by an identity signed in as
+      the invited address, once, before it expires and while its sender still
+      administers the customer, with only a SHA-256 of its token stored. A customer's team holds its own people and is shared only
+      with its own projects. Every write asks for a recent sign-in, is audited
+      and goes through its store, so a removed person's open streams close at
+      once. Promised in docs/security/model.md, "Customers".
+    tests:
+      - name: invitations are single-use, expire, and are kept as a hash
+        command: go test ./pkg/statedb ./pkg/customer -run '^(TestCustomerInvitationIsUsedOnceByItsAddress|TestCustomerInvitationExpiresAndIsWithdrawn|TestCustomerInvitationRespectsTheCustomersStatusAndBound|TestChangingARoleNeverAddsAnybody|TestInvitationTokensAreKeptAsAHashOnly|TestAcceptingAnInvitationMakesThePersonAMemberAtOnce|TestAnInvitationDiesWithItsSendersStanding)$'
+      - name: who manages a team, who is on a customer's team, and what it is shared with
+        command: go test ./pkg/hubteam ./pkg/statedb -run '^(TestWhoManagesATeam|TestEveryoneInACustomerIsOnItsBuiltinTeam|TestACustomersTeamHoldsItsOwnPeopleAlone|TestCustomerTeamsAndTheBuiltinTeamOfEveryoneInACustomer|TestACustomersTeamIsSharedWithItsOwnProjectsAlone|TestACustomersTeamsAreBoundedInStorage|TestAStoreReadsOneTeamFromItsRows)$'
+      - name: a removal holds the person at the boundary until a hub administrator lets them go
+        command: go test ./pkg/statedb ./pkg/customer -run '^(TestARemovalByACustomersAdministratorHoldsThePerson|TestARemovedPersonIsHeldUntilLetGo)$'
+      - name: the permission matrix, the invitation and the stream a removal closes, over HTTP
+        command: go test ./pkg/ui -run '^(TestCustomerAdministrationPermissionMatrix|TestACustomersAdministratorKeepsItsPeopleButAddsNobodyByName|TestARemovalCannotReleaseAnybodyFromTheBoundary|TestACustomersAdministratorNeedsNoRoleMapping|TestATeamsOwnerIsReadFreshBeforeACustomerAdministratorChangesIt|TestACustomersTeamNamesHaveNoDotOfTheirOwn|TestAnInvitationIsAcceptedOnceByItsAddress|TestAnInvitationCannotEndAHubAdministratorsStanding|TestADemotedAdministratorsInvitationsStopWorking|TestTheMembersCardOffersOnlyTheProjectsOwnCustomersTeams|TestRemovingACustomerMemberClosesTheirStreamAtOnce)$'
+        timeout: 20m

@@ -112,6 +112,18 @@ var publicRouteAllowlist = map[string]string{
 	"POST /api/device/token": "the same terminal polling for the answer (Task 20412). It names a 256-bit device " +
 		"code, learns about that code alone, is held to the polling interval by slow_down, and hands out no " +
 		"credential even once approved — the terminal committed to its own when it asked for the code",
+	"GET /invite": "the page an invitation into a customer opens (Task 20523): a static document compiled " +
+		"into the binary, the same on every hub and holding nobody's data, served before authentication so " +
+		"that its script can take the token out of the address bar before a sign-in redirect could carry the " +
+		"fragment to the identity provider; everything it shows comes from the two routes below",
+	"POST /api/invitations/lookup": "what an invitation token opens (Task 20523). Answered only for a " +
+		"signed-in session (401 otherwise, API and static tokens included); for an address other than the " +
+		"invited one it says only that, masked — a person invited into a customer typically holds no role " +
+		"on the hub until they join, so any permission would refuse the people the route exists for",
+	"POST /api/invitations/accept": "joining a customer through an invitation (Task 20523): self-scoped — " +
+		"the caller joins as themselves, only if their signed-in email is the invited address, once, " +
+		"before it expires and while its sender may still invite; a session only, no token; refused for a " +
+		"hub administrator by role policy, whom joining would confine",
 	"GET /device": "the terminal sign-in approval page (Task 20412): a static document like the SPA shell, " +
 		"loaded only after authMiddleware sent a browser without a session through sign-in and back; everything " +
 		"it shows comes from the three decision routes below",

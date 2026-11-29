@@ -72,6 +72,16 @@ const (
 	// customer boundary checks the pool (Task 20522): another customer's pool
 	// is answered as one that does not exist.
 	scopePool
+
+	// scopeCustomer is for the routes about one customer's people, teams and
+	// invitations, named by the {id} path segment (an id or a slug) (Task
+	// 20523). The role policy decides them in the global scope, and the
+	// customer boundary checks the customer itself: one the caller does not
+	// act in — another customer, a suspended one, or any for somebody in no
+	// customer — is answered as one that does not exist. Who among a
+	// customer's people may change it is the handler's to decide
+	// (customerManagement).
+	scopeCustomer
 )
 
 // isGlobalStream reports whether a realtime stream asked for no project.
@@ -1603,8 +1613,12 @@ func (s *Server) routeTable() []routeSpec {
 	table = append(table, s.executorUpgradeRoutes()...)
 	table = append(table, s.forwarderRoutes()...)
 	table = append(table, s.knowledgeRoutes()...)
-	// Customer accounts (Task 20522): customers_api.go.
+	// Customer accounts (Task 20522): customers_api.go; a customer's own
+	// people, teams and invitations (Task 20523): customer_admin_api.go; and
+	// accepting an invitation: invite_api.go.
 	table = append(table, s.customerRoutes()...)
+	table = append(table, s.customerAdminRoutes()...)
+	table = append(table, s.inviteRoutes()...)
 	// The run-scoped knowledge search (Task 20472): public to the gate, the
 	// handlers authenticating a run's knowledge session token.
 	table = append(table, s.knowledgeRunRoutes()...)

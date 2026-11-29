@@ -569,6 +569,14 @@ var specs = []spec{
 		keywords: []string{"cloop_know1_"},
 	},
 	{
+		name:  "cloop-customer-invitation",
+		label: "cloop customer invitation token",
+		recognises: "`cloop_inv1_<43 base64url>`, the single-use token in the link a customer's administrator " +
+			"sends to invite somebody into the customer (Task 20523). The hub keeps only its SHA-256.",
+		pattern:  `(?P<kind>cloop_inv1_)[0-9A-Za-z_\-]{16,}`,
+		keywords: []string{"cloop_inv1_"},
+	},
+	{
 		name:       "cloop-enrollment-token",
 		label:      "cloop executor enrollment token",
 		recognises: "`clet1.<id>.<secret>.<mac>`, the single-use token an edge device enrolls with.",

@@ -515,7 +515,18 @@ var customerMemberRemoveCmd = &cobra.Command{
 		}
 		c, _ := store.Get(args[0])
 		if removed == nil {
-			return fmt.Errorf("%s is not in %s by name", strings.TrimSpace(args[1]), c.Slug)
+			// Somebody one of its administrators took off it is held at the
+			// boundary (Task 20523); the operator's removal lets them go.
+			released, err := store.Release(args[0], args[1], cliCustomerAudit(auditaction.ActionCustomerMemberRelease, reason))
+			if err != nil {
+				return plainCustomerError(err)
+			}
+			if !released {
+				return fmt.Errorf("%s is not in %s by name", strings.TrimSpace(args[1]), c.Slug)
+			}
+			color.New(color.FgGreen).Printf("Let %s go: no longer held at %s's boundary.\n", strings.TrimSpace(args[1]), c.Slug)
+			announceCustomers(db, c.ID)
+			return nil
 		}
 		color.New(color.FgGreen).Printf("Removed %s from %s.\n", removed.IdentityKey, c.Slug)
 		if c.IdPGroup != "" || c.SCIMGroup != "" {

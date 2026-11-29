@@ -12,6 +12,37 @@ schema and the hub's HTTP API may change in any release.
 
 ### Security
 
+- **A customer's administrators keep its people, teams and invitations.**
+  Only hub administrators could change anything about a customer, so an
+  organisation on a shared hub had to ask the provider to add a colleague or a
+  team. A person named in a customer at `customer.admin` now keeps that
+  customer, and only that one, while it is active: from Settings → Customer,
+  from `/api/customers/{id}/members`, `/teams` and `/invitations`, or with
+  `cloop customer member` and `cloop customer team` on the hub host. They
+  change people's roles, take people off, create, rename and delete the
+  customer's teams, put its people on them, and share its projects with its
+  teams or with its built-in team of everyone in it. They bring people in by
+  invitation only: the invited person opens the link, signs in as the invited
+  address through the identity provider, and presses Join. An invitation works
+  once, for that address only, expires (7 days unless set, 30 at most), dies
+  with its sender's administrator role, and is stored as a SHA-256 of its
+  token; the token rides in the link's fragment. A
+  person who administers the hub through its role policy cannot accept one,
+  since joining would end that. Somebody a customer's administrator removes is
+  held at the boundary, reaching nothing, until a hub administrator lets them
+  go, so a removal never hands anyone what people in no customer hold. A
+  customer's teams are named inside its part of the hub's team names
+  (`acme.payments`), hold its own people only, and are shared only with its own
+  projects; a project's Members card no longer offers other customers' teams.
+  Belonging to an active customer now lets a person use the dashboard
+  (`view.prefs`, and nothing of the hub's own reads), so an invited person can
+  sign in on a hub whose default role is `none` and see what was shared with
+  them. Each write asks for a recent sign-in, is audited
+  (`customer.invitation.*`, `customer.member.*`, `team.*`, `project.member.*`)
+  and goes through its store, so a removed person's open streams close at once.
+  A customer's administrator gains nothing hub-wide. Migration 0107 is additive
+  (Task 20523).
+
 - **Customer accounts: a tenant above people, teams, projects, executors and
   executor pools.** A hub one provider runs for several organisations had no
   line between them: a person given a role hub-wide, or a project shared with
@@ -1529,6 +1560,12 @@ schema and the hub's HTTP API may change in any release.
   what every other command prints (Task 20452).
 
 ### Fixed
+
+- **A person who can see no project now gets a dashboard.** The project list
+  answered `"projects": null`, not `[]`, when nothing was left after the
+  filters, and the dashboard read that as no answer and kept asking, so the
+  page never finished loading for a person with nothing shared with them yet,
+  such as somebody an invitation had just let into a customer (Task 20523).
 
 - **The one-command device installer works on a hub with sign-in.** The
   command the Executors panel shows for a new device fetched its bootstrap

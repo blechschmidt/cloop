@@ -9,17 +9,19 @@ package ui
 //	POST   /api/customers/{id}/suspend             suspend it
 //	POST   /api/customers/{id}/resume              resume a suspended one
 //	POST   /api/customers/{id}/close               close it for good
-//	POST   /api/customers/{id}/members             add a person by name, or change their role
-//	DELETE /api/customers/{id}/members?identity=…  take a person off it
 //	POST   /api/customers/assign                   move a project, executor, pool or team to a customer, or off one
 //
 // Every write takes user.manage at the global scope, a recent sign-in on a
 // hub with single sign-on (sudo.go), and a hub administrator behind it
-// (requireCustomerAdministrator): a customer decides who reaches what across
-// the hub, so a person inside one never manages any — the customer ceiling
-// takes user.manage from them whatever their role. Reading is anyone's who
-// belongs to a customer, about their own: its name and status, and to its
-// customer.admin people also its billing contact and people.
+// (customersManageable): a customer decides who reaches what across the hub,
+// so a person inside one never creates, suspends or assigns to any — the
+// customer ceiling takes user.manage from them whatever their role. Reading is
+// anyone's who belongs to a customer, about their own: its name and status,
+// and to its customer.admin people also its billing contact and people.
+//
+// A customer's people, teams and invitations — /api/customers/{id}/members,
+// /teams and /invitations — are kept by its own administrators as well as by
+// the hub's (Task 20523): customer_admin_api.go.
 //
 // Every change commits together with its audit row (customer.*), and is then
 // announced to the other hub members, whose stores reload and close the
@@ -60,8 +62,6 @@ func (s *Server) customerRoutes() []routeSpec {
 		{Pattern: "POST /api/customers/{id}/suspend", Handler: s.handleCustomerMove("suspend"), Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
 		{Pattern: "POST /api/customers/{id}/resume", Handler: s.handleCustomerMove("resume"), Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
 		{Pattern: "POST /api/customers/{id}/close", Handler: s.handleCustomerMove("close"), Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "POST /api/customers/{id}/members", Handler: s.handleCustomerMemberPut, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "DELETE /api/customers/{id}/members", Handler: s.handleCustomerMemberRemove, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
 	}
 }
 
@@ -278,68 +278,11 @@ func (s *Server) handleCustomerMove(verb string) http.HandlerFunc {
 	}
 }
 
-// customerMemberRequest is the body of POST /api/customers/{id}/members.
+// customerMemberRequest is the body of POST /api/customers/{id}/members
+// (customer_admin_api.go).
 type customerMemberRequest struct {
 	Identity string `json:"identity"`
 	Role     string `json:"role"`
-}
-
-// handleCustomerMemberPut serves POST /api/customers/{id}/members.
-func (s *Server) handleCustomerMemberPut(w http.ResponseWriter, r *http.Request) {
-	store, ok := s.customersManageable(w, r)
-	if !ok {
-		return
-	}
-	c, ok := s.customerAt(w, r, store)
-	if !ok {
-		return
-	}
-	var req customerMemberRequest
-	if !jsonbody.Decode(w, r, &req, jsonbody.Options{Limit: maxCustomerBodyBytes}) {
-		return
-	}
-	m, prev, err := store.PutMember(c.ID, req.Identity, req.Role, s.auditActor(r),
-		s.customerAudit(r, auditaction.ActionCustomerMemberAdd, nil))
-	if err != nil {
-		writeCustomerError(w, err)
-		return
-	}
-	s.announceCustomersChange(c.ID)
-	status := http.StatusCreated
-	if prev != nil {
-		status = http.StatusOK
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"customer": c.ID, "member": m, "previous": prev})
-}
-
-// handleCustomerMemberRemove serves DELETE /api/customers/{id}/members?identity=….
-func (s *Server) handleCustomerMemberRemove(w http.ResponseWriter, r *http.Request) {
-	store, ok := s.customersManageable(w, r)
-	if !ok {
-		return
-	}
-	c, ok := s.customerAt(w, r, store)
-	if !ok {
-		return
-	}
-	identity := strings.TrimSpace(r.URL.Query().Get("identity"))
-	if identity == "" {
-		apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, "name the person: ?identity=<email or sub:subject>"))
-		return
-	}
-	removed, err := store.RemoveMember(c.ID, identity, s.customerAudit(r, auditaction.ActionCustomerMemberRemove, nil))
-	if err != nil {
-		writeCustomerError(w, err)
-		return
-	}
-	if removed == nil {
-		apierror.WriteError(w, apierror.New(apierror.CodeNotFound, identity+" is not in "+c.Slug+" by name"))
-		return
-	}
-	s.announceCustomersChange(c.ID)
-	jsonOK(w, map[string]any{"customer": c.ID, "removed": removed})
 }
 
 // customerAssignRequest is the body of POST /api/customers/assign.
@@ -420,6 +363,14 @@ func (s *Server) afterCustomerAssignment(a statedb.CustomerAssignment) {
 		s.broadcastExecutorUpdate("customer", a.ID)
 	case customer.ResourcePool:
 		s.notePoolDashboard(a.ID)
+	case customer.ResourceTeam:
+		// A team's owner is read by the team store too (Task 20523): the
+		// customer it now belongs to keeps it, and its people alone are on
+		// it, from this moment — here and, through the bus, on every member.
+		if store := s.teamStore(); store != nil {
+			_ = store.Refresh()
+		}
+		s.announceTeamsChange(a.ID)
 	}
 }
 
@@ -486,6 +437,15 @@ func writeCustomerError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, statedb.ErrCustomerExists):
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict, "a customer with that slug already exists"))
+	case errors.Is(err, statedb.ErrCustomerMemberExists):
+		apierror.WriteError(w, apierror.New(apierror.CodeConflict, msg+" — change their role instead"))
+	case errors.Is(err, statedb.ErrTooManyInvitations), errors.Is(err, statedb.ErrInvitationUsed),
+		errors.Is(err, statedb.ErrCustomerSuspended):
+		apierror.WriteError(w, apierror.New(apierror.CodeConflict, msg))
+	case errors.Is(err, statedb.ErrInvitationNotFound):
+		apierror.WriteError(w, apierror.New(apierror.CodeNotFound, "there is no such invitation"))
+	case errors.Is(err, statedb.ErrInvitationVoid):
+		apierror.WriteError(w, apierror.New(apierror.CodeForbidden, "only an administrator of the customer sends its invitations"))
 	case errors.Is(err, statedb.ErrCustomerNotFound), errors.Is(err, statedb.ErrExecutorNotFound),
 		errors.Is(err, statedb.ErrExecutorPoolNotFound), errors.Is(err, statedb.ErrTeamNotFound):
 		apierror.WriteError(w, apierror.New(apierror.CodeNotFound, msg))
@@ -515,6 +475,7 @@ func (s *Server) customerAudit(r *http.Request, action auditaction.Action, extra
 // operator's reason, so the API and the CLI record a change alike.
 func CustomerAuditRows(actor, via string, action auditaction.Action, extra map[string]any) customer.Audit {
 	return func(c statedb.CustomerChange) ([]*statedb.AuditEvent, error) {
+		act := action
 		payload := map[string]any{"via": via}
 		for k, v := range extra {
 			if s, ok := v.(string); ok && s == "" {
@@ -524,6 +485,12 @@ func CustomerAuditRows(actor, via string, action auditaction.Action, extra map[s
 		}
 		entity := ""
 		switch {
+		case c.Released != nil:
+			// A hold let go: recorded as its own action whatever the caller
+			// named, since the removal behind it already has its row.
+			act = auditaction.ActionCustomerMemberRelease
+			entity = c.Released.CustomerID + "|" + c.Released.IdentityKey
+			payload["customer"], payload["identity"] = c.Released.CustomerID, c.Released.IdentityKey
 		case c.Assignment != nil:
 			a := c.Assignment
 			entity = a.Kind + "|" + a.ID
@@ -538,6 +505,9 @@ func CustomerAuditRows(actor, via string, action auditaction.Action, extra map[s
 			payload["customer"], payload["identity"], payload["role"] = m.CustomerID, m.IdentityKey, m.Role
 			if c.MemberNext != nil && c.MemberPrev != nil && c.MemberPrev.Role != c.MemberNext.Role {
 				payload["previous_role"] = c.MemberPrev.Role
+			}
+			if c.Held {
+				payload["held"] = true
 			}
 		default:
 			row := c.Next
@@ -563,7 +533,7 @@ func CustomerAuditRows(actor, via string, action auditaction.Action, extra map[s
 		if err != nil {
 			return nil, err
 		}
-		return []*statedb.AuditEvent{{Actor: actor, EventType: string(action), EntityType: "customer",
+		return []*statedb.AuditEvent{{Actor: actor, EventType: string(act), EntityType: "customer",
 			EntityID: entity, Payload: string(body)}}, nil
 	}
 }

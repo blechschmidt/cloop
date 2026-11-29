@@ -1928,6 +1928,34 @@
       });
     }
 
+    // loadCustomer draws Settings → Customer (Task 20523): a customer's own
+    // people, teams and invitations, for its customer.admin people and the
+    // hub's administrators. The section's script, deferred/customers.js, is
+    // fetched only for somebody who keeps a customer; everyone else's Settings
+    // asks for the list and shows nothing. The page names the script in no
+    // <meta>: its URL is filled in here by the hub (static.go), and the
+    // <meta> the loader looks for is added when it is first wanted.
+    const CUSTOMERS_SRC = '{{asset:customers.js}}';
+    function loadCustomer() {
+      const sec = document.getElementById('customerSection');
+      if (!sec || !h.oidc()) return Promise.resolve();
+      return api('/api/customers').then(d => {
+        const list = ((d && d.customers) || []).filter(c => d.manage || (c.my_role === 'customer.admin' && c.status === 'active'));
+        sec.style.display = list.length ? '' : 'none';
+        if (!list.length) return;
+        if (!document.querySelector('meta[name="cloop-customers-src"]')) {
+          const m = document.createElement('meta');
+          m.setAttribute('name', 'cloop-customers-src');
+          m.setAttribute('content', CUSTOMERS_SRC);
+          document.head.appendChild(m);
+        }
+        return h.panel('customers').then(p => p.load(list, !!d.manage));
+      }).catch(() => {
+        const b = document.getElementById('customerBody');
+        if (b) b.textContent = 'The Customer section did not load. Open Settings again to retry.';
+      });
+    }
+
     // ── Teams (Task 20478) ──────────────────────────────────────────────────────
     // Named groups of people a project can be shared with. Administrators keep
     // them (user.manage): who is on a team decides who reaches every project
@@ -2075,7 +2103,7 @@
     function open() {
       loadHubHealth();
       loadKnowledgeSources();
-      loadConfig(); loadSTTSettings(); loadOIDCSettings(); loadSCIM(); loadTeams(); loadStaticToken(); loadTelemetryPolicy();
+      loadConfig(); loadSTTSettings(); loadOIDCSettings(); loadSCIM(); loadTeams(); loadCustomer(); loadStaticToken(); loadTelemetryPolicy();
       loadNotifications();
       loadCIPanel();
       loadGitHubApps(); loadUSBSettings(); loadGlassesLink();
@@ -2397,6 +2425,11 @@
               placeholder="The matter, e.g. LH-17" style="flex:1;min-width:160px" data-enter="holdPlace">
             <button class="btn" data-act="holdPlace">Place hold</button>
           </div>
+        </div>
+
+        <div class="settings-section" id="customerSection" style="display:none">
+          <h3>Customer <span id="customerBadge" class="badge"></span></h3>
+          <div id="customerBody" style="font-size:13px"></div>
         </div>
 
         <div class="settings-section" id="teamsSection" data-global-perm="user.manage" data-perm-hide>

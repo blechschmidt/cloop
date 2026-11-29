@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<!--
+  Join a customer through an invitation (Task 20523).
+
+  A customer's administrator invites a person by email and sends them a link
+  to this page. The invitation's token rides in the link's fragment, which a
+  browser never sends to a server; the page's script keeps it in this tab's
+  session storage, takes it out of the address bar, and sends it to the hub in
+  a JSON body. Without a session the script sends the browser through the
+  identity provider first, with no token in that URL, and comes back here.
+
+  A document of its own, not a dashboard tab: it costs the dashboard's first
+  paint nothing, and it runs no script but js/page/invite.js (the hub's policy
+  runs no inline script and no inline handler). Every value the hub returns is
+  set as text, never as markup: a customer's name is whatever an administrator
+  typed.
+
+  Joining is a decision the person makes with a button, not something that
+  happens when the link is opened: belonging to a customer holds them inside
+  it, so it can take away what they reach today.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Join a customer · cloop</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--fg:#c9d1d9;--dim:#8b949e;--accent:#58a6ff;--warn-bg:#3a2a12;--warn-line:#d29922;--bad:#f85149;--good:#3fb950}
+@media (prefers-color-scheme: light){:root{--bg:#f6f8fa;--card:#fff;--line:#d0d7de;--fg:#1f2328;--dim:#59636e;--accent:#0969da;--warn-bg:#fff8c5;--warn-line:#9a6700;--bad:#cf222e;--good:#1a7f37}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:100%;max-width:34rem;margin:6vh 1rem 2rem;padding:1.75rem;background:var(--card);border:1px solid var(--line);border-radius:12px}
+h1{font-size:1.25rem;margin:0 0 .5rem;overflow-wrap:anywhere}
+p{margin:.5rem 0}
+.lead{color:var(--dim)}
+button,a.button{display:inline-block;padding:.6rem 1.1rem;font:inherit;font-weight:600;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer;text-decoration:none}
+button:disabled{opacity:.55;cursor:default}
+button.primary,a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.warning{margin:1.1rem 0;padding:.85rem 1rem;background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:8px}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1rem;margin:1rem 0}
+dt{color:var(--dim)}
+dd{margin:0;word-break:break-word;overflow-wrap:anywhere}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.actions{display:flex;gap:.75rem;flex-wrap:wrap;align-items:center;margin-top:1.25rem}
+#status{min-height:1.5em;margin-top:1rem;font-weight:600;overflow-wrap:anywhere}
+#status.bad{color:var(--bad)}
+#status.good{color:var(--good)}
+[hidden]{display:none!important}
+@media (max-width:420px){dl{grid-template-columns:1fr}dt{margin-top:.4rem}main{padding:1.25rem}}
+</style>
+<script src="{{asset:invite.js}}" defer></script>
+</head>
+<body>
+<main>
+  <h1 id="title">Your invitation</h1>
+  <p id="lead" class="lead">Checking your invitation…</p>
+
+  <section id="invitation" hidden aria-labelledby="title">
+    <dl>
+      <dt>Customer</dt><dd id="customer"></dd>
+      <dt>Your role there</dt><dd id="role"></dd>
+      <dt>Sent to</dt><dd id="email" class="mono"></dd>
+      <dt>Invited by</dt><dd id="by"></dd>
+      <dt>Open until</dt><dd id="until"></dd>
+      <dt>Signed in as</dt><dd id="you" class="mono"></dd>
+    </dl>
+    <div id="confines" class="warning" hidden></div>
+    <div class="actions">
+      <button type="button" id="accept" class="primary">Join</button>
+      <a id="later" class="button" href="/">Not now</a>
+    </div>
+  </section>
+
+  <div id="signin" class="actions" hidden>
+    <button type="button" id="signin-btn" class="primary">Sign in</button>
+  </div>
+  <div id="switch" class="actions" hidden>
+    <button type="button" id="signout">Sign out</button>
+  </div>
+
+  <p id="status" role="status" aria-live="polite"></p>
+  <div id="done" class="actions" hidden>
+    <a id="open" class="button primary" href="/">Open the dashboard</a>
+  </div>
+</main>
+</body>
+</html>

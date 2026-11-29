@@ -113,6 +113,11 @@ type CustomerChange struct {
 	MemberPrev, MemberNext *CustomerMemberRow
 	// Assignment is set for a change of a resource's owner.
 	Assignment *CustomerAssignment
+	// Held is set for a removal by a customer's administrator, which leaves
+	// the person held at the boundary (customer_departures); Released for a
+	// hub administrator letting a held person go.
+	Held     bool
+	Released *CustomerDepartureRow
 }
 
 // CustomerAudit builds the audit events committed together with a customer
@@ -149,11 +154,17 @@ type CustomerPairing struct {
 }
 
 func (p CustomerPairing) String() string {
+	owner := func(c string) string {
+		if c == "" {
+			return "no customer"
+		}
+		return "customer " + c
+	}
 	switch p.Kind {
 	case "binding":
-		return fmt.Sprintf("%s (customer %s) is bound to %s (customer %s)", p.Project, p.ProjectCustomer, p.Other, p.OtherCustomer)
+		return fmt.Sprintf("%s (%s) is bound to %s (%s)", p.Project, owner(p.ProjectCustomer), p.Other, owner(p.OtherCustomer))
 	case "share":
-		return fmt.Sprintf("%s (customer %s) is shared with %s (customer %s)", p.Project, p.ProjectCustomer, p.Other, p.OtherCustomer)
+		return fmt.Sprintf("%s (%s) is shared with %s (%s)", p.Project, owner(p.ProjectCustomer), p.Other, owner(p.OtherCustomer))
 	default:
 		return fmt.Sprintf("%s (customer %s) and %s (customer %s) are on each other's readers list", p.Project, p.ProjectCustomer, p.Other, p.OtherCustomer)
 	}
@@ -494,6 +505,11 @@ func (d *DB) RemoveCustomerMember(customerID, identityKey string, audit Customer
 		if _, err := tx.Exec(`DELETE FROM customer_members WHERE customer_id = ? AND identity_key = ?`, customerID, key); err != nil {
 			return nil, fmt.Errorf("statedb: remove %s from customer %s: %w", key, customerID, classifyDriverErr(err))
 		}
+		// The removal a hub administrator — or the operator — makes lets the
+		// person go: an earlier hold on them for this customer goes with it.
+		if _, err := tx.Exec(`DELETE FROM customer_departures WHERE customer_id = ? AND identity_key = ?`, customerID, key); err != nil {
+			return nil, fmt.Errorf("statedb: let %s go from customer %s: %w", key, customerID, classifyDriverErr(err))
+		}
 		removed = &have[0]
 		if audit == nil {
 			return nil, nil
@@ -710,11 +726,16 @@ func customerOfExecutorTx(q customerQuerier, id string) (string, error) {
 }
 
 // customerOfShareTx returns the customer owning the grantee of a project
-// share: a team's owner, or "" for a person and for the built-in team.
+// share: a team's owner, the customer of a customer's built-in team, or ""
+// for a person and for the hub's built-in team.
 func customerOfShareTx(q customerQuerier, identityKey string) (string, error) {
 	slug, ok := TeamSlugOfKey(identityKey)
 	if !ok || slug == EveryoneTeam {
 		return "", nil
+	}
+	// Everyone in a customer (Task 20523) is that customer's by its name.
+	if id, builtin := CustomerOfBuiltinTeam(slug); builtin {
+		return id, nil
 	}
 	return customerOfColumnTx(q, `SELECT customer_id FROM teams WHERE slug = ?`, slug)
 }
@@ -755,14 +776,25 @@ func requireBindingWithinCustomerTx(q customerQuerier, project, executor string)
 		ProjectCustomer: pc, OtherCustomer: ec}}}
 }
 
-// requireShareWithinCustomerTx refuses sharing project with a team another
-// customer owns.
+// requireShareWithinCustomerTx refuses sharing project with a team a
+// customer owns — one of its teams, or everyone in it — unless the project
+// is that customer's too (Task 20523): a customer's team decides who is on it
+// from inside the customer, so it reaches that customer's projects alone, as
+// a customer's executor runs them alone (bindingAllowed).
 func requireShareWithinCustomerTx(q customerQuerier, project, identityKey string) error {
 	tc, err := customerOfShareTx(q, identityKey)
+	if err != nil || tc == "" {
+		return err
+	}
+	pc, err := customerOfProjectTx(q, project)
 	if err != nil {
 		return err
 	}
-	return requireSameCustomerTx(q, "share", project, identityKey, tc)
+	if bindingAllowed(pc, tc) {
+		return nil
+	}
+	return &CustomerBoundaryError{Pairings: []CustomerPairing{{Kind: "share", Project: project, Other: identityKey,
+		ProjectCustomer: pc, OtherCustomer: tc}}}
 }
 
 // requireReaderWithinCustomerTx refuses a readers-list entry joining two
@@ -844,7 +876,9 @@ func assignmentConflictsTx(tx *sql.Tx, kind, id, customerID string) ([]CustomerP
 	var out []CustomerPairing
 	add := func(p CustomerPairing) {
 		ok := customersMeet(p.ProjectCustomer, p.OtherCustomer)
-		if p.Kind == "binding" {
+		if p.Kind == "binding" || p.Kind == "share" {
+			// A customer's executor, pool and team reach that customer's
+			// projects alone (Task 20523 for teams).
 			ok = bindingAllowed(p.ProjectCustomer, p.OtherCustomer)
 		}
 		if !ok {
