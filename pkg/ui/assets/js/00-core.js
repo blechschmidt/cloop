@@ -73,7 +73,15 @@ function runAction(el, name, ev) {
     // A dialog's backdrop: a click on the element itself, not inside it.
     if (type === 'click' && t.dataset && t.dataset.actionBackdrop) return runAction(t, t.dataset.actionBackdrop, ev);
     const el = t.closest('[' + attr + ']');
-    if (el && !el.disabled) return runAction(el, el.dataset[key], ev);
+    if (el && !el.disabled) {
+      // A link to a view (data-route, Task 20534): a plain click opens it
+      // here; a click with a modifier is the browser's — a new tab, a window.
+      if (type === 'click' && t.closest('a[data-route]')) {
+        if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        ev.preventDefault();
+      }
+      return runAction(el, el.dataset[key], ev);
+    }
     if (type !== 'keydown' || ev.isComposing) return;
     // Enter in a field submits what data-action-enter names; Shift+Enter is
     // left to a textarea for a new line.
@@ -393,9 +401,10 @@ act('switchTab', function(name) {
 
   // In multi-project mode, show/hide breadcrumb and project selector: the
   // breadcrumb on the open project's own tabs, never on a global one. By the
-  // tab on screen now, not by name: a link that opens a project does so from
-  // inside the Projects tab's own load above, and this is still that tab's
-  // call when it returns — it put "Global" over the project it had just opened.
+  // tab on screen now, not by name: a loader above may have switched tabs
+  // itself, and this is still the outer call when it returns. A link used to
+  // open its project from inside the Projects tab's load, and the outer call
+  // put "Global" over the project it had just opened.
   if (isMultiProject) {
     const bc = document.getElementById('projectBreadcrumb');
     updateProjectSelector();
@@ -404,7 +413,95 @@ act('switchTab', function(name) {
 
   // Update scope hint badge in header to make project-vs-global clear.
   updateScopeHint(activeTab);
+  syncURL();
 }, ARG);
+
+// ── Addresses (Task 20534) ───────────────────────────────────────────────────
+//
+// The address bar names the view on screen, so a reload, a bookmark or a link
+// sent to someone opens it again, and Back and Forward step between views:
+//
+//   ?project=<path>  the open project, by path: indices shift
+//   &tab=<name>      left out for a project's Overview, and with none open for
+//                    the landing tab (Projects; a lone project's Overview)
+//   &task=<id>       the task whose details are open
+//
+// Boot opens what the address it was loaded with names (route, called by
+// resumeView) and only then starts writing it: until then the page shows
+// defaults, not a view anybody chose.
+let routed = false;
+// The task whose details are open; the one whose opening pushed the entry on
+// screen; whether this turn has pushed an entry already; whether the next Back
+// is closeTaskDetails' own.
+let routeTask = 0, taskEntry = 0, pushed = false, selfBack = false;
+
+// The tab an address that names none opens: a project's Overview, or with
+// none open the landing tab.
+const homeTab = () => selectedProjectPath || !isMultiProject ? 'overview' : 'projects';
+
+// The address's part naming a project. The path's slashes are left as they
+// are, which a query may hold, so the address stays readable.
+const projectParam = path => 'project=' + encodeURIComponent(path).replace(/%2F/g, '/');
+
+function routeURL() {
+  const q = [];
+  if (selectedProjectPath) q.push(projectParam(selectedProjectPath));
+  if (activeTab !== homeTab()) q.push('tab=' + activeTab);
+  if (routeTask) q.push('task=' + routeTask);
+  return location.pathname + (q.length ? '?' + q.join('&') : '');
+}
+
+// syncURL writes the view into the address: a new entry, or with replace one
+// in place of the entry on screen, for a change nobody navigated to. A press
+// that opens a project, then its Tasks, then a task is one entry, not three.
+function syncURL(replace) {
+  const u = routeURL(), was = location.pathname + location.search;
+  if (!routed || u === was) return;
+  replace = replace || pushed;
+  // An entry that only opened a task's details: closing them goes back.
+  taskEntry = !replace && u.replace(/[?&]task=\d+$/, '') === was ? routeTask : 0;
+  history[replace ? 'replaceState' : 'pushState'](null, '', u);
+  if (!replace) Promise.resolve(pushed = true).then(() => { pushed = false; });
+}
+
+// quietly makes a change of view nobody asked for — a list that no longer
+// holds the open project, Back, Forward — without adding to the history, then
+// sets the address to what is on screen.
+function quietly(fn) {
+  const was = routed;
+  routed = false;
+  try { fn(); } finally { routed = was; }
+  syncURL(true);
+}
+
+// route opens what the address names: at boot, and on Back and Forward. A
+// project the list does not hold is said so, and none of its views is opened:
+// on a hub with one project, its tab and task would be that project's. What
+// cannot be shown is left out of the address written after. A hub with one
+// project has it in view whether or not the address names it.
+function route(projects) {
+  const q = new URLSearchParams(location.search), path = q.get('project');
+  let tab = q.get('tab'), task = parseInt(q.get('task'));
+  if (!document.getElementById('tab-' + tab)) tab = '';
+  const i = path ? projects.findIndex(p => p.path === path) : -1;
+  if (path && i < 0) {
+    toast('That project is not in your list', 'err');
+    if (!GLOBAL_TABS.includes(tab)) tab = task = '';
+  }
+  if (i >= 0) { if (isMultiProject && i !== selectedProjectIdx) openProject(i, projects[i].name, tab); }
+  else if (selectedProjectIdx !== null) clearProjectSelection();
+  tab = tab || homeTab();
+  if (tab !== activeTab) switchTab(tab);
+  if (task > 0 && !noneOpen()) { if (task !== routeTask) openTaskDetails(task); }
+  else if (routeTask) closeTaskDetails();
+}
+
+// Back and Forward. A dialog belongs to the view it was opened over: left
+// open, one could write to the project Back has just left.
+addEventListener('popstate', () => selfBack ? selfBack = false : routed && quietly(() => {
+  OVERLAY_STACK.slice().reverse().forEach(o => o.dismiss && o.dismiss());
+  route(projList());
+}));
 
 // updateScopeHint reflects whether the active tab is per-project or global.
 // In single-project mode the hint still appears so the distinction is clear.

@@ -1624,7 +1624,9 @@
      `anywhere` shrinks min-content too, which is what actually lets the card
      fit. min-width holds the desktop column alignment and is harmless below it,
      since the mobile card is a column and sizes to the available width. */
-  .proj-name   { font-weight: 600; font-size: 14px; min-width: 120px; overflow-wrap: anywhere; }
+  /* A link to the project (Task 20534): it reads as the card's title, not as
+     a link inside it. */
+  .proj-name   { font-weight: 600; font-size: 14px; min-width: 120px; overflow-wrap: anywhere; color: inherit; text-decoration: none; }
   .proj-goal   { flex: 1; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
   /* Why a paused project stopped. Amber rather than muted grey: on a grid of
      projects this is the line that tells an operator whether to act, so it

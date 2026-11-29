@@ -54,6 +54,7 @@ type signinResults struct {
 		TasksActive bool     `json:"tasks_active"`
 		SocketScope *int     `json:"socket_scope"`
 		ResumeLeft  *string  `json:"resume_left"`
+		Toast       string   `json:"toast"`
 		Error       string   `json:"error"`
 	} `json:"resume"`
 	SavesTheView signinView `json:"saves_the_view"`
@@ -99,16 +100,17 @@ func TestDashboard_UnauthorizedPicksTheRightSignIn(t *testing.T) {
 	res := runSigninScenarios(t)
 
 	// navigatedToSignIn asserts exactly one navigation, to the hub's own login
-	// route, carrying where the user was.
-	navigatedToSignIn := func(t *testing.T, assigns []string) {
+	// route, carrying where the user was: the address, which names the view
+	// on screen (Task 20534), or / where only the defaults were.
+	navigatedToSignIn := func(t *testing.T, assigns []string, from string) {
 		t.Helper()
 		if len(assigns) != 1 {
 			t.Fatalf("navigations = %v, want exactly one sign-in redirect", assigns)
 		}
 		u, err := url.Parse(assigns[0])
-		if err != nil || u.Path != "/auth/login" || u.Query().Get("return") != "/" {
-			t.Fatalf("navigated to %q, want /auth/login?return=/ — the return path is what "+
-				"puts the user back on the page they were on", assigns[0])
+		if err != nil || u.Path != "/auth/login" || u.Query().Get("return") != from {
+			t.Fatalf("navigated to %q, want /auth/login?return=%s — the return path is what "+
+				"puts the user back on the page they were on", assigns[0], url.QueryEscape(from))
 		}
 	}
 
@@ -121,7 +123,7 @@ func TestDashboard_UnauthorizedPicksTheRightSignIn(t *testing.T) {
 			t.Error("the token prompt opened on an SSO hub — it asks for an access token " +
 				"no identity provider issues (Task 20330)")
 		}
-		navigatedToSignIn(t, v.Assigns)
+		navigatedToSignIn(t, v.Assigns, "/")
 		if v.SigninAt == nil {
 			t.Error("the navigation left no record for the loop guard on the page it returns to")
 		}
@@ -155,7 +157,7 @@ func TestDashboard_UnauthorizedPicksTheRightSignIn(t *testing.T) {
 		if s.First.LoginModal || s.Second.LoginModal {
 			t.Error("the token prompt opened when the socket's reconnect probe was refused")
 		}
-		navigatedToSignIn(t, s.First.Assigns)
+		navigatedToSignIn(t, s.First.Assigns, "/")
 		if len(s.Second.Assigns) != 1 {
 			t.Errorf("navigations after a second refusal = %v, want still one: a hub that keeps "+
 				"refusing must not bounce the tab to the provider in a loop", s.Second.Assigns)
@@ -177,7 +179,7 @@ func TestDashboard_UnauthorizedPicksTheRightSignIn(t *testing.T) {
 			t.Error("an unhinted 401 after /api/me reported no session opened the token prompt — " +
 				"\"no live session\" was read as \"not an SSO hub\" (Task 20330)")
 		}
-		navigatedToSignIn(t, v.Assigns)
+		navigatedToSignIn(t, v.Assigns, "/")
 	})
 
 	t.Run("a sign-in that came back without a session is not repeated", func(t *testing.T) {
@@ -218,6 +220,9 @@ func TestDashboard_UnauthorizedPicksTheRightSignIn(t *testing.T) {
 		if len(s.Assigns) != 0 {
 			t.Errorf("a healthy page load navigated: %v", s.Assigns)
 		}
+		if !strings.Contains(s.Toast, "press that button once more") {
+			t.Errorf("back from a confirm-it's-you sign-in the page said %q; want it to ask for the button again", s.Toast)
+		}
 	})
 
 	t.Run("leaving for a sign-in records the view", func(t *testing.T) {
@@ -225,19 +230,12 @@ func TestDashboard_UnauthorizedPicksTheRightSignIn(t *testing.T) {
 		if v.Error != "" {
 			t.Fatalf("scenario failed: %s", v.Error)
 		}
-		navigatedToSignIn(t, v.Assigns)
-		if v.Resume == nil {
-			t.Fatal("no view saved for the page the sign-in returns to")
-		}
-		var saved struct {
-			Path string `json:"path"`
-			Tab  string `json:"tab"`
-		}
-		if err := json.Unmarshal([]byte(*v.Resume), &saved); err != nil {
-			t.Fatalf("saved view %q: %v", *v.Resume, err)
-		}
-		if saved.Path != "/p/beta" || saved.Tab != "kanban" {
-			t.Errorf("saved view = %+v, want beta's path and the kanban tab", saved)
+		// The address carries the view (Task 20534). A copy in the tab's
+		// storage would outlive the way back and override the next address
+		// the tab opened — a bookmark, a link — within its fifteen minutes.
+		navigatedToSignIn(t, v.Assigns, "/?project=/p/beta&tab=kanban")
+		if v.Resume != nil {
+			t.Errorf("the sign-in left %q in session storage; want the view carried by the return address alone", *v.Resume)
 		}
 	})
 }

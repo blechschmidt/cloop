@@ -49,7 +49,6 @@ const renewState = {
   failures: 0,
   banner: '',
   redirected: false,
-  booted: false,
 };
 
 function noteAuthMode(oidc) {
@@ -211,52 +210,42 @@ function handleUnauthorized(r) {
 }
 
 // signInAgain sends this tab through the identity provider and back to this
-// page, where resumeView reopens the project and tab. A top-level navigation,
-// so the provider's own cookie is first-party: usually two redirects and no
-// prompt. Automatic calls are guarded against looping; the banner's button
-// (force) is a person choosing to try anyway.
+// page: to its address, which names the project, tab and task on screen (Task
+// 20534). A top-level navigation, so the provider's own cookie is first-party:
+// usually two redirects and no prompt. Automatic calls are guarded against
+// looping; the banner's button (force) is a person choosing to try anyway.
 function signInAgain(force, reauth) {
   let last = 0;
   try { last = Number(sessionStorage.getItem('cloop_signin_at')) || 0; } catch (_) {}
   if (!force && (renewState.redirected || Date.now() - last < RENEW.LOOP)) { showRenewBanner('lapsed'); return; }
   renewState.redirected = true;
-  try {
-    sessionStorage.setItem('cloop_signin_at', String(Date.now()));
-    // Before boot finishes there is no view yet, only the defaults.
-    if (renewState.booted) {
-      sessionStorage.setItem('cloop_resume', JSON.stringify({path: selectedProjectPath, tab: activeTab, at: Date.now(), reauth}));
-    }
-  } catch (_) {}
-  const here = window.location.pathname + window.location.search + window.location.hash;
   // reauth (Task 20448): the confirm-it's-you sign-in, made in this tab where
   // no window would open — prompt=login, and back here asking for the button
-  // once more.
+  // once more. The view itself is the address's to carry: a copy kept here
+  // would outlive the way back and override the next address this tab opens.
+  try {
+    sessionStorage.setItem('cloop_signin_at', String(Date.now()));
+    if (reauth) sessionStorage.setItem('cloop_resume', JSON.stringify({at: Date.now(), reauth}));
+  } catch (_) {}
+  const here = window.location.pathname + window.location.search + window.location.hash;
   window.location.assign('/auth/login?' + (reauth ? 'reauth=1&' : '') + 'return=' + encodeURIComponent(here));
 }
 act('signInAgain', function() { signInAgain(true); });
 
-// resumeView reopens what the user was looking at before signInAgain took
-// them away: the project, by path (indices shift), and the tab. Boot calls it
-// last, so it also marks the point from which there is a view worth keeping.
+// resumeView is boot's last step. It opens the view the address names (route,
+// Task 20534) — after a sign-in, the address signInAgain left from — and asks
+// for the button once more where a confirm-it's-you sign-in left a note to.
+// From here on there is a view worth keeping, and the address follows it.
 function resumeView(projects) {
-  renewState.booted = true;
-  // A link that names a tab alone, /?tab=<name> (Task 20456); with project=
-  // it is applyProjects' to open, and gone from the address by now.
-  const tab = new URLSearchParams(location.search).get('tab');
-  if (tab) {
-    history.replaceState(null, '', location.pathname);
-    if (document.getElementById('tab-' + tab)) switchTab(tab);
-  }
+  route(projects);
   let saved = null;
   try {
     saved = JSON.parse(sessionStorage.getItem('cloop_resume'));
     sessionStorage.removeItem('cloop_resume');
   } catch (_) {}
-  if (!saved || Date.now() - saved.at > 900000) return;
-  const i = projects ? projects.findIndex(p => p.path === saved.path) : -1;
-  if (saved.path && i >= 0) openProject(i, projects[i].name);
-  if (saved.tab && saved.tab !== activeTab && document.getElementById('tab-' + saved.tab)) switchTab(saved.tab);
-  if (saved.reauth) toast('Signed in again: press that button once more to finish', 'ok');
+  if (saved && saved.reauth && Date.now() - saved.at < 900000) toast('Signed in again: press that button once more to finish', 'ok');
+  routed = true;
+  syncURL(true);
 }
 
 function showRenewBanner(reason) {

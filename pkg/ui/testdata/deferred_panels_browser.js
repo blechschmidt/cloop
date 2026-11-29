@@ -943,15 +943,19 @@ async function runTabs(cdp, way) {
         if (booting && spec.before) await spec.before(way);
         if (way === 'link') {
           // cold() navigated to the plain page; the link is a page of its own.
+          // The address keeps naming the tab on screen (Task 20534).
           await cold(cdp, BASE + '/?tab=' + encodeURIComponent(tab));
-          r.link_dropped = await cdp.eval(`location.search === ''`);
+          r.address = await cdp.eval(`location.pathname + location.search`);
         } else if (way === 'resume') {
-          // The marker signInAgain leaves for the page it comes back to.
+          // The way back from a sign-in: the address the page left from
+          // (Task 20534), with the note a confirm-it's-you sign-in leaves for
+          // the page it comes back to (reauth_browser.js checks what it says).
           resumeScript = (await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source: `try {
-            sessionStorage.setItem('cloop_resume', JSON.stringify({path: '', tab: ${q(tab)}, at: Date.now()})); } catch (e) {}`})).identifier;
-          await cold(cdp);
+            sessionStorage.setItem('cloop_resume', JSON.stringify({at: Date.now(), reauth: 1})); } catch (e) {}`})).identifier;
+          await cold(cdp, BASE + '/?tab=' + encodeURIComponent(tab));
           await cdp.send('Page.removeScriptToEvaluateOnNewDocument', {identifier: resumeScript});
           resumeScript = null;
+          r.address = await cdp.eval(`location.pathname + location.search`);
         }
         if (way === 'reconnect') {
           const n = streams.length;

@@ -234,6 +234,11 @@ var deferredScripts = []struct{ token, path string }{
 	// first time a task with one is opened: deferred by Task 20496, with
 	// reproduce.js, to pay for the Move dialog's button.
 	{"tdreview.js", "assets/js/deferred/tdreview.js"},
+	// The sandbox terminal a running task's Attach opens (Task 20265), markup
+	// and all, fetched on the first press: deferred by Task 20534 to pay for
+	// the dashboard's addresses. Opening a task's details still fetches
+	// nothing.
+	{"attach.js", "assets/js/deferred/attach.js"},
 }
 
 // pageScripts are scripts a page loads with a script element of its own

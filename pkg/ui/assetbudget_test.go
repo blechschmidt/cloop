@@ -463,6 +463,18 @@ import (
 // a task's details asking for the panel for someone who may add files as well
 // as for a task that has some: 236 B on a set that measured 114,089 B, so
 // 114,325 B after. The ceiling stays: 475 B of slack.
+//
+// Task 20534 gave every view an address: the address bar names the project,
+// tab and task on screen, Back and Forward walk the views, and a project's
+// card links to it. That has to be on first paint — a link is opened by boot,
+// and every tab switch writes the address — and cost 525 B: the router in
+// 00-core.js, the task details' entry, the card's link and its stylesheet
+// line. The set measured 114,346 B at HEAD. It paid with what the addresses
+// made redundant — the view a sign-in round trip kept in session storage,
+// which the address it returns to now carries — and by moving the sandbox
+// terminal a running task's Attach opens, markup and code, to
+// deferred/attach.js: 1,265 B. 113,190 B after. The ceiling stays: 1,610 B of
+// slack.
 const eagerWireBudgetBytes = 114_800
 
 // eagerAsset is one member of the first-paint set.

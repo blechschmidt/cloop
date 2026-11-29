@@ -119,6 +119,34 @@ directory, and asks you to open a project when none is open.
 When the hub has only one project and no features, that project is always the
 one in view, so both groups are shown as soon as the dashboard has loaded.
 
+### Links to a project, a tab or a task
+
+The address bar shows where you are. Bookmark it, reload it or send it to
+someone, and the dashboard opens the same view:
+
+| Address | Opens |
+| --- | --- |
+| `/` | the project list, or on a hub with one project its Overview |
+| `/?project=<path>` | the project's Overview |
+| `/?project=<path>&tab=tasks` | one of the project's tabs |
+| `/?project=<path>&tab=tasks&task=42` | the details of task 42 |
+| `/?tab=executors` | a tab of the whole hub |
+
+`<path>` is the project's directory on the hub. A tab's name in the address is
+not always its label (Activity is `queue`, Knowledge Base is `kb`), so open the
+tab and copy the address. A global tab keeps the open project in its address,
+because Settings and Budget show that project's parts.
+
+**Back** and **Forward** step through the views you opened. Opening a task's
+details is a step of its own: Back, Escape or the close button take you back to
+the list. If your sign-in has ended, the hub sends you through sign-in and back
+to the same address. A link to a project you can't see opens the project list
+and says that the project is not in your list.
+
+On the project list, each project's name is a link. Ctrl+click (⌘+click on a
+Mac) or middle-click opens the project in a new browser tab, and right-click
+offers to copy its address.
+
 This page has one section per screen. For a step-by-step setup (where work may
 run, then a project, then its tasks), see
 [the dashboard walkthrough](walkthrough.md), which uses the same screenshots.

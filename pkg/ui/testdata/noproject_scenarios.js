@@ -60,8 +60,8 @@ function clone(o) { return JSON.parse(JSON.stringify(o)); }
 // switch it refuses. (The shim has no selectors, so the panels' own "active"
 // classes cannot say which tab is on screen.)
 let views;
-// Every address history.replaceState was given.
-let replaced;
+// The address on screen: the shim's history (Task 20534) moves it.
+const address = () => location.pathname + location.search;
 // Set by boot when opts.hold: lets the held project list through.
 let release;
 
@@ -79,11 +79,8 @@ async function boot(opts) {
   h.projects = opts.roster || roster(opts.names || ['alpha', 'beta', 'gamma']);
   h.states = clone(STATES);
   views = [];
-  replaced = [];
   release = null;
   globalThis.cloopTelemetry = {setView: v => views.push(v), setRelease() {}};
-  // As a browser does it: the address loses its query.
-  globalThis.history = {replaceState: (s, t, url) => { replaced.push(url); location.search = ''; }};
   location.search = opts.search || '';
   if (opts.resume) sessionStorage.setItem('cloop_resume', JSON.stringify(Object.assign({at: Date.now()}, opts.resume)));
   if (opts.hold) {
@@ -113,6 +110,8 @@ async function boot(opts) {
 const tab = () => (views.length ? views[views.length - 1] : 'overview');
 const inProject = () => document.body.classList.contains('in-project');
 const urls = (h, from) => h.requests.slice(from || 0).map(r => (r.method === 'GET' ? '' : r.method + ' ') + r.url);
+// The addresses the page wrote in place of the one on screen.
+const rewrites = h => h.history.filter(e => e.op === 'replace').map(e => e.url);
 const socketURL = h => (h.sockets.length ? h.sockets[h.sockets.length - 1].url : '');
 const toastText = () => String(document.getElementById('toast').textContent || '');
 // How many project cards the Projects grid holds.
@@ -272,13 +271,13 @@ const scenarios = {
   // /?tab=tasks names a project's tab and no project: the list stays.
   async link_to_a_project_tab() {
     const h = await boot({search: '?tab=tasks'});
-    return Object.assign(where(h), {replaced, requests: urls(h)});
+    return Object.assign(where(h), {replaced: rewrites(h), address: address(), requests: urls(h)});
   },
 
   // /?tab=settings names a global tab: it opens, with nothing per-project.
   async link_to_a_global_tab() {
     const h = await boot({search: '?tab=settings'});
-    return Object.assign(where(h), {replaced});
+    return Object.assign(where(h), {replaced: rewrites(h), address: address()});
   },
 
   // /?project=<path>&tab=tasks names both: the project opens on that tab, and
@@ -292,7 +291,7 @@ const scenarios = {
     ws.deliver('task_update', clone(STATES[1]));
     await globalThis.__settle(5);
     return Object.assign(where(h), {
-      rendered: globalThis.__renderedTaskIds(), replaced,
+      rendered: globalThis.__renderedTaskIds(), replaced: rewrites(h), address: address(),
       badge: String(document.getElementById('scopeHint').textContent || ''),
       breadcrumb: String(document.getElementById('projectBreadcrumb').style.display || ''),
     });
@@ -305,15 +304,17 @@ const scenarios = {
   },
 
   // Back from a sign-in to a project that is gone meanwhile: its Tasks tab is
-  // not reopened over nothing.
+  // not reopened over nothing. The sign-in returns to the address the page
+  // left from (Task 20534), and the note a confirm-it's-you sign-in leaves
+  // names no view of its own.
   async resume_without_the_project() {
-    const h = await boot({resume: {path: '/srv/gone', tab: 'tasks'}});
+    const h = await boot({search: '?project=/srv/gone&tab=tasks', resume: {reauth: true}});
     return where(h);
   },
 
   // Back from a sign-in to a project that is still there: project and tab.
   async resume_with_the_project() {
-    const h = await boot({resume: {path: '/srv/gamma', tab: 'tasks'}});
+    const h = await boot({search: '?project=/srv/gamma&tab=tasks', resume: {reauth: true}});
     return where(h);
   },
 

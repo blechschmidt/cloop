@@ -660,13 +660,16 @@ func TestDashboard_NoProjectOpen_NothingPerProjectIsReachable(t *testing.T) {
 		}
 	}
 
-	// Links.
-	var link struct {
+	// Links. The address names the view the page ends up on (Task 20534): a
+	// link to a view that cannot be shown is rewritten, once, to the one shown.
+	type linkView struct {
 		noProjectView
 		Replaced   []string `json:"replaced"`
+		Address    string   `json:"address"`
 		Badge      string   `json:"badge"`
 		Breadcrumb string   `json:"breadcrumb"`
 	}
+	var link linkView
 	decodeScenario(t, raw, "link_to_a_project_tab", &link)
 	if link.Tab != "projects" || link.InProject {
 		t.Errorf("/?tab=tasks with no project: on %q, navigation on = %v; want the project list", link.Tab, link.InProject)
@@ -674,28 +677,31 @@ func TestDashboard_NoProjectOpen_NothingPerProjectIsReachable(t *testing.T) {
 	if got := askedOfNoProject(t, link.Requests); len(got) != 0 {
 		t.Errorf("/?tab=tasks with no project asked for: %v", got)
 	}
-	if len(link.Replaced) != 1 {
-		t.Errorf("/?tab=tasks: the query was rewritten %d times (%v), want once — a reload must not ask again", len(link.Replaced), link.Replaced)
+	if !reflect.DeepEqual(link.Replaced, []string{"/"}) || link.Address != "/" {
+		t.Errorf("/?tab=tasks: the address was rewritten to %v and reads %q; want it rewritten once, to /, "+
+			"the list it shows — a reload must not ask again", link.Replaced, link.Address)
 	}
-	link.Tab, link.InProject = "", false
+	link = linkView{}
 	decodeScenario(t, raw, "link_to_a_global_tab", &link)
 	if link.Tab != "settings" || link.InProject {
 		t.Errorf("/?tab=settings: on %q, navigation on = %v; want Settings with the navigation off", link.Tab, link.InProject)
 	}
-	link = struct {
-		noProjectView
-		Replaced   []string `json:"replaced"`
-		Badge      string   `json:"badge"`
-		Breadcrumb string   `json:"breadcrumb"`
-	}{}
+	if len(link.Replaced) != 0 || link.Address != "/?tab=settings" {
+		t.Errorf("/?tab=settings: the address was rewritten to %v and reads %q; want it left as it is, "+
+			"since it names the view on screen", link.Replaced, link.Address)
+	}
+	link = linkView{}
 	decodeScenario(t, raw, "link_to_a_project_and_tab", &link)
 	if link.Tab != "tasks" || !link.InProject || !strings.Contains(link.Socket, "project_idx=1") ||
 		!reflect.DeepEqual(link.Rendered, []int{201, 202}) {
 		t.Errorf("/?project=/srv/beta&tab=tasks: on %q, navigation on = %v, stream %q, tasks %v; "+
 			"want beta's Tasks tab", link.Tab, link.InProject, link.Socket, link.Rendered)
 	}
-	if len(link.Replaced) != 1 {
-		t.Errorf("/?project=…&tab=tasks rewrote the address %d times (%v), want once", len(link.Replaced), link.Replaced)
+	// The link spelled the path's slashes %2F; the address the page writes
+	// keeps them readable.
+	if want := "/?project=/srv/beta&tab=tasks"; !reflect.DeepEqual(link.Replaced, []string{want}) || link.Address != want {
+		t.Errorf("/?project=%%2Fsrv%%2Fbeta&tab=tasks: the address was rewritten to %v and reads %q; want it "+
+			"rewritten once, to %s", link.Replaced, link.Address, want)
 	}
 	if link.Badge != "Project" || link.Breadcrumb != "flex" {
 		t.Errorf("/?project=/srv/beta&tab=tasks: the header's badge reads %q and its breadcrumb is %q; want "+

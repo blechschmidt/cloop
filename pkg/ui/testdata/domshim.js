@@ -267,9 +267,68 @@ globalThis.MediaRecorder = class FakeMediaRecorder {
   }
 };
 globalThis.matchMedia = () => ({matches: false, addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}});
-globalThis.addEventListener = () => {};
-globalThis.removeEventListener = () => {};
+// Window listeners are kept, by type, so the history below can fire popstate.
+// Nothing else is ever dispatched to them: dispatchEvent stays a no-op.
+const windowListeners = {};
+globalThis.addEventListener = (type, fn) => { (windowListeners[type] ||= []).push(fn); };
+globalThis.removeEventListener = (type, fn) => {
+  const l = windowListeners[type] || [];
+  if (l.includes(fn)) l.splice(l.indexOf(fn), 1);
+};
 globalThis.dispatchEvent = () => true;
+
+// ── history ─────────────────────────────────────────────────────────────────
+//
+// The session history the address bar steps through (Task 20534). pushState
+// and replaceState move the address; back, forward and go move along the
+// entries and fire popstate a task later, as a browser does. A scenario that
+// sets location.search before the bundle runs is loading that address: the
+// entry on screen is always read back from location before it is left.
+// __harness.history lists every call, so a scenario can tell a new entry from
+// one written in place.
+const historyEntries = [{url: '/', state: null}];
+let historyAt = 0;
+
+function setAddress(url) {
+  const u = new URL(String(url), 'https://hub.example' + location.pathname + location.search);
+  location.pathname = u.pathname;
+  location.search = u.search;
+  location.hash = u.hash;
+  location.href = u.href;
+}
+
+globalThis.history = {
+  get length() { return historyEntries.length; },
+  get state() { return historyEntries[historyAt].state; },
+  scrollRestoration: 'auto',
+  pushState(state, title, url) {
+    historyEntries[historyAt].url = location.pathname + location.search;
+    historyEntries.splice(historyAt + 1);
+    historyEntries.push({state});
+    historyAt++;
+    setAddress(url);
+    historyEntries[historyAt].url = location.pathname + location.search;
+    harness.history.push({op: 'push', url: historyEntries[historyAt].url});
+  },
+  replaceState(state, title, url) {
+    setAddress(url);
+    historyEntries[historyAt] = {state, url: location.pathname + location.search};
+    harness.history.push({op: 'replace', url: historyEntries[historyAt].url});
+  },
+  go(n) {
+    historyEntries[historyAt].url = location.pathname + location.search;
+    const to = historyAt + (n || 0);
+    if (!n || to < 0 || to >= historyEntries.length) return;
+    setTimeout(() => {
+      historyAt = to;
+      setAddress(historyEntries[to].url);
+      harness.history.push({op: 'traverse', url: historyEntries[to].url});
+      for (const fn of (windowListeners.popstate || []).slice()) fn({type: 'popstate', state: historyEntries[to].state});
+    }, 0);
+  },
+  back() { this.go(-1); },
+  forward() { this.go(1); },
+};
 globalThis.scrollTo = () => {};
 globalThis.getComputedStyle = () => ({getPropertyValue: () => ''});
 globalThis.requestAnimationFrame = fn => setTimeout(() => fn(Date.now()), 0);
@@ -313,6 +372,9 @@ const harness = {
   micTracks: [{live: true, stop() { this.live = false; }}],
   // Deferred panels whose fetch fails, by name (see "deferred panels" above).
   deferredFail: {},
+  // Every history call the page made, in order: {op: 'push' | 'replace' |
+  // 'traverse', url}, the url the address then showed.
+  history: [],
 };
 globalThis.__harness = harness;
 

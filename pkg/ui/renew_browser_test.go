@@ -279,8 +279,10 @@ func TestSilentRenewalInBrowser(t *testing.T) {
 		if p.LoginRequests != 1 {
 			t.Fatalf("/auth/login requested %d times, want 1", p.LoginRequests)
 		}
-		if !p.SignedIn || p.Location != base+"/" {
-			t.Fatalf("after the sign-in: signed in %v at %q, want %s/", p.SignedIn, p.Location, base)
+		// The address names the view the user left (Task 20534): the sign-in
+		// returns to it, and it is what brings the Audit tab back.
+		if !p.SignedIn || p.Location != base+"/?tab=audit" {
+			t.Fatalf("after the sign-in: signed in %v at %q, want %s/?tab=audit", p.SignedIn, p.Location, base)
 		}
 		if !p.AuditTabActive {
 			t.Error("the sign-in came back to a different tab than the user left")

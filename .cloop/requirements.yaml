@@ -893,3 +893,30 @@ requirements:
         command: go test ./pkg/ui -run '^TestEveryProjectListCarriesTheMultiProjectFlag$'
       - name: every way into a project's tab, and what the page asks the hub for
         command: go test ./pkg/ui -run '^(TestDashboard_NoProjectOpen_NothingPerProjectIsReachable|TestDashboard_NoProjectOpen_NavigationFollowsTheProject|TestDashboard_NoProjectOpen_TheProjectListDecides|TestDashboard_NoProjectOpen_PaletteAndHelp|TestDashboard_NoProjectOpen_ResyncReadsNoProject|TestDashboard_NoProjectOpen_NothingIsAskedOrSavedForTheHubsOwnProject)$'
+  - id: R-41
+    title: The dashboard's address shall name the project, tab and task on screen, so that opening it opens that view.
+    status: approved
+    priority: should
+    tags: [correctness, dashboard]
+    details: |-
+      The address bar reads /?project=<path>&tab=<name>&task=<id>, each part
+      left out where it is the default: a project's Overview, and with no
+      project open the hub's landing tab. Opening an address opens the view it
+      names, so a reload, a bookmark, a link sent to someone and the way back
+      from a sign-in land where the address says. Moving around writes the
+      address, one history entry per press however many steps the press takes,
+      and Back and Forward walk the views without writing more. A task's
+      details are an entry of their own that closing them undoes, and Back
+      closes any dialog the view it leaves had open, so the dialog cannot act
+      on the project Back went to. A view nobody navigated to (the open
+      project leaving the list) rewrites the entry on screen instead of adding
+      one. A link to a project the viewer's list does not hold opens none of
+      its views and says so. The sign-in round trip keeps no copy of the view
+      beside the address, which could reopen it over a later link. A browser
+      test in the package's suite drives the same in Chrome, with the
+      browser's own Back and Forward, a reload, and a Ctrl+click that opens a
+      project's card link in a tab of its own. Promised in
+      docs/getting-started/web-ui.md, "Links to a project, a tab or a task".
+    tests:
+      - name: links, navigation, Back and Forward, task details and the way back from a sign-in
+        command: go test ./pkg/ui -run '^(TestDashboard_Addresses|TestDashboard_UnauthorizedPicksTheRightSignIn)$'

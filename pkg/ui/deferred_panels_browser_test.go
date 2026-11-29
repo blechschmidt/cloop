@@ -310,7 +310,7 @@ type movedTabScenario struct {
 	Problems     []string `json:"problems"`
 	BootProblems []string `json:"boot_problems"`
 	MS           int      `json:"ms"`
-	LinkDropped  bool     `json:"link_dropped"`
+	Address      string   `json:"address"`
 	Reconnected  []string `json:"reconnected"`
 	AfterEvent   bool     `json:"after_event"`
 }
@@ -362,9 +362,11 @@ func checkMovedTabs(t *testing.T, way string, got map[string]movedTabScenario) {
 			t.Errorf("%s: opening it logged errors:\n  %s", tab, strings.Join(s.Problems, "\n  "))
 		}
 		switch way {
-		case "link":
-			if !s.LinkDropped {
-				t.Errorf("%s: the link's query is still in the address, so a reload opens the tab again", tab)
+		case "link", "resume":
+			// The address names the view on screen (Task 20534), so a reload
+			// opens the tab again, and a sign-in comes back to it.
+			if want := "/?tab=" + tab; s.Address != want {
+				t.Errorf("%s: the address reads %q after the %s opened the tab; want %q", tab, s.Address, way, want)
 			}
 		case "reconnect":
 			if len(s.Reconnected) == 0 {

@@ -514,7 +514,7 @@ function checkAuthAndInit() {
         .then(() => {
           // Still show the "Project" scope hint for the default Overview tab.
           updateScopeHint(activeTab || 'overview');
-          resumeView(null);
+          resumeView(projects);
           // Overview is the landing tab here, so its Executor card needs its
           // one non-state-diff field (Task 20160), and its Members card its
           // roster (Task 20366).

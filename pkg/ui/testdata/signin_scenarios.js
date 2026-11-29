@@ -141,10 +141,12 @@ async function loopGuard() {
 }
 
 // 6. A sign-in the dashboard sent the user through comes back to what they
-//    were looking at: the project (by path — indices shift) and the tab.
+//    were looking at: the address it left from names the project (by path —
+//    indices shift) and the tab (Task 20534). A confirm-it's-you sign-in also
+//    left a note to ask for the button once more.
 async function resume() {
-  const {h, assigns} = await boot(null, {
-    cloop_resume: JSON.stringify({path: '/p/beta', tab: 'tasks', at: Date.now()}),
+  const {h, assigns} = await boot(() => { location.search = '?project=/p/beta&tab=tasks'; }, {
+    cloop_resume: JSON.stringify({at: Date.now(), reauth: true}),
     cloop_signin_at: String(Date.now() - 3000),
   });
   const ws = h.sockets[h.sockets.length - 1];
@@ -154,11 +156,12 @@ async function resume() {
     tasks_active: document.getElementById('tab-tasks').classList.contains('active'),
     socket_scope: ws ? ws.projectIdx : null,
     resume_left: sessionStorage.getItem('cloop_resume'),
+    toast: document.getElementById('toast').textContent || '',
   };
 }
 
-// 7. What signInAgain leaves behind for that page to find: where to return in
-//    the URL, and the view in session storage.
+// 7. What signInAgain leaves behind for that page to find: where to return, in
+//    the URL, and nothing in session storage that could outlive the way back.
 async function savesTheView() {
   const {h, assigns} = await boot(null);
   window.openProject(1, 'beta');

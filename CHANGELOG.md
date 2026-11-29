@@ -346,6 +346,24 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **Every view of the dashboard has an address.** The address bar names the
+  open project, tab and task, `/?project=<path>&tab=tasks&task=42`, so a view
+  can be bookmarked, reloaded or sent to someone, and opening the address opens
+  that view. Moving around adds one history entry per press, so the browser's
+  Back and Forward step between views; a task's details are an entry of their
+  own, which Back, Escape and the close button undo, and Back also closes a
+  dialog left open over the view it leaves, so the dialog cannot save into
+  another project. Before, the address stayed `/`, and a link that named a
+  project was dropped from it once opened, so a reload landed on the project
+  list. A link to a project the viewer cannot see opens the list and says so.
+  Each project's name on the list is a link, so Ctrl+click or middle-click
+  opens the project in a new browser tab. A sign-in the dashboard sends someone
+  through returns to the address they left from, and no longer keeps a copy of
+  the view in the tab's storage, which could reopen that view over a link
+  opened within the next fifteen minutes. The sandbox terminal a running task's
+  Attach opens is now fetched on its first use, which keeps the first page
+  load smaller than before (Task 20534).
+
 - **You can share your Claude credential with named colleagues from the
   Secrets page.** On a hub with single sign-on, a personal Claude credential
   granted to a project counted only for the runs its owner started, so one

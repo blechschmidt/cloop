@@ -102,19 +102,15 @@ function applyProjects(d) {
   rosterKnown = true;
   const gone = reanchorSelection(projects);
   renderProjects(projects, d.stats || {});
-  if (turned) modeTurned(projects);
-  if (!several) onlyProjectPath = projects[0] ? projects[0].path : '';
-  syncNav();
-  updateProjectSelector();
-  renderFeaturePanels();
-  if (gone) clearProjectSelection();
-  // The link `cloop remote init` prints, /?project=<path> (Task 20417): open
-  // that project once the list that indexes it is here, then drop the query
-  // so a reload lands on the list again. With &tab=<name> the project opens
-  // on that tab rather than its Overview (Task 20456).
-  const qs = new URLSearchParams(location.search), dl = qs.get('project'), di = projects.findIndex(p => p.path === dl);
-  if (dl) history.replaceState(null, '', location.pathname);
-  if (di >= 0) openProject(di, projects[di].name, qs.get('tab'));
+  // What this moves the page to, nobody navigated to (Task 20534).
+  quietly(() => {
+    if (turned) modeTurned(projects);
+    if (!several) onlyProjectPath = projects[0] ? projects[0].path : '';
+    syncNav();
+    updateProjectSelector();
+    renderFeaturePanels();
+    if (gone) clearProjectSelection();
+  });
   return true;
 }
 
@@ -307,7 +303,7 @@ function renderProjects(projects, stats) {
     return `
       <div class="proj-card${selCls}" data-action="openProject" data-arg="${idx}" data-arg-name="${esc(p.name)}" title="${tipSafe}">
         <div class="proj-health-dot ${health}"></div>
-        <div class="proj-name">${esc(p.name)}</div>
+        <a href="?${esc(projectParam(p.path))}" data-route class="proj-name">${esc(p.name)}</a>
         <div class="proj-goal" title="${esc(p.goal || '')}">${goal}</div>
         ${pauseWhy ? `<div class="proj-pause" title="${esc(pauseWhy)}">&#9208; Paused: ${esc(pauseWhy)}</div>` : ''}
         ${p.confinement ? `<div class="proj-pause">&#9888; ${esc(p.confinement)}</div>` : ''}
