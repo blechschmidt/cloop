@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/diskusage"
+	"github.com/blechschmidt/cloop/pkg/metering"
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
 
@@ -41,6 +42,8 @@ type rowRetention struct {
 	// knowledgeDeleted is how long knowledge tombstones are kept; zero keeps
 	// them all.
 	knowledgeDeleted time.Duration
+	// usage is the usage ledger's retention.
+	usage metering.Retention
 }
 
 func (p Policy) rowRetention() rowRetention {
@@ -54,6 +57,7 @@ func (p Policy) rowRetention() rowRetention {
 		costs:            statedb.RowRetention{MaxRows: p.CostMaxRows},
 		telemetry:        statedb.RowRetention{MaxAge: p.TelemetryMaxAge},
 		knowledgeDeleted: p.KnowledgeDeletedMaxAge,
+		usage:            metering.Retention{RawMaxAge: p.UsageEventMaxAge, HourlyMaxAge: p.UsageHourlyMaxAge},
 	}
 }
 
@@ -103,6 +107,33 @@ func pruneRowTables(opts Options, pol Policy, rep *Report) {
 		setRowSteps(rep, StepResult{Reason: "disabled (no row limits set)"})
 	}
 	rep.Knowledge = pruneKnowledge(db, ret.knowledgeDeleted, now, opts.DryRun)
+	rep.Usage = pruneUsage(db, ret.usage, now, opts)
+}
+
+// pruneUsage applies the usage ledger's retention: raw events and closed
+// runtime meters past the raw window, once the rollups hold them, and hourly
+// rollups past theirs (Task 20524). A database with no ledger — every project's
+// but the control plane's — has nothing to delete.
+func pruneUsage(db *statedb.DB, r metering.Retention, now time.Time, opts Options) StepResult {
+	if r.RawMaxAge <= 0 && r.HourlyMaxAge <= 0 {
+		return StepResult{Reason: "disabled (usage ledger kept in full)"}
+	}
+	res, err := metering.Prune(db, r, now, opts.DryRun)
+	out := StepResult{Ran: true, Deleted: res.Rows()}
+	verb := "deleted"
+	if opts.DryRun {
+		verb = "would delete"
+	}
+	if res.Rows() == 0 {
+		out.Reason = "no usage events, hourly rollups or closed meters past their retention"
+	} else {
+		out.Reason = fmt.Sprintf("%s %d usage event(s), %d hourly rollup(s) and %d closed runtime meter(s)",
+			verb, res.Events, res.Hourly, res.Meters)
+	}
+	if err != nil {
+		out.Err = fmt.Errorf("janitor: usage ledger retention: %w", err)
+	}
+	return out
 }
 
 // pruneKnowledge purges the knowledge index's tombstones older than maxAge —
@@ -137,7 +168,7 @@ func pruneKnowledge(db *statedb.DB, maxAge time.Duration, now time.Time, dryRun 
 // group as a whole could not run.
 func setRowSteps(rep *Report, res StepResult) {
 	rep.ProviderCalls, rep.Steps, rep.Events = res, res, res
-	rep.Costs, rep.Telemetry, rep.Knowledge = res, res, res
+	rep.Costs, rep.Telemetry, rep.Knowledge, rep.Usage = res, res, res, res
 }
 
 // setRowGroupError records a failure of the whole group: the error once, on the

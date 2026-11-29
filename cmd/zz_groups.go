@@ -163,6 +163,7 @@ var rootCommandGroups = map[string]string{
 	"project": groupAccess,
 	// Customer accounts, the tenants above it all (Task 20522).
 	"customer": groupAccess,
+	"usage":    groupAccess,
 
 	// Insight and reporting — read-only views over work already done.
 	"report":       groupInsight,

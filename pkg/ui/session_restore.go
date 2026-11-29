@@ -1009,6 +1009,9 @@ func retireRunEgressRecords(ids []string, reason string) {
 	defer closeDB()
 	for _, id := range ids {
 		if row, err := db.GetProxySession(statedb.ProxySessionEgress, id); err == nil {
+			// What it moved, on the usage ledger from its record (Task
+			// 20524): no hub process serves it to record it at its close.
+			recordEgressRecordUsage(db, row)
 			retireSessionRow(db, row, reason)
 		}
 	}

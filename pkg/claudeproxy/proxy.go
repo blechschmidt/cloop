@@ -10,6 +10,8 @@ package claudeproxy
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -138,6 +140,10 @@ type Spend struct {
 	// counts; CacheWrite1h is the part of CacheWrite written to the
 	// one-hour cache, which the API prices higher than the five-minute one.
 	Input, Output, CacheRead, CacheWrite, CacheWrite1h int64
+	// RequestID names the response: the upstream's request-id header, or one
+	// the proxy made up when the upstream sent none. A usage ledger keys the
+	// response's spend on it (Task 20524), so it is recorded once.
+	RequestID string
 }
 
 // Tokens is every token the response accounts for.
@@ -492,6 +498,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, sess *Session,
 			Model: u.model, Status: resp.StatusCode,
 			Input: u.input, Output: u.output, CacheRead: u.cacheRead,
 			CacheWrite: u.cacheWrite, CacheWrite1h: u.cacheWrite1h,
+			RequestID: responseRequestID(resp.Header),
 		}
 		if spent.Model == "" {
 			spent.Model = model
@@ -509,6 +516,22 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, sess *Session,
 	ev.Detail = detail
 	p.reg.emit(ev)
 	return nil
+}
+
+// responseRequestID is the upstream's id for a response — the Anthropic API
+// sends it as request-id — or, for an upstream that sent none, a random one:
+// unique either way, which is what a ledger keying the response on it needs.
+func responseRequestID(h http.Header) string {
+	if id := strings.TrimSpace(h.Get("Request-Id")); id != "" && len(id) <= 256 {
+		return id
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		// crypto/rand does not fail on any platform cloop runs on; a time
+		// stamp is unique enough for the one process that relayed it.
+		return fmt.Sprintf("local-%d", time.Now().UnixNano())
+	}
+	return "local-" + hex.EncodeToString(b[:])
 }
 
 // errNoCredential is forward's answer for a session with no credential to

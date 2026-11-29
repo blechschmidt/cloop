@@ -2462,6 +2462,36 @@ member's section decides what its own searches compare, so every member should
 run the same section. A member configured with a different model finds no
 vectors for it and ranks by words.
 
+### Usage metering (`metering`)
+
+`metering:` sets the prices the hub records its own resources at in the
+[usage ledger](../guides/usage-ledger.md), and how finely a run's executor time
+is recorded. Model calls are priced from cloop's model price table and need no
+setting here. Hub scope: `cloop ui` reads it with its instance overlay merged
+in.
+
+```yaml
+metering:
+  prices:
+    executor_hour_usd: 0.40     # per hour a run holds an executor
+    storage_gb_hour_usd: 0.0002 # per GiB of pool volume capacity, per hour
+    egress_gb_usd: 0.09         # per GiB a run moves through the egress proxy
+  runtime_slice_seconds: 3600
+```
+
+| Key | Default | Range | What it does |
+| --- | --- | --- | --- |
+| `prices.executor_hour_usd` | `0` | `0`–`1000000` | Price of an hour a run holds an executor, from its dispatch to its end. |
+| `prices.storage_gb_hour_usd` | `0` | `0`–`1000000` | Price of a GiB of an executor pool's volume capacity, per hour. |
+| `prices.egress_gb_usd` | `0` | `0`–`1000000` | Price of a GiB a run sends or receives through the hub's egress proxy. |
+| `runtime_slice_seconds` | `3600` | divides `3600` | How much of a run's time one usage event records. The hub records each slice once it is over and the rest when the run ends. It must divide an hour, so no event spans two hours. |
+
+Each event keeps the price that applied when it was recorded; a change applies
+from then on. A value out of range falls back to the default (no price, an
+hour) at load, and `cloop config set` refuses it. How long the ledger is kept
+is under [Disk retention](#disk-retention) (`usage_event_days`,
+`usage_hourly_days`).
+
 ### Disk retention
 
 `retention:` controls the janitor the hub runs on a timer to keep `.cloop` from
@@ -2526,6 +2556,8 @@ retention:
   cost_max_rows: 50000
   telemetry_max_age_days: 30
   knowledge_deleted_days: 30
+  usage_event_days: 90
+  usage_hourly_days: 400
 ```
 
 | Key | Default | Range | What it does |
@@ -2537,6 +2569,8 @@ retention:
 | `cost_max_rows` | `50000` | `100`–`100000000`, or `-1` | Maximum rows in the cost ledger. The highest of these limits, because a cost row is tiny, `cloop cost report` aggregates over the whole table, and the ledger is mirrored to `.cloop/costs.jsonl`. It is there to keep the table bounded, not to prune it regularly. |
 | `telemetry_max_age_days` | `30` | `1`–`3650`, or `-1` | Deletes browser telemetry older than this. There is no row key, because the write path already caps that table: a public ingest endpoint must not be able to fill a disk between two passes. |
 | `knowledge_deleted_days` | `30` | `1`–`3650`, or `-1` | Purges the tombstone a knowledge document leaves when its source deletes it. The document's content (its chunks, full-text entries and matches) leaves the index at once. The tombstone keeps only its id and external id, so an earlier citation still resolves to "deleted" and a document that comes back keeps its id. Every pass also purges the documents and chunks of a deleted knowledge source, whatever this says: deleting a source removes them itself, and only an interrupted deletion leaves any behind. |
+| `usage_event_days` | `90` | `1`–`3650`, or `-1` | Deletes the [usage ledger](../guides/usage-ledger.md)'s raw events this many days after they happened, and the runtime meters of runs that ended that long ago. An event is deleted only once the hourly and daily totals hold it, so reports stay complete. |
+| `usage_hourly_days` | `400` | `1`–`3650`, or `-1` | Deletes the usage ledger's hourly totals after this many days. The daily totals are kept; a report over an older period counts whole UTC days. |
 
 `-1` keeps a table in full while the rest of the policy stays in force. These
 keys need that opt-out because they are on by default; the archive keys don't.

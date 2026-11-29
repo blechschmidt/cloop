@@ -387,6 +387,9 @@ func (s *Server) runEnded(workDir string, ex executor.Executor, handleID string)
 	// ledger is brought to what the relay counted — after the merge above, so
 	// a device run's own report is in it to compare with.
 	s.settleModelRelayRun(workDir)
+	// Its spend, as its result reported it, on the usage ledger (Task 20524)
+	// — after the merge, which is where a device run's cost rows arrive.
+	bookRunUsage(workDir)
 	// One Status call answers both questions: what the project's journal
 	// says about the end, and how the run is counted.
 	var verdict runVerdict
@@ -399,6 +402,9 @@ func (s *Server) runEnded(workDir string, ex executor.Executor, handleID string)
 			// (Task 20390).
 			journalPushWriteBack(workDir, ex, st)
 		}
+		// Its runtime meter ends with it, at the time its executor says it
+		// finished (Task 20524).
+		closeRunUsage(ex, handleID, st, stErr)
 	}
 	// Read before untrackRun forgets it: whether the hub asked this run to
 	// stop — a stop pressed while its result was merged counts too — and

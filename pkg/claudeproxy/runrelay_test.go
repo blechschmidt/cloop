@@ -445,6 +445,7 @@ func TestRunRelay_OnSpendReportsWhatTheUpstreamCounted(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Request-Id", "req_buffered_01")
 		_, _ = w.Write([]byte(`{"model":"claude-sonnet-5-20260901","usage":{"input_tokens":11,"output_tokens":7,` +
 			`"cache_read_input_tokens":3,"cache_creation_input_tokens":2,` +
 			`"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":0}}}`))
@@ -463,12 +464,19 @@ func TestRunRelay_OnSpendReportsWhatTheUpstreamCounted(t *testing.T) {
 	spends := append([]Spend(nil), h.spends...)
 	h.mu.Unlock()
 	want := []Spend{
-		{Model: "claude-sonnet-5-20260901", Status: 200, Input: 11, Output: 7, CacheRead: 3, CacheWrite: 2},
+		{Model: "claude-sonnet-5-20260901", Status: 200, Input: 11, Output: 7, CacheRead: 3, CacheWrite: 2,
+			RequestID: "req_buffered_01"},
 		{Model: "claude-haiku-4-5-20251001", Status: 200, Input: 16, Output: 13, CacheRead: 500, CacheWrite: 40, CacheWrite1h: 30},
 	}
 	if len(spends) != len(want) {
 		t.Fatalf("spends %+v", spends)
 	}
+	// A response the upstream named none for gets a name of its own, which a
+	// usage ledger keys it on (Task 20524).
+	if id := spends[1].RequestID; !strings.HasPrefix(id, "local-") || len(id) != len("local-")+32 {
+		t.Errorf("the streamed response's request id = %q, want one the proxy made up", id)
+	}
+	spends[1].RequestID = ""
 	for i := range want {
 		if spends[i] != want[i] {
 			t.Errorf("spend %d = %+v, want %+v", i, spends[i], want[i])

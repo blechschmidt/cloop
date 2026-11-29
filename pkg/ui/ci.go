@@ -44,6 +44,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/ciauth"
 	"github.com/blechschmidt/cloop/pkg/claudeproxy"
 	"github.com/blechschmidt/cloop/pkg/config"
+	"github.com/blechschmidt/cloop/pkg/metering"
 	"github.com/blechschmidt/cloop/pkg/state"
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
@@ -71,6 +72,10 @@ type ciService struct {
 	verifier *ciauth.Verifier
 	reg      *claudeproxy.Registry
 	proxy    *claudeproxy.Proxy
+
+	// usageBy is this hub process as the usage ledger names it, read when
+	// the service was built (Task 20524).
+	usageBy string
 
 	// models is the hub-wide default allowlist a rule inherits when it names
 	// none.
@@ -296,6 +301,7 @@ func (s *Server) buildCIService(cfg *config.Config) (*ciService, error) {
 		instance:    s.ciInstance(),
 		auditDB:     auditDB,
 		stopReaping: stop,
+		usageBy:     leaseHolderIDOrProcess(),
 	}
 	px, err := claudeproxy.New(reg, claudeproxy.Options{
 		Upstream:   upstream,
@@ -306,6 +312,11 @@ func (s *Server) buildCIService(cfg *config.Config) (*ciService, error) {
 		// (Task 20390).
 		Fallback: func(w http.ResponseWriter, r *http.Request, sessionID string) bool {
 			return s.ciRelayFallback(w, r, svc, sessionID)
+		},
+		// What a pipeline's calls spend, on the usage ledger (Task 20524):
+		// the customer of the project its rule names, or the provider's.
+		OnSpend: func(sess *claudeproxy.Session, sp claudeproxy.Spend) {
+			recordRelayUsage(svc.auditDB, svc.usageBy, metering.SourceCIRelay, sess, sp, relayCallUSD(sp))
 		},
 	})
 	if err != nil {

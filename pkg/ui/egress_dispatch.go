@@ -650,6 +650,8 @@ func (r *runEgress) close(reason string) {
 			r.stopKeepalive()
 		}
 		liveEgress.remove(r)
+		// What it moved, on the usage ledger once it is over (Task 20524).
+		defer recordEgressUsage(r)
 		if r.sess.Closed() {
 			// Ended underneath the run — revoked, expired — and journaled
 			// by the keepalive when it was.

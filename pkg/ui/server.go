@@ -1678,6 +1678,12 @@ func (s *Server) Run(ctx context.Context) error {
 	// a member for runs on that member, and the source's lease keeps the two
 	// from overlapping. See knowledge_sync.go.
 	s.runLeaderDuty(watcherCtx, "knowledge-sync", s.watchKnowledgeSync)
+	// The usage ledger (Task 20524): every member keeps the runtime meters of
+	// the runs it holds alive and books their spend; the leader rolls the
+	// ledger up, records pool storage and closes the meters nobody holds.
+	// See usage_ledger.go.
+	go s.watchUsage(watcherCtx)
+	s.runLeaderDuty(watcherCtx, "usage-ledger", s.watchUsageLedger)
 	go s.watchKubeGuardUpstreams(watcherCtx)
 	// The daily isolation probe of every executor's runtime (Task 20439), on
 	// every member: each probes the devices whose sockets it holds, and the

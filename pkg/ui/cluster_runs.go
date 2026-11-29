@@ -684,6 +684,10 @@ func (s *Server) adoptRun(o hubcluster.Owner, meta runOwnerMeta, why string) {
 			rememberFeatureReturn(ex, meta.Handle, meta.Feature)
 			merged, _ = s.collectRunResult(workDir, ex, meta.Handle, false)
 		}
+		// On the usage ledger as runEnded would have put it (Task 20524): what
+		// its result reported, and its runtime meter closed when it finished.
+		bookRunUsage(workDir)
+		closeRunUsage(ex, meta.Handle, st, stErr)
 		// What the owner would have ended with the run (Task 20382): its
 		// leases, released, and its executor session, closed with how the
 		// workload ended rather than left running for failover to find.
@@ -774,6 +778,8 @@ func (s *Server) settleOrphanedLostRun(o hubcluster.Owner, meta runOwnerMeta, lo
 	if meta.Workspace != nil {
 		s.retireRunLeases([]string{meta.Workspace.Lease}, "its run's executor was lost")
 	}
+	// Its runtime meter ends when a hub process last saw it live (Task 20524).
+	closeLostRunUsage(meta.Executor, meta.Handle)
 	retireRunEgressRecords(meta.Egress, "its run's executor was lost")
 	retireRunKnowledge(meta.Knowledge, "its run's executor was lost")
 	s.reconcileDeadRun(workDir, runVerdict{Detail: detail, Lost: true})

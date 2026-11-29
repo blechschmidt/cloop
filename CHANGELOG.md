@@ -403,6 +403,32 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **A usage ledger per customer: model spend, executor time, storage and
+  egress, recorded by the hub.** A hub run for several customers could say what
+  a person's runs cost today but not what a customer used over a month, and
+  nothing it knew about executor time, pool volumes or egress was kept at all.
+  Hub processes now record every customer's usage in the control plane's
+  `usage_events` table as they observe it: model spend at the model relay and
+  the CI relay from the API's own counts, and from each run's cost rows when the
+  relay did not serve it; a run's executor time from its dispatch to its end,
+  kept on a runtime meter the process holding the run marks live every minute;
+  each dashboard helper call; the capacity of an executor pool's volumes by the
+  hour, from its controller's reports; and what a run moved through the hub's
+  egress proxy. Usage belongs to the project's customer (a pool's for its
+  storage), or to `provider` when no customer owns it, as the hub recorded it at
+  dispatch, never as a run claims. Each fact is recorded once under an id
+  derived from it, so two hub cluster members, a restart or a retry cannot count
+  it twice, and a run adopted after a hub restart continues its meter from the
+  last time recorded. The cluster leader keeps hourly and daily rollups; the
+  janitor deletes raw events after `retention.usage_event_days` (90) and only
+  once they are rolled up, and hourly rollups after `usage_hourly_days` (400).
+  `metering.prices` prices executor hours, GiB-hours of storage and GiB of
+  egress; each event keeps the price it was recorded at. `cloop usage report
+  --customer --from --to [--json]` shows each customer's totals per kind and
+  per project. New metrics `cloop_usage_events_recorded_total` and
+  `cloop_usage_events_dropped_total`. Migration 0108 adds new tables only
+  (Task 20524).
+
 - **Every view of the dashboard has an address.** The address bar names the
   open project, tab and task, `/?project=<path>&tab=tasks&task=42`, so a view
   can be bookmarked, reloaded or sent to someone, and opening the address opens
@@ -1560,6 +1586,21 @@ schema and the hub's HTTP API may change in any release.
   what every other command prints (Task 20452).
 
 ### Fixed
+
+- **Spend of runs the host sandbox confines reaches the hub's cost ledger and
+  its daily caps.** A run on the hub's host that the host sandbox confines is
+  given a home of its own, so it wrote its copy of the hub-wide cost ledger
+  (`~/.config/cloop/costs.jsonl`) where the hub never read it, and it could not
+  read the hub-wide daily budget either: the Budget tab showed none of its
+  spend, and neither the global daily caps nor a project's percentage of them
+  ever stopped it. The hub now writes such a run's cost rows into its own
+  ledger as it records them, once each and cleaned the way a device run's
+  result is (no negative amounts, the cost priced again from the token counts,
+  under the payer the hub resolved), and holds the run to those caps, stopping
+  it with a line in its log and a `quota.spend_refused` audit row (source
+  `host_budget`) when they are spent. A container run on the hub's host, which
+  keeps its home inside the container, now reaches the hub's ledger too
+  (Task 20524).
 
 - **Reading a project's cost ledger no longer brings back rows retention
   deleted.** The janitor prunes the oldest rows of a project's `costs` table,

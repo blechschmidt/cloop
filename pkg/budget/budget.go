@@ -249,6 +249,49 @@ func Enforce(workDir string, cfg config.BudgetConfig, notifyCfg config.NotifyCon
 	return nil
 }
 
+// HostWideExceeded returns the error Enforce would return for the limits that
+// come from the host-wide budget in ~/.config/cloop — the global daily caps,
+// and a project's percentage of them where it is tighter than the project's own
+// cap — and nil when none of those is spent. It fires no alert.
+//
+// The hub asks it for a run on its own host that the host sandbox confines
+// (Task 20524): such a run is given a home of its own, so the host-wide budget
+// file is out of its reach, and Enforce inside it holds it to the project's own
+// caps alone. Those it still enforces itself; this is the rest.
+func HostWideExceeded(workDir string, cfg config.BudgetConfig, global globalbudget.GlobalBudgetConfig) error {
+	own := EffectiveLimits(cfg, globalbudget.GlobalBudgetConfig{})
+	all := EffectiveLimits(cfg, global)
+	tighterUSD := all.DailyUSD > 0 && (own.DailyUSD == 0 || all.DailyUSD < own.DailyUSD)
+	tighterTokens := all.DailyTokens > 0 && (own.DailyTokens == 0 || all.DailyTokens < own.DailyTokens)
+	if tighterUSD || tighterTokens {
+		stats, err := DailyUsage(workDir)
+		if err == nil {
+			if tighterUSD && stats.TotalUSD >= all.DailyUSD {
+				return fmt.Errorf("daily USD budget exceeded: spent $%.4f of $%.4f project limit (%.0f%% of global $%.4f limit) — run 'cloop budget status' for details",
+					stats.TotalUSD, all.DailyUSD, cfg.GlobalUSDPct, global.DailyUSDLimit)
+			}
+			if tighterTokens && stats.TotalTokens >= all.DailyTokens {
+				return fmt.Errorf("daily token budget exceeded: used %d of %d token project limit (%.0f%% of global %d token limit) — run 'cloop budget status' for details",
+					stats.TotalTokens, all.DailyTokens, cfg.GlobalTokenPct, global.DailyTokenLimit)
+			}
+		}
+	}
+	if global.DailyUSDLimit > 0 || global.DailyTokenLimit > 0 {
+		globalStats, err := globalbudget.DailyUsage()
+		if err == nil {
+			if global.DailyUSDLimit > 0 && globalStats.TotalUSD >= global.DailyUSDLimit {
+				return fmt.Errorf("global daily USD budget exceeded: $%.4f of $%.4f spent across all projects — run 'cloop budget status --global' for details",
+					globalStats.TotalUSD, global.DailyUSDLimit)
+			}
+			if global.DailyTokenLimit > 0 && globalStats.TotalTokens >= global.DailyTokenLimit {
+				return fmt.Errorf("global daily token budget exceeded: %d of %d tokens used across all projects — run 'cloop budget status --global' for details",
+					globalStats.TotalTokens, global.DailyTokenLimit)
+			}
+		}
+	}
+	return nil
+}
+
 // fireThresholdAlert sends a desktop notification and (if configured) a webhook
 // alert. Errors are silently discarded — alerts are best-effort.
 func fireThresholdAlert(message string, notifyCfg config.NotifyConfig) {

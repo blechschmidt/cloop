@@ -48,8 +48,8 @@ import (
 	"github.com/blechschmidt/cloop/pkg/auditaction"
 	"github.com/blechschmidt/cloop/pkg/claudeproxy"
 	"github.com/blechschmidt/cloop/pkg/config"
-	"github.com/blechschmidt/cloop/pkg/cost"
 	"github.com/blechschmidt/cloop/pkg/hubmetrics"
+	"github.com/blechschmidt/cloop/pkg/metering"
 	"github.com/blechschmidt/cloop/pkg/quota"
 	"github.com/blechschmidt/cloop/pkg/redact"
 	"github.com/blechschmidt/cloop/pkg/sessionrecord"
@@ -103,6 +103,9 @@ type modelRelayService struct {
 	// writes one audit row per decision and one record per session, and a
 	// second connection per event would contend with this process's own.
 	auditDB *statedb.DB
+	// usageBy is this hub process as the usage ledger names it, read when
+	// the relay started (Task 20524).
+	usageBy string
 
 	stop context.CancelFunc
 	done chan struct{}
@@ -206,6 +209,7 @@ func startModelRelay(mr config.ModelRelayConfig, dir string) (*modelRelayService
 	svc := &modelRelayService{
 		cfg:     mr,
 		auditDB: db.AsControlPlane(),
+		usageBy: leaseHolderIDOrProcess(),
 		spend:   map[string]*sessionrecord.ModelSpend{},
 		ended:   map[string]time.Time{},
 		done:    make(chan struct{}),
@@ -393,10 +397,7 @@ func budgetRefusal(d *quota.Denial) string {
 // session's payer — tokens and estimated USD into the daily counters the
 // quotas read — and keeps the session's priced account.
 func (svc *modelRelayService) onSpend(s *claudeproxy.Session, sp claudeproxy.Spend) {
-	usd, _ := cost.EstimateCached(sp.Model, cost.CachedUsage{
-		Input: sp.Input, Output: sp.Output, CacheRead: sp.CacheRead,
-		CacheWrite5m: sp.CacheWrite - sp.CacheWrite1h, CacheWrite1h: sp.CacheWrite1h,
-	})
+	usd := relayCallUSD(sp)
 	svc.mu.Lock()
 	acct := svc.spend[s.ID]
 	if acct == nil {
@@ -424,6 +425,8 @@ func (svc *modelRelayService) onSpend(s *claudeproxy.Session, sp claudeproxy.Spe
 	if hub := modelRelayHub.Load(); hub != nil && s.Payer != "" {
 		hub.RecordQuotaSpend(s.Payer, float64(sp.Tokens()), usd)
 	}
+	// And on the usage ledger, as the API counted it (Task 20524).
+	recordRelayUsage(svc.auditDB, svc.usageBy, metering.SourceModelRelay, s, sp, usd)
 }
 
 // spendOf is a session's account, for its record.

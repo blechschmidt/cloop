@@ -71,6 +71,7 @@ var configLoadSites = []configCallSite{
 	{"(*Server).handleBudgetGet", 1, "a project's budget section"},
 	{"(*Server).handleBudgetProjectSave", 1, "loads a project's config.yaml to rewrite it from itself (budget)"},
 	{"(*Server).handleClaudeCodeLimitsGet", 1, "a project's Claude Code caps"},
+	{"(*Server).holdToHostWideBudget", 1, "a confined run's project budget, which `cloop run` reads from its config.yaml and holds the run to; the hub adds the host-wide share of it the run cannot read (Task 20524)"},
 	{"(*Server).handleClaudeCodeLimitsSave", 1, "loads a project's config.yaml to rewrite it from itself (caps)"},
 	{"(*Server).handleStepTimeoutSet", 1, "loads a project's config.yaml to rewrite it from itself (step_timeout)"},
 	{"(*Server).handleRequirementsGateSet", 1, "loads a project's config.yaml to rewrite its requirements gate declaration, when it has one"},

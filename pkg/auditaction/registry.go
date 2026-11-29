@@ -2352,11 +2352,11 @@ var registry = []Entry{
 		Action:    ActionQuotaSpendRefused,
 		Home:      HomeControlPlane,
 		Entity:    "project",
-		Trigger:   "A run is stopped between tasks because the identity paying for it is over its spend limit.",
-		Payload:   []string{"identity", "resource", "limit", "used", "source", "project", "outcome"},
+		Trigger:   "A run is stopped between tasks because the identity paying for it is over its spend limit, or because it runs on the hub's host under the host sandbox and the host-wide daily budget it cannot read itself is spent (source host_budget).",
+		Payload:   []string{"identity", "resource", "limit", "used", "source", "project", "run_id", "reason", "outcome"},
 		Stability: StabilityStable,
 		Read:      authz.PermAuditRead,
-		Note:      "Enforced between tasks, not mid-task: a task already running is allowed to finish.",
+		Note:      "Enforced between tasks, not mid-task: a task already running is allowed to finish. A host_budget stop names the run and the budget's own message, and no identity: the host-wide budget is nobody's.",
 	},
 
 	// ── sealing_key ────────────────────────────────────────────────────────

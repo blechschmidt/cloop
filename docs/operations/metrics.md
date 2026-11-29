@@ -1198,6 +1198,38 @@ cloop_quota_usage / cloop_quota_limit > 0.9
 sum by (resource) (rate(cloop_quota_denials_total[5m])) > 0
 ```
 
+## Usage ledger
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `cloop_usage_events_recorded_total` | counter | `kind`, `source` |
+| `cloop_usage_events_dropped_total` | counter | `kind`, `reason` |
+
+The hub records what each customer used in its usage ledger (see
+[Usage and billing data](../guides/usage-ledger.md)).
+`cloop_usage_events_recorded_total` counts the events this hub process wrote.
+`kind` is `model_tokens`, `model_cost_usd`, `executor_seconds`,
+`storage_gb_hours` or `egress_bytes`. `source` is where the usage was measured:
+`model_relay`, `ci_relay`, `run_outcome`, `run_meter`, `helper`,
+`pool_storage` or `egress_proxy`. When two members record the same fact, the
+ledger keeps one row and only the member that wrote it counts it, so the
+cluster's sum is what the ledger gained.
+
+`cloop_usage_events_dropped_total` counts usage a hub process observed and did
+not record. `reason` is `store_error` (the control-plane database could not be
+written, and nothing will retry that event) or `invalid` (a negative or
+non-finite quantity, or an unknown kind, which is counted under `kind="unknown"`).
+Cost rows a run wrote, slices of a run's time and hours of pool storage are not
+dropped when the database is busy: the hub writes them on its next pass. A
+relayed response's usage is tried again for a few seconds before it is counted
+here. Every dropped event is usage that no customer is billed for.
+
+**Usage is being lost**
+
+```promql
+sum by (kind, reason) (increase(cloop_usage_events_dropped_total[1h])) > 0
+```
+
 ## Disk
 
 | Metric | Type | Labels |

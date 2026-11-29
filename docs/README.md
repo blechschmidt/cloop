@@ -233,6 +233,10 @@ Seven pages, best read in order. They are also listed on the
   keeping enrolled machines on the same build as the hub, signed by CI and
   upgraded from the Executors panel. Covers `edge.yml`, opting a machine in,
   rolling back, and what the channel does not promise.
+- **[Usage and billing data](guides/usage-ledger.md)**: what the hub records
+  about each customer's usage (model spend, executor time, pool storage and
+  egress), `cloop usage report`, setting prices, how long the records are kept,
+  and how they stay exact when hub processes restart or fail over.
 - **[SCIM provisioning](guides/scim-provisioning.md)**: letting Microsoft Entra
   ID or Okta keep the hub's users and groups up to date at `/scim/v2`, so that
   disabling someone there also locks them out of the hub: their sessions,

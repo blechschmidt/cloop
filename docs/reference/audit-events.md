@@ -850,18 +850,18 @@ Payload keys, on every action above: `id`, `effect`, `claim`, `value`, `role`, `
 | `quota.denied` | `quota` | control-plane | stable | Admission control refuses an operation because the caller is at a resource ceiling. |
 | `quota.override_cleared` | `quota` | control-plane | stable | A per-identity override is removed and the identity returns to the default ceiling. |
 | `quota.override_set` | `quota` | control-plane | stable | A per-identity quota override is written, from the UI or the CLI. |
-| `quota.spend_refused` | `project` | control-plane | stable | A run is stopped between tasks because the identity paying for it is over its spend limit. |
+| `quota.spend_refused` | `project` | control-plane | stable | A run is stopped between tasks because the identity paying for it is over its spend limit, or because it runs on the hub's host under the host sandbox and the host-wide daily budget it cannot read itself is spent (source host_budget). |
 
 Payload keys:
 
 - `quota.denied` — `limit`, `used`, `requested`, `source`, `transient`, `method`, `path`
 - `quota.override_cleared` — `target`, `identity`, `cleared_limits`, `reason`, `via`, `os_user`
 - `quota.override_set` — `target`, `identity`, `limits`, `unset`, `reason`, `via`, `os_user`
-- `quota.spend_refused` — `identity`, `resource`, `limit`, `used`, `source`, `project`, `outcome`
+- `quota.spend_refused` — `identity`, `resource`, `limit`, `used`, `source`, `project`, `run_id`, `reason`, `outcome`
 
 - `quota.denied` — The identity is the row's actor and the resource is its entity id, so neither repeats in the payload.
 - `quota.override_set` — Two emitters with different shapes: the UI writes `target` plus one key per resource, the CLI writes `identity` with the limits nested under `limits`.
-- `quota.spend_refused` — Enforced between tasks, not mid-task: a task already running is allowed to finish.
+- `quota.spend_refused` — Enforced between tasks, not mid-task: a task already running is allowed to finish. A host_budget stop names the run and the budget's own message, and no identity: the host-wide budget is nobody's.
 
 ### resource_ceiling.*
 

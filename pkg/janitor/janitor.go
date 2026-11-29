@@ -70,6 +70,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/dbmaintain"
 	"github.com/blechschmidt/cloop/pkg/diskusage"
 	"github.com/blechschmidt/cloop/pkg/hublease"
+	"github.com/blechschmidt/cloop/pkg/metering"
 	"github.com/blechschmidt/cloop/pkg/pm"
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
@@ -260,6 +261,13 @@ type Policy struct {
 	// nothing can reach are no history worth keeping.
 	KnowledgeDeletedMaxAge time.Duration
 
+	// UsageEventMaxAge deletes the usage ledger's raw events older than this,
+	// once the rollups hold them, and the runtime meters closed longer ago
+	// (Task 20524). UsageHourlyMaxAge deletes its hourly rollups older than
+	// this; the daily ones are kept.
+	UsageEventMaxAge  time.Duration
+	UsageHourlyMaxAge time.Duration
+
 	// ArchiveDir is the directory holding sealed audit exports. Empty means
 	// <workDir>/.cloop/audit-archive, which is auditretention's default — but
 	// a real deployment is advised to point audit.export_dir at storage the
@@ -284,6 +292,8 @@ func DefaultPolicy() Policy {
 		CostMaxRows:            DefaultCostMaxRows,
 		TelemetryMaxAge:        DefaultTelemetryMaxAge,
 		KnowledgeDeletedMaxAge: DefaultKnowledgeDeletedMaxAge,
+		UsageEventMaxAge:       metering.DefaultRawMaxAge,
+		UsageHourlyMaxAge:      metering.DefaultHourlyMaxAge,
 	}
 }
 
@@ -347,6 +357,12 @@ func PolicyFromConfig(cfg *config.Config) Policy {
 	if rc.KnowledgeDeletedDays != 0 {
 		p.KnowledgeDeletedMaxAge = days(rc.KnowledgeDeletedDays)
 	}
+	if rc.UsageEventDays != 0 {
+		p.UsageEventMaxAge = days(rc.UsageEventDays)
+	}
+	if rc.UsageHourlyDays != 0 {
+		p.UsageHourlyMaxAge = days(rc.UsageHourlyDays)
+	}
 	// Seals follow audit.export_dir when the operator moved them. Without
 	// this the janitor bounds .cloop/audit-archive — which in that
 	// configuration is empty — while the directory actually filling up is
@@ -379,6 +395,8 @@ func (p Policy) normalise() Policy {
 	p.ProviderCallBodyMaxAge = normaliseDuration(p.ProviderCallBodyMaxAge, DefaultProviderCallBodyMaxAge)
 	p.TelemetryMaxAge = normaliseDuration(p.TelemetryMaxAge, DefaultTelemetryMaxAge)
 	p.KnowledgeDeletedMaxAge = normaliseDuration(p.KnowledgeDeletedMaxAge, DefaultKnowledgeDeletedMaxAge)
+	p.UsageEventMaxAge = normaliseDuration(p.UsageEventMaxAge, metering.DefaultRawMaxAge)
+	p.UsageHourlyMaxAge = normaliseDuration(p.UsageHourlyMaxAge, metering.DefaultHourlyMaxAge)
 	p.ProviderCallMaxRows = normaliseLimit(p.ProviderCallMaxRows, DefaultProviderCallMaxRows)
 	p.StepMaxRows = normaliseLimit(p.StepMaxRows, DefaultStepMaxRows)
 	p.EventMaxRows = normaliseLimit(p.EventMaxRows, DefaultEventMaxRows)
@@ -533,7 +551,10 @@ type Report struct {
 	// Knowledge is the knowledge index's tombstones and what deleted
 	// sources left (Task 20470).
 	Knowledge StepResult `json:"knowledge"`
-	Vacuum    StepResult `json:"vacuum"`
+	// Usage is the usage ledger's raw events, hourly rollups and closed
+	// runtime meters (Task 20524).
+	Usage  StepResult `json:"usage_ledger"`
+	Vacuum StepResult `json:"vacuum"`
 	// WAL is the TRUNCATE checkpoint that ends the pass (Task 20392).
 	WAL StepResult `json:"wal"`
 	// Before and After are the .cloop breakdowns either side of the pass.
@@ -547,7 +568,7 @@ func (r *Report) rowSteps() []StepResult {
 	if r == nil {
 		return nil
 	}
-	return []StepResult{r.ProviderCalls, r.Steps, r.Events, r.Costs, r.Telemetry, r.Knowledge}
+	return []StepResult{r.ProviderCalls, r.Steps, r.Events, r.Costs, r.Telemetry, r.Knowledge, r.Usage}
 }
 
 // BytesFreed totals what the pass returned to the filesystem.

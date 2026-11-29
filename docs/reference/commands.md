@@ -2179,6 +2179,32 @@ shows them, and `member remove` lets them go.
 | `--workdir` | all | Hub directory holding `.cloop/state.db` |
 | `--json` | `list`, `show`, `member list`, `member invitations`, `team list` | Machine-readable output |
 
+
+### `cloop usage`
+
+Report what each customer used: model spend, executor time, executor pool
+storage and egress, as the hub recorded them in its
+[usage ledger](../guides/usage-ledger.md). It reads the control-plane database
+directly, so run it on the hub host, in the hub's directory or with
+`--workdir`.
+
+```bash
+cloop usage report                                     # every customer, this month so far
+cloop usage report --customer acme --from 2026-11-01 --to 2026-12-01
+cloop usage report --customer provider --json          # what no customer owns
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--customer` | A customer's slug or id, or `provider` for usage no customer owns. Default: every customer |
+| `--from` | Start of the period: a date (midnight UTC) or an RFC 3339 time. Default: the start of this month |
+| `--to` | End of the period, exclusive. Default: now |
+| `--json` | Machine-readable output |
+| `--workdir` | Hub directory holding `.cloop/state.db` |
+
+The period is read to whole hours. The report gives each customer's total per
+kind of usage, the amount in USD at the prices recorded with each event, and the
+same per project.
 ### `cloop hub telemetry`
 
 Read the diagnostic trail that the dashboard and the display-glasses page

@@ -886,6 +886,37 @@ var (
 	})
 )
 
+// The usage ledger (Task 20524): what each customer used, recorded by the hub
+// process that observed it (pkg/metering). Counters, so every member counts the
+// events it wrote, and the cluster's sum is what the ledger gained. An event
+// another member wrote first is written once and counted once, by that member.
+//
+// kind is pkg/metering's Kind* (model_tokens, model_cost_usd,
+// executor_seconds, storage_gb_hours, egress_bytes), source its Source*
+// (model_relay, ci_relay, run_outcome, run_meter, helper, pool_storage,
+// egress_proxy), reason one of the UsageDropped* values below.
+var (
+	UsageEventsRecorded = Default.MustRegister(Definition{
+		Name:   "cloop_usage_events_recorded_total",
+		Help:   "Usage events this hub process wrote to the usage ledger, by kind (model_tokens, model_cost_usd, executor_seconds, storage_gb_hours, egress_bytes) and source (model_relay, ci_relay, run_outcome, run_meter, helper, pool_storage, egress_proxy). An event another hub process had already written is not counted again.",
+		Type:   TypeCounter,
+		Labels: []string{"kind", "source"},
+	})
+
+	UsageEventsDropped = Default.MustRegister(Definition{
+		Name:   "cloop_usage_events_dropped_total",
+		Help:   "Usage this hub process observed and did not record, by kind and reason: store_error (the ledger could not be written, and nothing retries this event) or invalid (a negative or non-finite quantity, an unknown kind, or no time or id). Anything above zero is usage no customer is billed for.",
+		Type:   TypeCounter,
+		Labels: []string{"kind", "reason"},
+	})
+)
+
+// UsageEventsDropped reasons.
+const (
+	UsageDroppedStoreError = "store_error"
+	UsageDroppedInvalid    = "invalid"
+)
+
 // Disk (Task 20381). Per process, not per cluster: each member reports the
 // volumes it writes to — the one holding its control-plane .cloop and those of
 // the projects registered with it, deduplicated by device — so a member whose

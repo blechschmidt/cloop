@@ -39,6 +39,12 @@ import (
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
 
+// relayGapTitle opens the title of the row that brings a relayed run's ledger to
+// the relay's count. The hub writes that row into its own cost ledger as it
+// writes it into the project's, so the usage ledger's mirror passes over it
+// (usage_ledger.go).
+const relayGapTitle = "Model relay: usage measured beyond what the run reported"
+
 // relayedRunKey names, in the control plane's hub metadata, the relay session
 // of workDir's current run — what the spend drain asks before charging.
 func relayedRunKey(workDir string) string { return "model_relay.run:" + workDir }
@@ -171,7 +177,7 @@ func (s *Server) settleModelRelayRun(workDir string) {
 	if gap.input != 0 || gap.output != 0 || gap.usd > 0.000001 || gap.usd < -0.000001 {
 		if err := cost.AppendLedger(workDir, cost.LedgerEntry{
 			Timestamp:    time.Now().UTC(),
-			TaskTitle:    "Model relay: usage measured beyond what the run reported (session " + id + ")",
+			TaskTitle:    relayGapTitle + " (session " + id + ")",
 			Provider:     binding.Provider,
 			Model:        model,
 			InputTokens:  int(gap.input),
@@ -220,6 +226,11 @@ func clearRelayedRunAfterDrain(s *Server, workDir string) {
 	if s != nil {
 		_, _ = s.drainSpend(workDir)
 	}
+	// And on the usage ledger, where the relay recorded the run's spend
+	// response by response (Task 20524): its rows are moved past while it is
+	// still marked relayed, the difference among them, or they would be
+	// booked a second time once the mark is gone.
+	bookRunUsage(workDir)
 	setRelayedRun(workDir, "")
 }
 

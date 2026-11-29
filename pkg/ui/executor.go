@@ -687,6 +687,12 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 			knowledge.abandon("the run did not start")
 		}
 	}()
+	// The usage ledger (Task 20524): what the project's cost ledger holds for
+	// its previous run is booked to that run first — before the mark below
+	// says whether this one is relayed, since the previous run's rows are
+	// booked or passed over by its own — and this run is metered from the
+	// moment it is dispatched.
+	costFrom := prepareRunUsage(workDir)
 	// Whether the spend drain charges this run's ledger or the relay already
 	// charged it (model_relay_spend.go) — recorded either way, so a mark an
 	// earlier relayed run left is cleared — and taken back if the run does
@@ -761,6 +767,7 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 			endPushScan()
 		}
 	}()
+	dispatchedAt := time.Now()
 	handle, err := ex.Start(context.Background(), spec)
 	if err != nil {
 		lease.Close()
@@ -861,6 +868,10 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 			return nil, executor.Handle{}, refuseUnrecordedDispatch(ex, handle.ID, lease, egress, sessionID, err)
 		}
 	}
+	// On the usage ledger from its dispatch (Task 20524): its runtime meter,
+	// and its project's cost rows from here on — passed over when the relay
+	// records its spend instead.
+	openRunUsage(runID, ex, handle.ID, workDir, spec, dispatchedAt, costFrom, identity, relaySession != "")
 	return ex, handle, nil
 }
 
@@ -1230,7 +1241,12 @@ func runWorkloadEnvFor(ctx context.Context, workDir string, argv []string, envFo
 	// What its pushes are scanned for, for the length of the call (Task
 	// 20436).
 	defer registerRunPushScan(runID, workDir, lease, spec)()
+	helperStart := time.Now()
 	res, runErr := executor.Run(ctx, ex, spec, opts...)
+	if res.Handle.ID != "" {
+		// The time it held its executor, on the usage ledger (Task 20524).
+		recordHelperUsage(runID, ex, workDir, helperStart, time.Now())
+	}
 	if runErr != nil {
 		auditImageDenial(workDir, runErr)
 		journalDiskLimitRefusal(workDir, runErr)

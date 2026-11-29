@@ -156,6 +156,10 @@ const (
 	RetentionTelemetryMaxAgeDaysUpper     = 3650
 	RetentionKnowledgeDeletedDaysLower    = 1
 	RetentionKnowledgeDeletedDaysUpper    = 3650
+	RetentionUsageEventDaysLower          = 1
+	RetentionUsageEventDaysUpper          = 3650
+	RetentionUsageHourlyDaysLower         = 1
+	RetentionUsageHourlyDaysUpper         = 3650
 
 	// RetentionRowsLower is the floor every row ceiling shares. Below a
 	// hundred, a ceiling stops bounding a table and starts emptying it, and a
@@ -420,6 +424,12 @@ type Config struct {
 	// merged in. See knowledge.go.
 	Knowledge KnowledgeConfig `yaml:"knowledge,omitempty"`
 
+	// Metering prices the hub's own resources in its usage ledger and sets
+	// how finely a run's executor time is recorded (Task 20524). Hub-scope:
+	// read by `cloop ui` with its per-instance overlay merged in. See
+	// metering.go.
+	Metering MeteringConfig `yaml:"metering,omitempty"`
+
 	// envShadow records what the file held for each credential the
 	// environment overrode, so Save can write the file's own value back
 	// instead of committing a secret that was deliberately kept out of it.
@@ -524,6 +534,16 @@ type RetentionConfig struct {
 	// and external id, so a citation made before still resolves and a
 	// document that comes back keeps its id. Default 30.
 	KnowledgeDeletedDays int `yaml:"knowledge_deleted_days,omitempty"`
+
+	// UsageEventDays deletes the usage ledger's raw events this many days
+	// after they happened, once the hourly and daily rollups hold them (Task
+	// 20524); an event not rolled up yet is kept whatever its age. Default
+	// 90.
+	UsageEventDays int `yaml:"usage_event_days,omitempty"`
+
+	// UsageHourlyDays deletes the usage ledger's hourly rollups this many
+	// days on; the daily rollups keep their sums for good. Default 400.
+	UsageHourlyDays int `yaml:"usage_hourly_days,omitempty"`
 }
 
 // RetentionEnabled reports whether the janitor should run, resolving the
@@ -554,6 +574,10 @@ func (r *RetentionConfig) rowLimitFields() []rowLimitField {
 			RetentionTelemetryMaxAgeDaysLower, RetentionTelemetryMaxAgeDaysUpper},
 		{"retention.knowledge_deleted_days", &r.KnowledgeDeletedDays,
 			RetentionKnowledgeDeletedDaysLower, RetentionKnowledgeDeletedDaysUpper},
+		{"retention.usage_event_days", &r.UsageEventDays,
+			RetentionUsageEventDaysLower, RetentionUsageEventDaysUpper},
+		{"retention.usage_hourly_days", &r.UsageHourlyDays,
+			RetentionUsageHourlyDaysLower, RetentionUsageHourlyDaysUpper},
 		{"retention.provider_call_max_rows", &r.ProviderCallMaxRows, RetentionRowsLower, RetentionRowsUpper},
 		{"retention.step_max_rows", &r.StepMaxRows, RetentionRowsLower, RetentionRowsUpper},
 		{"retention.event_max_rows", &r.EventMaxRows, RetentionRowsLower, RetentionRowsUpper},
@@ -3806,6 +3830,7 @@ func (c *Config) validateAndClamp(path string) {
 	// holds a key, or points at a metadata service is switched off — off
 	// sends no chunk text anywhere.
 	c.clampEmbeddings(path, warn)
+	c.clampMetering(warn)
 	// Retention janitor: zero means "use the package default" for every
 	// field, so an out-of-range value falls back to zero and the hub runs the
 	// default policy. That is the conservative reading here — the opposite of
@@ -4132,6 +4157,9 @@ func (c *Config) ValidateNumeric() error {
 	}
 	if err := ValidateEmbeddings(c.Knowledge.Embeddings); err != nil {
 		return fmt.Errorf("knowledge.embeddings: %w", err)
+	}
+	if err := ValidateMetering(c.Metering); err != nil {
+		return err
 	}
 	if c.Retention.IntervalHours != 0 && (c.Retention.IntervalHours < RetentionIntervalHoursLower || c.Retention.IntervalHours > RetentionIntervalHoursUpper) {
 		return fmt.Errorf("retention.interval_hours must be between %d and %d (or 0 for the default) (got %d)",
