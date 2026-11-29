@@ -2235,8 +2235,17 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 func servedBeforeAuth(r *http.Request) bool {
 	return isPublicShell(r) || isPublicIcon(r) || isPublicAsset(r) || isCSPReport(r) || isCIFederationEndpoint(r) ||
 		isDeviceGrantEndpoint(r) || isSCIMEndpoint(r) || isModelRelayEndpoint(r) || isKnowledgeRunEndpoint(r) ||
-		isPoolControllerEndpoint(r) || isPublicChart(r)
+		isPoolControllerEndpoint(r) || isPublicChart(r) || isDeviceInstallScript(r)
 }
+
+// The device installer (Task 20521, isDeviceInstallScript) is a little of
+// both kinds. What it answers with is the first kind's: a script holding no
+// project's, tenant's or user's data. Whom it answers is the second's: a
+// device that holds the enrollment bundle it was handed and no hub
+// credential, which install_script.go admits only while the enrollment the
+// path names could still enroll a device. It takes the enrollment's ID, never
+// its token, which the agent presents to the agent endpoint once it has
+// checked the hub's pin.
 
 // The executor controller chart (Task 20486, isPublicChart) is the first
 // kind: the chart in deploy/helm, compiled into the binary, which `helm

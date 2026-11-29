@@ -166,6 +166,10 @@ var publicRoutes = map[string]runRoute{
 	"/manifest.webmanifest": {class: refusedClass, handlers: []string{"handleIcon"}, why: staticBytes},
 	"/charts/cloop-executor-controller.tgz": {class: refusedClass, handlers: []string{"handleExecutorControllerChart"},
 		why: staticBytes},
+	// The edge-device installer as a device fetches it (Task 20521).
+	"/install.sh/{enrollment}": {class: refusedClass, handlers: []string{"handleDeviceInstallScript"},
+		why: "takes an enrollment's ID and reads no credential: the script it serves names no project and is the " +
+			"same for every device of the hub, so a run credential gains nothing there"},
 	"/auth/sign-in.js": {class: refusedClass, handlers: []string{"ServeScript"}, why: behindAuth},
 	"/auth/login":      {class: refusedClass, handlers: []string{"handleOIDCLogin"}, why: behindAuth},
 	"/auth/callback":   {class: refusedClass, handlers: []string{"handleOIDCCallback"}, why: behindAuth},
@@ -242,6 +246,7 @@ var beforeAuth = map[string]string{
 	"isKnowledgeRunEndpoint":   "/api/run/knowledge/",
 	"isPoolControllerEndpoint": "/api/pool-controller/",
 	"isPublicChart":            "/charts/cloop-executor-controller.tgz",
+	"isDeviceInstallScript":    "/install.sh/{enrollment}",
 }
 
 // listeners classifies every function in pkg/ui that serves HTTP on a

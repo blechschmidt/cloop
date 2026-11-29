@@ -1081,17 +1081,25 @@ func (s *Server) routeTable() []routeSpec {
 		// what each holds (Task 20354). Admin-only: member addresses are the
 		// deployment's internal network topology.
 		s.clusterStatusRoute(),
-		// The edge-device bootstrap script (Task 20172). Same permission as
-		// minting a token, because it is the other half of the same action:
-		// it discloses the hub's URL and certificate pin, and it is useful
-		// only to someone who can also mint the token that goes with it.
-		// The handler additionally refuses to answer over plaintext HTTP.
+		// The edge-device bootstrap script (Task 20172), as an operator reads
+		// it. Same permission as minting a token, because it is the other half
+		// of the same action: it discloses the hub's URL, certificate pin and
+		// build. The handler additionally refuses to answer over plaintext
+		// HTTP.
 		//
 		// Written as a literal, like every other row: the table is also read
 		// by the authz drift tests, which parse it as source. The literal is
 		// checked against installScriptPath by
 		// TestInstallScriptRouteMatchesTheConstant.
 		{Pattern: "/install.sh", Handler: s.handleInstallScript, Methods: []string{"GET", "HEAD"}, Perm: execMgmt, Scope: scopeGlobal},
+		// The same script as a device fetches it (Task 20521): by the ID of
+		// the enrollment it was handed, while that enrollment could still
+		// enroll it. Public because the device holds no hub credential and
+		// never will — the bundle it carries is redeemed at the agent
+		// endpoint, not here — so the handler is what decides, and
+		// servedBeforeAuth carries the path past the hub's own authentication
+		// (isDeviceInstallScript). Over plaintext it refuses too.
+		{Pattern: "GET /install.sh/{enrollment}", Handler: s.handleDeviceInstallScript, Perm: public, Scope: scopeGlobal},
 		// One executor, plus what it has actually run (Task 20244). execRead
 		// rather than execMgmt: this is the read half of the fleet view, and
 		// gating "what ran on the host" behind the permission to *change* the

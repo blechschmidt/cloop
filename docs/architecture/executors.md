@@ -3679,7 +3679,8 @@ whole deployment:
 CLOOP_ENROLL_BUNDLE='cloopenroll1.…' sudo -E cloop executor agent install
 
 # Or fetch the bootstrap script from the hub (HTTPS only — see below).
-CLOOP_ENROLL_BUNDLE='cloopenroll1.…' sh -c "$(curl -fsSL https://hub.example.com/install.sh)"
+CLOOP_ENROLL_BUNDLE='cloopenroll1.…' \
+  sh -c "$(curl -fsSL 'https://hub.example.com/install.sh/<enrollment-id>')"
 ```
 
 It writes three files and nothing else:
@@ -3750,17 +3751,38 @@ Other outputs and flags:
 | `--force` | with `--upgrade`, replace and restart even when the installed binary is already identical |
 | `--packet-filter` | on by default: writes the drop-in that grants `CAP_NET_ADMIN` and `AF_NETLINK`. `=false` withholds it and removes a drop-in an earlier install left. With `--upgrade` it acts only when passed: `--upgrade --packet-filter` grants it on a device installed without it, restarting the agent even if its build is current, and a plain `--upgrade` never changes it |
 
-**`GET /install.sh`** serves the bootstrap script. It requires
-`executor.manage`, the same permission as minting a token, because the script
-contains the hub's URL and pin. Over plain HTTP it refuses with a `403`, with no
-loopback exemption and no redirect: its body is piped into a root shell on a
-device that has not yet decided whom to trust, so anyone who can rewrite it in
-transit owns the device. The URL and pin are taken from the request (honouring
-`X-Forwarded-Proto` / `X-Forwarded-Host` only from loopback and
-`ui.trusted_proxies`), because the name a hosted hub is configured with is often
-not the one the operator used. The script carries no credential. It finds a
-`cloop` binary and hands off to `cloop executor agent install`, which applies
-the hardening described above.
+**`GET /install.sh/<enrollment-id>`** serves the bootstrap script to a device.
+The device has the enrollment bundle and nothing else: no session, no API token
+and no static token. So this address is answered before the hub's sign-in, and
+only while the enrollment it names could still enroll a device. An unknown ID
+gets a `404`. An enrollment that expired, was revoked or has already enrolled a
+device gets a `410` that says which, and a pool runner's enrollment gets a
+`404`. Checking an enrollment never redeems it.
+
+The request names the enrollment's ID and never carries its token. curl checks
+no certificate pin, so a fetch that carried the token would hand it to whoever
+answered, while the agent checks the hub's pin before the token leaves the
+device. The ID is not a secret: the hub logs it when the token is minted, the
+audit trail records it, and `cloop executor agents` lists it. Anyone who has it
+can read the script while the enrollment is live, and learn the hub's URL, pin
+and build. Without a live enrollment, nobody can.
+
+**`GET /install.sh`** serves the same script to an operator who wants to read it
+before running it. It requires `executor.manage`, the same permission as minting
+a token. Until the device address existed, the Executors panel's command fetched
+this one, so on a hub with sign-in a device got `curl: (22) … 401` and the
+command installed nothing.
+
+Over plain HTTP both refuse with a `403`, with no loopback exemption and no
+redirect: the body is piped into a root shell on a device that has not yet
+decided whom to trust, so anyone who can rewrite it in transit owns the device.
+A caller who may not have the script at all is refused before that check, so
+the two refusals say nothing about how the hub is served. The URL and pin are
+taken from the request (honouring `X-Forwarded-Proto` / `X-Forwarded-Host` only
+from loopback and `ui.trusted_proxies`), because the name a hosted hub is
+configured with is often not the one the operator used. The script carries no
+credential. It finds a `cloop` binary and hands off to
+`cloop executor agent install`, which applies the hardening described above.
 
 **What it installs.** The script never hands `cloop executor agent install` a
 cloop that speaks an older executor protocol than the hub that rendered the
@@ -3780,7 +3802,7 @@ channel](../guides/edge-channel.md), the command in the Executors panel ends in
 
 ```bash
 CLOOP_ENROLL_BUNDLE='cloopenroll1.…' \
-  sh -c "$(curl -fsSL https://hub.example.com/install.sh)" install.sh --channel edge
+  sh -c "$(curl -fsSL 'https://hub.example.com/install.sh/<enrollment-id>')" install.sh --channel edge
 ```
 
 The script then fetches the hub's exact build

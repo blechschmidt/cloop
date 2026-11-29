@@ -141,6 +141,15 @@ var publicRouteAllowlist = map[string]string{
 	"GET /auth/sign-in.js": "the sign-in documents' script (Task 20408): static, identical on every hub, " +
 		"and loaded by the post-login landing page and the renewal frame's result, neither of which can depend " +
 		"on a session — public like the rest of /auth/",
+	"GET /install.sh/{enrollment}": "the edge-device installer as a device fetches it (Task 20521). The device " +
+		"holds the enrollment bundle it was handed and no hub credential, and on a hub with sign-in it never " +
+		"will, so the route gate has nothing it could check. The handler decides instead: the script is served " +
+		"only while the enrollment the path names could still enroll a device (remote.RedeemableEnrollment — " +
+		"minted, not revoked, redeemed or expired, and not a pool runner's), and only over TLS. It takes the " +
+		"enrollment's ID, never its token, so nothing secret travels before the agent has checked the hub's " +
+		"pin. The script holds no project, tenant or user data; it names the hub's URL, pin and build, which " +
+		"is why an anonymous caller without a live enrollment is refused. Served before authentication too " +
+		"(isDeviceInstallScript), and the per-IP rate limiter still applies",
 	"GET /api/version": "the hub's own build info (Task 20249). Read-only, identical for every caller, " +
 		"carrying no project, tenant or user data. Public here still means authenticated — only " +
 		"isPublicShell bypasses authMiddleware — so the build fingerprint reaches exactly the people " +

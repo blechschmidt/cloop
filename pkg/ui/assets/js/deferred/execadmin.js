@@ -2016,7 +2016,8 @@
               <div class="exec-token" id="enrollInstallCommand"></div>
               <div id="enrollInstallSource" style="display:none;font-size:11.5px;margin-top:6px"></div>
               <div style="font-size:11.5px;color:var(--muted);margin-top:6px">
-                Fetches <code>/install.sh</code> from this hub and installs a systemd service with
+                Fetches this enrollment's installer from this hub, which needs no sign-in on the device and
+                works until the token is used or expires. It installs a systemd service with
                 <code>Restart=always</code>, a dedicated non-login user, and the token stored at mode 0600 &mdash;
                 never on the command line. It refuses a cloop that speaks an older executor protocol than this
                 hub. Requires root on the device.

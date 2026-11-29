@@ -1462,6 +1462,21 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **The one-command device installer works on a hub with sign-in.** The
+  command the Executors panel shows for a new device fetched its bootstrap
+  script from `GET /install.sh`, which needs `executor.manage`. A device has
+  the enrollment bundle and no session or API token, so on a hub with single
+  sign-on or a static token the fetch got `curl: (22) … 401`, and the command
+  then exited 0 having installed nothing. The command now fetches
+  `GET /install.sh/<enrollment-id>`, which the hub answers before its sign-in,
+  over TLS only, while the enrollment it names could still enroll a device. An
+  unknown enrollment or a pool runner's gets a 404, and one that expired, was
+  revoked or already enrolled a device gets a 410 that says which. The request
+  carries the enrollment's ID and never its token: curl checks no pin, and the
+  token must not leave the device before the agent has checked the hub's.
+  `GET /install.sh` still wants `executor.manage`, for an operator who reads
+  the script before running it (Task 20521).
+
 - **A hub member stopped just after it adopted a run no longer loses the
   run's git session.** A member that takes a run over restores the sessions
   its lease feeds, and minting a GitHub App token for the git session takes a

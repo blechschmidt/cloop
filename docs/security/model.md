@@ -115,6 +115,21 @@ no certificate to pin.
 credential derived from it. The hub then sends `bye` with `reconnect=false`, so
 the agent stops instead of backing off and retrying.
 
+**The device installer.** The command the Executors panel shows fetches the
+bootstrap script from `GET /install.sh/<enrollment-id>`
+(`pkg/ui/install_script.go`). The device has the enrollment bundle and no hub
+credential, so the hub answers this address before its sign-in, and only while
+the enrollment it names could still be redeemed. It asks the questions
+redemption asks, in the same order, and redeems nothing
+(`remote.RedeemableEnrollment`). It never serves a pool runner's enrollment, and
+it answers only over TLS. The request carries the enrollment's ID and never its
+token, because curl checks no pin and the token must not leave the device before
+the agent has checked the hub's. The ID is not a secret, so this keeps the
+script, and the hub's build that it names, away from anonymous callers only
+(`TestDeviceInstallScript_ServesADeviceOnAnSSOHub`,
+`TestDeviceInstallScript_RefusesWhatCannotEnrollADevice`,
+`TestRedeemableEnrollmentAgreesWithRedeem`).
+
 **Protocol versioning.** Every frame carries a protocol version. The hub
 accepts `[MinProtocolVersion, ProtocolVersion]` = `[1, 26]` and stamps each
 outbound frame with the version the session negotiated, not with its own

@@ -140,6 +140,71 @@ func (r EnrollmentRecord) Redeemed() bool { return !r.RedeemedAt.IsZero() }
 // Revoked reports whether the token was explicitly revoked.
 func (r EnrollmentRecord) Revoked() bool { return !r.RevokedAt.IsZero() }
 
+// redeemable is every verdict on the token's state that redemption reaches
+// before it looks at the secret: nil while a device could still redeem it.
+// Redeem and RedeemableEnrollment both call it, so the two cannot disagree
+// about which enrollments are still live.
+func (r EnrollmentRecord) redeemable(now time.Time) error {
+	if r.Revoked() {
+		return fmt.Errorf("%w: enrollment token %s was revoked at %s",
+			ErrRevoked, r.ID, r.RevokedAt.Format(time.RFC3339))
+	}
+	// Replay is reported before expiry: a redeemed token is a more alarming
+	// finding than a stale one, and an operator seeing "already redeemed"
+	// needs to go look at who redeemed it.
+	if r.Redeemed() {
+		return fmt.Errorf("%w: token %s was redeemed at %s by agent %s",
+			ErrTokenAlreadyUsed, r.ID, r.RedeemedAt.Format(time.RFC3339), r.RedeemedAgentID)
+	}
+	if r.Expired(now) {
+		return fmt.Errorf("%w: token %s expired at %s",
+			ErrTokenExpired, r.ID, r.ExpiresAt.Format(time.RFC3339))
+	}
+	return nil
+}
+
+// ValidEnrollmentID reports whether id is shaped as the public ID this
+// package mints: idBytes of base64url. A shape, not a verdict, so a caller
+// that takes an ID from a request can refuse garbage before asking storage.
+func ValidEnrollmentID(id string) bool {
+	if len(id) != b64.EncodedLen(idBytes) {
+		return false
+	}
+	raw, err := b64.DecodeString(id)
+	return err == nil && len(raw) == idBytes
+}
+
+// RedeemableEnrollment loads the enrollment id names and reports whether a
+// device could still redeem it: it exists and is neither revoked, redeemed nor
+// expired (Task 20521). The verdicts are redemption's own, in its order.
+//
+// It takes the token's public ID and no secret, so it says nothing about who
+// is asking — only that an enrollment by that ID is live. That is what the
+// hub's device installer needs. A device fetches GET /install.sh/{id} before
+// it has enrolled, holding nothing but the bundle it was handed, and the
+// fetch must not carry the token: the bundle's pin is what lets the agent
+// check the hub before the token leaves the device, and curl checks no pin.
+// The ID is not a secret (it is logged when the token is minted, kept in the
+// audit trail and listed by `cloop executor agents`), so answering only while
+// the enrollment is live keeps the script from anonymous callers without
+// making the ID a credential.
+func RedeemableEnrollment(store Store, id string, now time.Time) (EnrollmentRecord, error) {
+	if store == nil {
+		return EnrollmentRecord{}, fmt.Errorf("remote: redeemable enrollment: nil store")
+	}
+	if !ValidEnrollmentID(id) {
+		return EnrollmentRecord{}, fmt.Errorf("%w: %q is not an enrollment id", ErrTokenInvalid, id)
+	}
+	rec, err := store.GetEnrollment(id)
+	if err != nil {
+		return EnrollmentRecord{}, err
+	}
+	if err := rec.redeemable(now); err != nil {
+		return rec, err
+	}
+	return rec, nil
+}
+
 // AgentRecord is the control plane's durable view of one enrolled agent and
 // its long-lived credential.
 type AgentRecord struct {
@@ -417,20 +482,8 @@ func redeem(store Store, prefix, credPrefix, token string, opts RedeemOptions) (
 	}
 	now := opts.now()
 
-	if rec.Revoked() {
-		return "", AgentRecord{}, fmt.Errorf("%w: enrollment token %s was revoked at %s",
-			ErrRevoked, id, rec.RevokedAt.Format(time.RFC3339))
-	}
-	// Replay is reported before expiry: a redeemed token is a more alarming
-	// finding than a stale one, and an operator seeing "already redeemed"
-	// needs to go look at who redeemed it.
-	if rec.Redeemed() {
-		return "", AgentRecord{}, fmt.Errorf("%w: token %s was redeemed at %s by agent %s",
-			ErrTokenAlreadyUsed, id, rec.RedeemedAt.Format(time.RFC3339), rec.RedeemedAgentID)
-	}
-	if rec.Expired(now) {
-		return "", AgentRecord{}, fmt.Errorf("%w: token %s expired at %s",
-			ErrTokenExpired, id, rec.ExpiresAt.Format(time.RFC3339))
+	if err := rec.redeemable(now); err != nil {
+		return "", AgentRecord{}, err
 	}
 	if !secretMatches(secret, rec.SecretHash) {
 		return "", AgentRecord{}, fmt.Errorf("%w: secret does not match token %s", ErrTokenInvalid, id)

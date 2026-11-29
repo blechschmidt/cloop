@@ -1113,7 +1113,7 @@ func (s *Server) handleExecutorEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.requestIsTLS(r) {
 		src := bootstrapSource(r.Context())
-		resp.InstallCommand = s.installCommandFor(r, encoded, src)
+		resp.InstallCommand = s.installCommandFor(r, encoded, rec.ID, src)
 		resp.InstallChannel = executor.ChannelStable
 		if src.Edge {
 			resp.InstallChannel = executor.ChannelEdge

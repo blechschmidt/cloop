@@ -384,7 +384,11 @@ func TestExecutorEnroll_OffersTheOneCommandInstaller(t *testing.T) {
 	if got.InstallCommand == "" {
 		t.Fatal("no one-command installer offered over HTTPS")
 	}
-	for _, want := range []string{"CLOOP_ENROLL_BUNDLE=", got.Bundle, "https://cloop.example.com/install.sh"} {
+	// The script comes from the enrollment's own address, which a device
+	// holding only the bundle can read; /install.sh wants executor.manage
+	// (Task 20521).
+	deviceURL := shellSingleQuote("https://cloop.example.com/install.sh/" + got.ID)
+	for _, want := range []string{"CLOOP_ENROLL_BUNDLE=", got.Bundle, deviceURL} {
 		if !strings.Contains(got.InstallCommand, want) {
 			t.Errorf("the install command does not contain %q:\n  %s", want, got.InstallCommand)
 		}
@@ -504,7 +508,7 @@ func TestExecutorEnroll_HandsOutTheHubsOwnSignedBuild(t *testing.T) {
 	withEdgeResolution(t, published(remote.ProtocolVersion))
 
 	got := enrollOverHTTPS(t)
-	if !strings.HasSuffix(got.InstallCommand, `install.sh)" install.sh --channel edge`) {
+	if !strings.HasSuffix(got.InstallCommand, "/install.sh/"+got.ID+`')" install.sh --channel edge`) {
 		t.Errorf("the command does not install the hub's build on the edge channel:\n  %s", got.InstallCommand)
 	}
 	if got.InstallChannel != "edge" || got.InstallStopped {

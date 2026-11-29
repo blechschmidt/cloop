@@ -93,11 +93,11 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-386 endpoints, by the permission each one requires:
+387 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `public` (no permission) | 76 |
+| `public` (no permission) | 77 |
 | `audit.read` | 5 |
 | `config.write` | 19 |
 | `executor.manage` | 50 |
@@ -483,6 +483,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/icon.svg` | `public` | global |
 | GET | `/install.sh` | `executor.manage` | global |
 | HEAD | `/install.sh` | `executor.manage` | global |
+| GET | `/install.sh/{enrollment}` | `public` | global |
 | GET | `/manifest.webmanifest` | `public` | global |
 | GET | `/metrics` | `audit.read` | global |
 | GET | `/scim/v2/` *(subtree)* | `public` | global |

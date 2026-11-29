@@ -840,10 +840,13 @@ the command line, where `systemctl show` and `ps` would show it.
 is safe to run more than once). See
 [Installing the agent as a service](../architecture/executors.md#installing-the-agent-as-a-service).
 
-The Executors panel shows a one-line version of the same thing, served by
-`GET /install.sh` on the hub. That route requires `executor.manage` and refuses
-to answer over plain HTTP, because its output is piped into a root shell on a
-device that doesn't yet know which control plane to trust.
+The Executors panel shows a one-line version of the same thing. It fetches the
+bootstrap script from `GET /install.sh/<enrollment-id>` on the hub, which a
+device can read with nothing but its bundle, and only while that enrollment
+could still enroll it. The device sends the enrollment's ID, never its token.
+`GET /install.sh` serves the same script to an operator with `executor.manage`.
+Both refuse to answer over plain HTTP, because the script is piped into a root
+shell on a device that doesn't yet know which control plane to trust.
 
 #### Transport security
 
