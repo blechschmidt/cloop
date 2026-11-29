@@ -63,7 +63,18 @@ var demoNeedsNoFixture = map[string]string{
 		"can see; the recording's App is made up and has no installation to ask",
 	"/api/projects/{idx}/move/{id}": "one move's progress and result; the recording moves no project between " +
 		"executors (its preflight is recorded)",
+	"/api/customers/{id}":             noCustomerAccounts,
+	"/api/customers/{id}/members":     noCustomerAccounts,
+	"/api/customers/{id}/teams":       noCustomerAccounts,
+	"/api/customers/{id}/invitations": noCustomerAccounts,
 }
+
+// noCustomerAccounts is why the demo answers no one customer's reads: they are
+// Settings' Customer section, and the demo hub keeps no customer accounts —
+// its GET /api/customers fixture lists none — so the section stays hidden and
+// nothing asks.
+const noCustomerAccounts = "one customer's people, teams and invitations, for Settings' Customer section; " +
+	"the demo hub keeps no customer accounts (hub/customers.json lists none), so nothing asks"
 
 // fixture is one entry of a fixture file, as website/demo/README.md describes
 // it. Only the request line matters to the coverage test; the leak scan reads

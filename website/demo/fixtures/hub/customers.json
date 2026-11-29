@@ -1,0 +1,9 @@
+{
+  "request": "GET /api/customers?*",
+  "note": "Written by hand, in the shape the hub answers an administrator with. The demo hub runs for one organisation and keeps no customer accounts, so Settings shows no Customer section and nothing asks for one customer's people, teams or invitations.",
+  "body": {
+    "customers": [],
+    "manage": true,
+    "roles": ["customer.admin", "customer.member"]
+  }
+}
