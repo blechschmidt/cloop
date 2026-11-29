@@ -164,11 +164,15 @@ func validPoolAudience(entries []poolAudienceRequest) error {
 // poolInstallPlan is the controller install for spec as this request reached
 // the hub: its URL, its pin, the chart it serves and the image tag of its
 // build.
-func (s *Server) poolInstallPlan(r *http.Request, spec executorpool.Spec, req *poolInstallRequest) kubecontroller.InstallPlan {
+//
+// customer is the customer that owns the pool, "" for none: the hub renders it
+// as the ExecutorPool's spec.customer (Task 20525) from its own record, never
+// from anything the request says.
+func (s *Server) poolInstallPlan(r *http.Request, spec executorpool.Spec, customer string, req *poolInstallRequest) kubecontroller.InstallPlan {
 	base := s.externalBaseURL(r)
 	tag, _ := kubecontroller.ControllerImageTag(hubVersion())
 	plan := kubecontroller.InstallPlan{Chart: base + kubecontroller.ChartArchivePath, PoolName: spec.Name, HubURL: base,
-		HubCAPin: s.transportPin(), ImageTag: tag, MaxRunners: spec.MaxRunners}
+		HubCAPin: s.transportPin(), ImageTag: tag, MaxRunners: spec.MaxRunners, Customer: customer}
 	if req != nil {
 		plan.Namespace, plan.Release, plan.MinRunners = req.Namespace, req.Release, req.MinRunners
 		if p := req.Persistence; p != nil && p.Enabled {
@@ -232,7 +236,8 @@ func (s *Server) handleExecutorPoolCreate(w http.ResponseWriter, r *http.Request
 	}
 	var plan kubecontroller.InstallPlan
 	if req.Credential || req.Kubernetes != nil {
-		plan = s.poolInstallPlan(r, spec, req.Kubernetes)
+		// A new pool belongs to no customer yet: assigning it is its own step.
+		plan = s.poolInstallPlan(r, spec, "", req.Kubernetes)
 		if s.requestIsTLS(r) {
 			if err := plan.Validate(); err != nil {
 				jsonErr(w, "the controller's install: "+err.Error(), http.StatusBadRequest)

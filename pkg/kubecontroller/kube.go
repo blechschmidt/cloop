@@ -70,9 +70,12 @@ type PodSpec struct {
 	InitContainers                []Container            `json:"initContainers,omitempty"`
 	Containers                    []Container            `json:"containers"`
 	Volumes                       []Volume               `json:"volumes,omitempty"`
-	HostNetwork                   bool                   `json:"hostNetwork,omitempty"`
-	HostPID                       bool                   `json:"hostPID,omitempty"`
-	HostIPC                       bool                   `json:"hostIPC,omitempty"`
+	// NodeName is the node the scheduler bound the Pod to; the controller
+	// reads it (Task 20525) and never sets it.
+	NodeName    string `json:"nodeName,omitempty"`
+	HostNetwork bool   `json:"hostNetwork,omitempty"`
+	HostPID     bool   `json:"hostPID,omitempty"`
+	HostIPC     bool   `json:"hostIPC,omitempty"`
 }
 
 // SeccompProfile is a seccomp profile reference.
@@ -194,10 +197,11 @@ type PodStatus struct {
 // PodCondition is one of a Pod's conditions: PodScheduled says why a Pod
 // waits for a node — an unbound claim among the reasons.
 type PodCondition struct {
-	Type    string `json:"type"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message,omitempty"`
+	Type               string `json:"type"`
+	Status             string `json:"status"`
+	Reason             string `json:"reason,omitempty"`
+	Message            string `json:"message,omitempty"`
+	LastTransitionTime string `json:"lastTransitionTime,omitempty"`
 }
 
 // ContainerStatus is one container's state.

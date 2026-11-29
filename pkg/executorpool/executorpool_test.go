@@ -318,7 +318,9 @@ func TestRevokingAPoolRefusesEverything(t *testing.T) {
 		len(rev.Cancelled) != 1 || rev.Cancelled[0].ID != "q1" {
 		t.Fatalf("revocation took back %+v", rev)
 	}
-	if _, _, err := s.Authenticate(token); !errors.Is(err, executorpool.ErrCredentialRevoked) {
+	// The credential is refused for its pool's revocation — not merely its own
+	// — so the controller can tell the pool is gone (Task 20525).
+	if _, _, err := s.Authenticate(token); !errors.Is(err, executorpool.ErrRevoked) {
 		t.Fatalf("credential after revocation: %v", err)
 	}
 	if _, err := redeem(t, s, db, cfgs[1].Token, c.now); !errors.Is(err, remote.ErrRevoked) {
@@ -353,6 +355,20 @@ type access struct {
 	owners   map[string]string          // project → owner key
 	parents  map[string]string          // feature → its project
 	barred   map[string]bool            // starters who may not read their projects
+	// customers are the projects' customers (Task 20525); customerErr fails
+	// every read of one.
+	customers   map[string]string
+	customerErr bool
+}
+
+func (a access) Customer(p string) (string, error) {
+	if a.broken || a.customerErr {
+		return "", errors.New("database is locked")
+	}
+	if parent, ok := a.parents[p]; ok {
+		p = parent
+	}
+	return a.customers[p], nil
 }
 
 func (a access) StarterMayRead(starter, _ string) (bool, error) {

@@ -211,3 +211,28 @@ func helmTemplateStrings(t *testing.T, helm string, set, setString []string) ([]
 	}
 	return out, nil
 }
+
+// TestAnInstallPlanRendersThePoolsCustomer (Task 20525): the hub's command
+// sets spec.customer from its own record, and nothing that is not a customer
+// ID gets that far.
+func TestAnInstallPlanRendersThePoolsCustomer(t *testing.T) {
+	plan := InstallPlan{Chart: "https://hub.example.com/charts/cloop-executor-controller.tgz", PoolName: "acme",
+		HubURL: "https://hub.example.com", MaxRunners: 2, Customer: " " + acmeCustomer + " "}.Normalize()
+	if err := plan.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(plan.HelmArgs(), " "); !strings.Contains(got, "--set-string pool.customer="+acmeCustomer) {
+		t.Fatalf("helm args %s", got)
+	}
+	if plan.Pool().Customer != acmeCustomer {
+		t.Fatalf("the plan's pool says customer %q", plan.Pool().Customer)
+	}
+	plan.Customer = "acme"
+	if err := plan.Validate(); err == nil || !strings.Contains(err.Error(), "spec.customer") {
+		t.Fatalf("a customer that is not an id: %v", err)
+	}
+	none := InstallPlan{Chart: "c", PoolName: "p", HubURL: "https://hub.example.com", MaxRunners: 1}.Normalize()
+	if strings.Contains(strings.Join(none.HelmArgs(), " "), "pool.customer") {
+		t.Fatal("a pool of no customer renders one")
+	}
+}

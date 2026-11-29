@@ -1,8 +1,10 @@
 {{- if .Values.rbac.create }}
-# The controller's whole authority: one Role, in the namespace whose
-# ExecutorPools it serves, which is also where its runners and its Lease live.
-# A Role and never a ClusterRole: the namespace is the blast radius, and no
-# rule here reaches a Secret, a Pod or a volume anywhere else.
+# The controller's whole authority over objects: one Role, in the namespace
+# whose ExecutorPools it serves, which is also where its runners and its Lease
+# live. A Role and never a ClusterRole: the namespace is the blast radius, and
+# no rule here reaches a Secret, a Pod or a volume anywhere else. The one thing
+# it may read beyond the namespace is nodes, and only with a node provisioner
+# for customer-dedicated nodes (clusterrole.yaml).
 #
 # The rules are RequiredRules() in pkg/kubecontroller/rbac.go, the calls the
 # controller makes and nothing more, and two checks hold this Role to them in

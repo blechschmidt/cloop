@@ -638,6 +638,11 @@ func usageLeaderPass() {
 	if _, err := l.RollUp(); err != nil {
 		usageDropped("roll up usage", err)
 	}
+	// A pool revoked by an older hub process leaves its dedicated nodes'
+	// record open (Task 20525); it ends when the pool was revoked.
+	if _, err := db.CloseRevokedPoolNodes(); err != nil {
+		usageDropped("close the node records of revoked executor pools", err)
+	}
 }
 
 // ── what the relays, the egress proxy and helpers measured ──────────────────

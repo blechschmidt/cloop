@@ -403,6 +403,43 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **A customer's executor pool can have nodes of its own.** On a shared
+  Kubernetes cluster every pool's runners could land on any node, so one
+  customer's runs shared machines with another's. An ExecutorPool can now ask
+  for dedicated nodes (`spec.dedicatedNodes`: VM size, minimum and maximum
+  nodes, runners per node, scale-down delay, zones), and the executor
+  controller keeps them with a node provisioner: `--node-provisioner aks`
+  creates one AKS agent pool per pool through the Azure Resource Manager API,
+  authenticated with workload identity or a managed identity, and
+  `--node-provisioner static` uses nodes you label yourself. The nodes are
+  labelled and tainted `cloop.io/customer` and `cloop.io/pool`, and the agent
+  pool is tagged `cloop-customer`, `cloop-pool` and `cloop-hub` so cloud cost
+  can be split by customer. The pool's runners select and tolerate its nodes;
+  every other runner carries a node affinity that keeps it off all dedicated
+  nodes, even with a toleration for every taint. The customer is the one the
+  hub names on the pool's feed: `spec.customer` is only compared with it, and a
+  pool whose object names another customer starts nothing. The CRD and the
+  controller refuse a template that names `cloop.io/customer` or
+  `cloop.io/pool`, or another pool's customer, pool or agent pool. A customer's
+  pool is told about, and handed, runs of that customer's projects only. Nodes
+  are added as the pool's demand grows; a node that held no runner for the
+  scale-down delay is removed by name, never one with a runner on it; and the
+  agent pool is deleted when the hub revokes the pool, when the pool stops
+  asking for it, or when its ExecutorPool is gone. The controller reports each
+  node's creation, readiness, deletion, VM size, region and resource ID over
+  the pool credential (`POST /api/pool-controller/nodes`), and the hub keeps
+  the record against the pool's customer in `node_lifecycle`
+  (`GET /api/executor-pools/{id}/nodes`). A controller with a node provisioner
+  needs `list` and `watch` on nodes cluster-wide, which the chart grants only
+  then. The hub now refuses a revoked pool's credential with the code
+  `executor_pool_revoked` and names the pool, and the pool-controller protocol
+  is 5. A pool changes customer, or gets one, only while it has no live runner,
+  and the hub mints runners only for the customer the controller placed them
+  for. The
+  guide lists the four Azure actions the controller's identity needs; a managed
+  identity must be a named user-assigned one, with the runners' NetworkPolicy
+  on. Migration 0109 adds a new table only (Task 20525).
+
 - **A usage ledger per customer: model spend, executor time, storage and
   egress, recorded by the hub.** A hub run for several customers could say what
   a person's runs cost today but not what a customer used over a month, and

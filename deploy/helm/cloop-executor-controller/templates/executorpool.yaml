@@ -22,6 +22,32 @@ spec:
   poolCredentialSecretRef:
     name: {{ include "cloop-executor-controller.credentialSecretName" . }}
     key: {{ include "cloop-executor-controller.credentialKey" . | toJson }}
+  {{- with $p.customer }}
+  customer: {{ toString . | toJson }}
+  {{- end }}
+  {{- with $p.dedicatedNodes }}
+  {{- $dn := . }}
+  dedicatedNodes:
+    {{- with $dn.vmSize }}
+    vmSize: {{ toString . | toJson }}
+    {{- end }}
+    {{- if not (kindIs "invalid" $dn.minNodes) }}
+    minNodes: {{ int $dn.minNodes }}
+    {{- end }}
+    maxNodes: {{ int $dn.maxNodes }}
+    {{- if not (kindIs "invalid" $dn.runnersPerNode) }}
+    runnersPerNode: {{ int $dn.runnersPerNode }}
+    {{- end }}
+    {{- with $dn.scaleDownDelay }}
+    scaleDownDelay: {{ toString . | toJson }}
+    {{- end }}
+    {{- with $dn.zones }}
+    zones:
+      {{- range . }}
+      - {{ toString . | toJson }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
   minRunners: {{ int (default 0 $p.minRunners) }}
   maxRunners: {{ int $p.maxRunners }}
   scaleDownDelay: {{ include "cloop-executor-controller.scaleDownDelay" . | toJson }}

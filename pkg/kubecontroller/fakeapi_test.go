@@ -147,7 +147,7 @@ func parsePath(p string) (parsedPath, bool) {
 	switch res {
 	case Plural:
 		out.kind = "pools"
-	case "pods", "secrets", "leases", "events", "persistentvolumeclaims":
+	case "pods", "secrets", "leases", "events", "persistentvolumeclaims", "nodes":
 		out.kind = res
 	default:
 		return parsedPath{}, false

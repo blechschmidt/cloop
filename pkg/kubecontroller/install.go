@@ -56,6 +56,10 @@ type InstallPlan struct {
 	// MinRunners and MaxRunners are the ExecutorPool's.
 	MinRunners int
 	MaxRunners int
+	// Customer is the customer that owns the hub pool, "" for none (Task
+	// 20525): rendered as the ExecutorPool's spec.customer, which the
+	// controller checks against the hub's word.
+	Customer string
 	// Persistence, when set, gives runners volumes that outlive them.
 	Persistence *InstallPersistence
 }
@@ -139,6 +143,7 @@ func (p InstallPlan) Normalize() InstallPlan {
 	p.HubURL = strings.TrimRight(strings.TrimSpace(p.HubURL), "/")
 	p.HubCAPin = strings.TrimSpace(p.HubCAPin)
 	p.ImageTag = strings.TrimSpace(p.ImageTag)
+	p.Customer = strings.TrimSpace(p.Customer)
 	if p.Persistence != nil {
 		v := *p.Persistence
 		v.StorageClass = strings.TrimSpace(v.StorageClass)
@@ -160,7 +165,7 @@ func (p InstallPlan) Normalize() InstallPlan {
 func (p InstallPlan) Pool() ExecutorPoolSpec {
 	spec := ExecutorPoolSpec{HubURL: p.HubURL, HubCAPin: p.HubCAPin,
 		PoolCredentialSecretRef: SecretKeyRef{Name: p.CredentialSecret, Key: DefaultCredentialKey},
-		MinRunners:              p.MinRunners, MaxRunners: p.MaxRunners}
+		MinRunners:              p.MinRunners, MaxRunners: p.MaxRunners, Customer: p.Customer}
 	if v := p.Persistence; v != nil {
 		spec.Persistence = &Persistence{Enabled: true, StorageClassName: v.StorageClass, Size: Quantity(v.Size),
 			ReclaimPolicy: v.ReclaimPolicy}
@@ -215,6 +220,9 @@ func (p InstallPlan) HelmArgs() []string {
 	num("pool.maxRunners", p.MaxRunners)
 	if p.MinRunners > 0 {
 		num("pool.minRunners", p.MinRunners)
+	}
+	if p.Customer != "" {
+		str("pool.customer", p.Customer)
 	}
 	if v := p.Persistence; v != nil {
 		args = append(args, "--set", "pool.persistence.enabled=true")

@@ -18,6 +18,7 @@ never connects into the cluster and holds no credential for it.
 - [Bind projects to the pool](#bind-projects-to-the-pool)
 - [What runner Pods are made of](#what-runner-pods-are-made-of)
 - [Keep a volume per project](#keep-a-volume-per-project)
+- [Give a customer's pool nodes of its own](#give-a-customers-pool-nodes-of-its-own)
 - [Scaling](#scaling)
 - [Rotating the controller's credential](#rotating-the-controllers-credential)
 - [Upgrading](#upgrading)
@@ -540,6 +541,296 @@ Revoking a pool on the hub does not touch its volumes. The hub has no access to
 the cluster, so whatever the volumes hold stays there until you delete it. See
 [Removing a pool](#removing-a-pool).
 
+## Give a customer's pool nodes of its own
+
+When a hub serves several customers, a pool that belongs to one customer can
+run on nodes that no other customer's work ever runs on. Ask for them with
+`spec.dedicatedNodes` on the ExecutorPool, and give the controller a node
+provisioner. The controller then keeps a node pool for the hub pool, labels
+and taints its nodes with the pool's customer and the pool, puts the pool's
+runners on those nodes, and keeps every other pool's runners off them.
+
+Each dedicated node carries two labels and two `NoSchedule` taints with the
+same keys and values:
+
+```text
+cloop.io/customer=<customer ID>
+cloop.io/pool=<hub pool ID>
+```
+
+A pool that belongs to no customer gets `cloop.io/pool` alone. The pool's
+runner Pods select both labels and tolerate both taints. The runner Pods of
+every other pool, on any cluster this controller serves, carry a required node
+affinity of `cloop.io/pool DoesNotExist`, so they cannot land on any pool's
+dedicated node, even with a toleration that tolerates every taint.
+
+The customer comes from the hub. The controller reads it from the pool's demand
+feed, which it authenticates with the pool's credential, and never from the
+ExecutorPool. `spec.customer` is optional: the hub's install command fills it
+in, and the controller compares it with the hub's answer. If the two differ,
+the pool shows `Degraded` with the reason `CustomerMismatch` and starts
+nothing. The hub also hands a customer's pool runs of that customer's projects
+only, so a project of one customer never reaches another customer's nodes.
+
+### What a pool asks for
+
+| Field | What it does |
+| --- | --- |
+| `dedicatedNodes.vmSize` | The VM size of the nodes, such as `Standard_D4s_v5`. Required by the `aks` provisioner |
+| `dedicatedNodes.minNodes` | Nodes kept however idle the pool is. `0` by default |
+| `dedicatedNodes.maxNodes` | The most nodes the pool has. Required, 1 to 1000 |
+| `dedicatedNodes.runnersPerNode` | How many runners one node takes. `1` by default: a node per run, which the runner Pods' pod anti-affinity holds the scheduler to. Above 1, the runners' resource requests decide how they share a node |
+| `dedicatedNodes.scaleDownDelay` | How long a node must hold no runner before it is removed. `10m` by default, 0s to 24h |
+| `dedicatedNodes.zones` | The availability zones the nodes are spread over. Empty leaves it to the cloud |
+
+The nodes follow the demand. The controller wants enough nodes for the runners
+the pool wants (busy runners, waiting runs and `minRunners`), divided by
+`runnersPerNode` and rounded up, between `minNodes` and `maxNodes`. It asks the
+provisioner for more nodes when the demand rises, and starts runners only as
+far as the pool's usable nodes have room for them: Ready nodes labelled for the
+pool and its customer, and with every label of the template's own
+`nodeSelector`. So a run waits for its node first and then for its runner. When
+the demand falls, a node that has held no runner of the pool for
+`scaleDownDelay` is removed by name, down to `minNodes`. A node with a runner
+on it, busy or idle, is never removed; nothing is removed in a pass that starts
+runners or while a runner Pod waits to be scheduled; and a node being removed
+takes no new runner (runner Pods started meanwhile carry a `metadata.name
+NotIn` node affinity for it). An Invalid pool starts nothing, so its idle nodes
+are removed after `scaleDownDelay` too.
+
+The VM size, the zones and the customer cannot change on a node pool that
+exists. If you change one, or the hub moves the pool to another customer, the
+controller stops starting runners, retires the idle runners on the old nodes,
+waits for the busy ones to finish, deletes the node pool and creates a new one.
+The pool shows `Degraded` with the reason `NodePoolReplacing` meanwhile.
+
+The hub moves a pool off its customer only while it has no live runner, so no
+runner minted for one customer is ever handed another's run. Cordon the pool
+first, wait for its runners to go, then move it:
+
+```bash
+cloop executor pool cordon gpu --reason "moving to another customer"
+cloop customer assign globex --pool <pool ID> --reason "contract moved"
+cloop executor pool uncordon gpu
+```
+
+A controller also says, when it asks for runners, which customer it placed
+them for, and the hub mints none if the pool belongs to another customer by
+then.
+
+The controller deletes the node pool when:
+
+- the hub revokes the pool (the hub tells the controller with the code
+  `executor_pool_revoked`, and the controller deletes the node pool at once;
+  a credential revoked on its own, as in a rotation, leaves the nodes alone),
+- you remove `dedicatedNodes` from the ExecutorPool, once no runner of the
+  pool is left on a dedicated node,
+- you delete the ExecutorPool: a sweep every resync period deletes node pools
+  that no ExecutorPool in the namespace asks for any more, ten minutes after
+  it first finds them so.
+
+Uninstall the controller after you delete its ExecutorPools, or the node pools
+stay. The controller changes and deletes only node pools whose tags name its
+namespace and ExecutorPool, and refuses one of the same name that is somebody
+else's (`NodePoolNotOurs`).
+
+A template may not place runners on dedicated nodes itself. The CRD refuses a
+`template.nodeSelector` or toleration that names `cloop.io/customer` or
+`cloop.io/pool`, and `runnerLabels` under `cloop.io/`. The controller also
+refuses, as `InvalidSpec`, a template whose affinity names either key, and one
+whose node selector, tolerations or affinity name another pool's customer, pool
+or AKS agent pool.
+
+### On AKS
+
+With `--node-provisioner aks`, the controller creates one AKS agent pool per
+hub pool, in User mode, on virtual machine scale sets, with the cluster
+autoscaler off: the controller sizes it. The agent pool is named `cp` followed
+by ten hex digits of the hub pool ID's SHA-256, and carries the labels and
+taints above. It is tagged `cloop-customer` (the customer ID, or `provider` for
+a pool no customer owns), `cloop-pool`, `cloop-hub` (the hub's own ID), and
+`cloop-namespace` and `cloop-executorpool`, which say which ExecutorPool keeps
+it. AKS puts the agent pool's tags on its scale set, so Cost Management can
+split the nodes' cost by customer, pool and hub.
+
+The controller calls Azure Resource Manager directly. It needs these actions on
+the managed cluster, and nothing else in Azure:
+
+```json
+{
+  "Name": "cloop executor controller",
+  "Description": "Create, scale and delete the agent pools of cloop's customer-dedicated nodes.",
+  "Actions": [
+    "Microsoft.ContainerService/managedClusters/agentPools/read",
+    "Microsoft.ContainerService/managedClusters/agentPools/write",
+    "Microsoft.ContainerService/managedClusters/agentPools/delete",
+    "Microsoft.ContainerService/managedClusters/agentPools/deleteMachines/action"
+  ],
+  "NotActions": [],
+  "AssignableScopes": ["/subscriptions/<subscription ID>"]
+}
+```
+
+Create the role, an identity for the controller, and the role assignment on
+the cluster. With workload identity (the AKS cluster needs the OIDC issuer and
+workload identity enabled):
+
+```bash
+az role definition create --role-definition @cloop-executor-controller-role.json
+az identity create -g <resource group> -n cloop-executor-controller
+az role assignment create --role "cloop executor controller" \
+  --assignee-object-id "$(az identity show -g <resource group> -n cloop-executor-controller --query principalId -o tsv)" \
+  --assignee-principal-type ServicePrincipal \
+  --scope "$(az aks show -g <resource group> -n <cluster> --query id -o tsv)"
+az identity federated-credential create -g <resource group> --identity-name cloop-executor-controller \
+  --name cloop-executor-controller \
+  --issuer "$(az aks show -g <resource group> -n <cluster> --query oidcIssuerProfile.issuerUrl -o tsv)" \
+  --subject system:serviceaccount:<namespace>:<release>-cloop-executor-controller
+```
+
+The subject is the controller's ServiceAccount: the chart names it
+`<release>-cloop-executor-controller` unless you set `serviceAccount.name`.
+Then install or upgrade the chart with the provisioner set:
+
+```bash
+helm upgrade --install gpu https://cloop.example.com/charts/cloop-executor-controller.tgz -n cloop-gpu \
+  --reuse-values \
+  --set-string dedicatedNodes.provisioner=aks \
+  --set-string dedicatedNodes.aks.subscriptionId=<subscription ID> \
+  --set-string dedicatedNodes.aks.resourceGroup=<resource group> \
+  --set-string dedicatedNodes.aks.clusterName=<cluster> \
+  --set-string dedicatedNodes.azure.clientId="$(az identity show -g <resource group> -n cloop-executor-controller --query clientId -o tsv)" \
+  --set-string pool.dedicatedNodes.vmSize=Standard_D4s_v5 \
+  --set pool.dedicatedNodes.maxNodes=4
+```
+
+The chart puts the client ID on the controller's ServiceAccount
+(`azure.workload.identity/client-id`) and labels its Pods
+`azure.workload.identity/use: "true"`, so the workload identity webhook gives
+them a token. No Azure secret is stored anywhere, and only Pods that run as the
+controller's ServiceAccount can get the token.
+
+Prefer workload identity. With `dedicatedNodes.azure.auth=managed-identity` the
+controller asks the node's instance metadata service (`169.254.169.254`) for a
+token for the user-assigned identity `dedicatedNodes.azure.clientId` names. Any
+Pod on a node that carries the identity can ask for the same token, runners
+included, and with the role above a run could change or delete the cluster's
+agent pools. So never give the role to the kubelet identity, which every node
+carries. Attach the identity only to a node pool no runner runs on, and keep
+the runners' NetworkPolicy on: the chart refuses `managed-identity` without
+`dedicatedNodes.azure.clientId` and `networkPolicy.enabled`.
+
+The controller reaches `management.azure.com` and `login.microsoftonline.com`
+over HTTPS, or `169.254.169.254` over HTTP for a managed identity. Allow those
+if a NetworkPolicy or firewall limits the controller's Pods.
+
+### Nodes you label yourself
+
+An agent pool Azure reports as `Failed` (a quota or a capacity shortage, for
+instance) is asked again every five minutes, and the pool shows
+`NodePoolUnavailable` with Azure's message meanwhile. When Azure cannot be
+asked at all, nodes the controller confirmed as the pool's in the last ten
+minutes keep taking runners; after that, none does until it can confirm them
+again.
+
+With `--node-provisioner static` the controller creates and deletes nothing.
+You label and taint the nodes, and the controller places the pool's runners on
+them and records their lifecycle. This works on any cluster, including one
+with no cloud behind it:
+
+```bash
+kubectl label node <node> cloop.io/customer=<customer ID> cloop.io/pool=<hub pool ID>
+kubectl taint node <node> cloop.io/customer=<customer ID>:NoSchedule cloop.io/pool=<hub pool ID>:NoSchedule
+```
+
+`cloop customer show <customer>` and `cloop executor pool show <pool>` print
+the IDs. Until a node is labelled for the pool, the pool shows `Degraded` with
+the reason `NoDedicatedNodes` and starts no runner.
+
+### Reading nodes needs a ClusterRole
+
+Nodes are not in any namespace, so a controller with a node provisioner needs
+`list` and `watch` on nodes cluster-wide. The chart adds a ClusterRole with
+exactly that, bound to the controller's ServiceAccount, only when
+`dedicatedNodes.provisioner` is set. The controller watches only nodes labelled
+`cloop.io/pool` and never writes a node. `cloop executor controller rbac` prints
+both the Role and the ClusterRole rules. Without the ClusterRole the controller
+still serves every pool without dedicated nodes; pools with them show
+`NodePoolUnavailable`, and `/readyz` says the nodes cannot be read.
+
+### What protects the dedicated nodes, and what does not
+
+The controller keeps its own runners where they belong. It cannot stop
+someone else from creating a Pod that selects and tolerates a customer's
+nodes: anyone who may create Pods in the cluster can, and so can anyone who may
+write an ExecutorPool, by pointing it at a hub of their own that names
+another customer's pool. Grant both as narrowly as you grant access to the
+customers' nodes themselves. To refuse such Pods cluster-wide, add an admission
+policy that lets only the controller's ServiceAccount create Pods naming the
+two keys, for example:
+
+```yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: cloop-dedicated-nodes
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  validations:
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:cloop-gpu:gpu-cloop-executor-controller' ||
+        ((!has(object.spec.nodeSelector) || object.spec.nodeSelector.all(k, !k.startsWith('cloop.io/'))) &&
+         (!has(object.spec.tolerations) || object.spec.tolerations.all(t, !has(t.key) || !t.key.startsWith('cloop.io/'))))
+      message: only the cloop executor controller places Pods on customer-dedicated nodes
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: cloop-dedicated-nodes
+spec:
+  policyName: cloop-dedicated-nodes
+  validationActions: [Deny]
+```
+
+List every controller's ServiceAccount in the expression if several serve the
+cluster. DaemonSets that tolerate every taint name no key, so the policy
+leaves them alone.
+
+### The hub's record of the nodes
+
+The controller reports every node of the pool to the hub over the pool's
+credential: when the node was created, when it first became ready, when it
+went, its VM size, region, zone and cloud resource ID (for AKS, the scale set
+instance's Azure resource ID). It reports when a node appears, becomes ready or
+goes, and every ten minutes otherwise. The hub keeps the record in its
+database, against the customer that owns the pool when the node was first
+recorded. A report cannot name a customer, move a time another report
+recorded, or bring back a node that a report said went.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" https://cloop.example.com/api/executor-pools/<pool ID>/nodes
+```
+
+Each node lists its `customer_id`, `vm_size`, `region`, `zone`, `resource_id`,
+`created_at`, `ready_at`, `deleted_at` and how long it lived in `seconds`. Add
+`?live=1` for the nodes still running. A node that went while no controller
+watched is closed at the time it was last seen (`deletion: inferred`). That is
+the hub's guess, so a later report that lists the node live reopens it, and one
+that says when the node went replaces the guess with that time. Revoking a pool
+closes its nodes' records at that moment (`deletion: pool_revoked`). When two
+clusters serve one pool, each with its own credential, a report closes only the
+nodes its own credential reported. It closes the nodes of a revoked credential
+only after they have gone unreported for 20 minutes, which leaves a cluster
+whose credential is being rotated the time to report again over its new one.
+The records of nodes that went are kept as long as the hourly usage rollups
+(`retention.usage_hourly_days`, 400 days by default).
+
 ## Scaling
 
 Three numbers decide how many runners a pool has:
@@ -722,6 +1013,15 @@ answers, and `True` with the reason `Serving` when all is well.
 | `StoragePrepareFailed` | The init container that prepares a volume failed | The condition and the Event quote what the init container reported; the runner Pod is deleted once its volume is released |
 | `StorageUnavailable` | No volume can be given to a runner that needs one, so it is not started: volumes that failed are being left alone and no other is free, or the API server refused a new claim (the Event for that is `PodRefused`) | Deal with the failed volumes (the reasons above), or with what refused the claim, such as a quota on PersistentVolumeClaims |
 | `VolumeUnusable` | A volume is `Lost`, or three runners in a row failed on it, and the pool keeps it under `reclaimPolicy: Retain`. Runners use the other volumes | Delete the claim to free its slot |
+| `NodeProvisionerMissing` | The pool asks for dedicated nodes and the controller runs without `--node-provisioner`. No runner starts | Set `dedicatedNodes.provisioner` in the chart's values |
+| `CustomerMismatch` | `spec.customer` names another customer than the hub says owns the pool. Nothing starts | Correct or remove `spec.customer`; the hub's answer is the one used |
+| `NoDedicatedNodes` | With the static provisioner, no node is labelled for the pool. No runner starts | Label and taint the pool's nodes |
+| `NodePoolUnavailable` | The provisioner could not create, grow or delete the node pool: Azure refused, the identity lacks the role, or `vmSize` is missing. Nodes that exist still take runners | Read the message, which quotes Azure |
+| `NodePoolNotOurs` | A node pool of the same name exists and its tags say it belongs to another ExecutorPool or namespace. The controller leaves it alone and starts nothing | Delete or rename the other node pool, or the duplicate ExecutorPool |
+| `NodePoolReplacing` | The node pool's VM size, zones or customer differ from what the pool asks. It is replaced once no runner stands on it | Wait for the busy runners to finish |
+| `PoolRevoked` | The hub revoked the pool. Its node pool is deleted if the hub names the pool this ExecutorPool served | Remove the ExecutorPool |
+| `RunnersUnschedulable` | A runner Pod waited more than a minute for one of the pool's nodes; the message quotes the scheduler | Check the nodes' labels and taints, and that a node has room for the runner's requests |
+| `OwnerUnrecognized` | The hub's answer names a pool, customer or hub ID that is not one, so no node is labelled or tagged with it | Check that `hubURL` is your hub |
 
 Some reasons appear only as Events: `ScaledUp`, `ScaledDown`,
 `OrphanCollected` (the controller removed a Pod or Secret left without its
@@ -733,7 +1033,8 @@ with a warning), `StorageUnsupported` (the hub cannot record which project a
 volume holds, so every runner starts on an emptied volume), `StorageConflict`
 (the hub handed a runner a run of another project than the one its volume
 held, so the volume is emptied before it is used again), `VolumeCreated`,
-`VolumeDeleted` and `VolumeRetained`. The controller records
+`VolumeDeleted`, `VolumeRetained`, `NodesScaledDown` (idle dedicated nodes
+removed) and `NodePoolDeleted`. The controller records
 the same Event for the same pool at most once every ten minutes.
 
 When failed volumes leave no volume free for a runner, the controller also
@@ -799,6 +1100,10 @@ runner tokens and its runners' credentials, revokes the leases their runs
 hold, and cancels the runs waiting for it. A run in progress on one of its
 runners is stopped.
 
+A pool with dedicated nodes loses its node pool as soon as the controller hears
+of the revocation. With the static provisioner you remove the labels and taints
+yourself.
+
 Uninstalling the release removes the controller and, if the chart created it,
 the ExecutorPool. Delete an ExecutorPool you wrote yourself with
 `kubectl delete xpool <name>`. With the ExecutorPool go its runner Pods and
@@ -826,3 +1131,12 @@ the controller's credential revoked, and every volume scanned for credentials
 afterwards (`TestExecutorPoolOnARealCluster`). CI runs it on kind in the
 `kube-controller` job. The [tests/kubecontroller README](../../tests/kubecontroller/README.md)
 says how to run it yourself.
+
+Customer-dedicated nodes are tested against a fake Azure Resource Manager and
+Entra ID: the agent pool the controller creates (labels, taints, tags), its
+updates guarded by eTags, removing named nodes, refusing an agent pool that is
+somebody else's, and both ways of getting a token (`pkg/kubecontroller/aks_test.go`).
+On a real cluster, with node labels standing in for agent pools, two
+customers' runners land on their own nodes only and an ordinary pool's runners
+on neither (`TestDedicatedNodesOnARealCluster`, run with
+`CLOOP_KUBECONTROLLER_E2E=1` and a `KUBECONFIG`; give it two nodes or more).

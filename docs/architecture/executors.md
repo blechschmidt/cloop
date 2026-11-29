@@ -4739,6 +4739,35 @@ While any hub member runs a build that does not keep projects' volumes apart,
 the hub records no project on a runner and the controller starts every runner
 on an emptied volume.
 
+### Customer-dedicated nodes
+
+A pool that sets `spec.dedicatedNodes` runs on nodes of its own, which the
+controller's node provisioner keeps: an AKS agent pool per hub pool
+(`pkg/kubecontroller/aks.go`), or nodes the operator labels (the static
+provisioner). The nodes are labelled and tainted `cloop.io/customer` and
+`cloop.io/pool`. The pool's runner Pods select both labels and tolerate both
+taints; every other runner Pod carries a required `cloop.io/pool DoesNotExist`
+node affinity (`pkg/kubecontroller/placement.go`). The values come from the
+hub: each snapshot names the pool's customer and the hub's ID
+(`executorpool.Snapshot.Owner`), and the controller never takes the customer
+from the ExecutorPool, whose `spec.customer` it only compares.
+
+A pass of the reconcile asks the provisioner for the nodes the demand wants,
+then starts no more runners than the ready nodes have room for
+(`pkg/kubecontroller/dedicated.go`). It removes a node, by name, once no runner
+of the pool has stood on it for the node scale-down delay, and it deletes the
+node pool when the hub revokes the pool, when the pool stops asking for one,
+or, through a sweep, when its ExecutorPool is gone. Nodes are read with a
+cluster-wide `list` and `watch` on nodes, the controller's one authority beyond
+its namespace (`RequiredClusterRules`).
+
+The controller reports each node's lifecycle to the hub at
+`POST /api/pool-controller/nodes` over the pool credential, and the hub keeps
+it in `node_lifecycle` (migration `0109`), against the customer that owns the
+pool, read from its own record. The [operator guide](../guides/kubernetes-executor-controller.md#give-a-customers-pool-nodes-of-its-own)
+has the setup, and the [threat model](../security/threat-model.md#cross-cutting-executor-pools)
+what is and is not protected.
+
 ---
 
 ## See also

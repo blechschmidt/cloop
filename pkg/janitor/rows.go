@@ -125,10 +125,10 @@ func pruneUsage(db *statedb.DB, r metering.Retention, now time.Time, opts Option
 		verb = "would delete"
 	}
 	if res.Rows() == 0 {
-		out.Reason = "no usage events, hourly rollups or closed meters past their retention"
+		out.Reason = "no usage events, hourly rollups, closed meters or gone nodes' records past their retention"
 	} else {
-		out.Reason = fmt.Sprintf("%s %d usage event(s), %d hourly rollup(s) and %d closed runtime meter(s)",
-			verb, res.Events, res.Hourly, res.Meters)
+		out.Reason = fmt.Sprintf("%s %d usage event(s), %d hourly rollup(s), %d closed runtime meter(s) and %d gone "+
+			"dedicated node(s)' record(s)", verb, res.Events, res.Hourly, res.Meters, res.Nodes)
 	}
 	if err != nil {
 		out.Err = fmt.Errorf("janitor: usage ledger retention: %w", err)

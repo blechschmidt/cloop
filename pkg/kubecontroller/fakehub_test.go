@@ -74,12 +74,35 @@ type fakeHub struct {
 	// userAgents and protocols are what the controller named itself as.
 	userAgents map[string]bool
 	protocols  map[string]bool
+	// customer and hubID are whose the pool is, as the feed says (Task
+	// 20525); noOwner answers as a hub older than dedicated nodes.
+	customer string
+	hubID    string
+	noOwner  bool
+	// nodeReports are the controller's node reports, in order; noNodes
+	// answers the endpoint 404, as an older hub does.
+	nodeReports []executorpool.NodeReport
+	noNodes     bool
+	// revokedPool answers every request as a hub whose pool was revoked:
+	// revokedPoolID's when set, else this hub's pool.
+	revokedPool   bool
+	revokedPoolID string
+	// mintCustomers records what each mint request said its runners were
+	// placed for (nil for nothing said); refuseCustomer refuses a mint
+	// placed for another customer than this hub's.
+	mintCustomers  []*string
+	refuseCustomer bool
+	// mintCustomer is whose the pool is when a mint is checked, this hub's
+	// customer when empty; refusedMints counts the mints refused for it.
+	mintCustomer string
+	refusedMints int
 }
 
 func newFakeHub(t *testing.T) *fakeHub {
 	t.Helper()
 	h := &fakeHub{t: t, credential: fakeCredential, poolID: "pool-abcdefghijklmnop", poolName: "k8s",
-		maxRunners: 10, runners: map[string]*executorpool.RunnerState{}, tokens: map[string]string{}}
+		maxRunners: 10, runners: map[string]*executorpool.RunnerState{}, tokens: map[string]string{},
+		hubID: "hub-0123456789abcdef"}
 	h.srv = httptest.NewTLSServer(http.HandlerFunc(h.route))
 	t.Cleanup(func() {
 		h.mu.Lock()
@@ -109,6 +132,9 @@ func (h *fakeHub) change(fn func()) {
 func (h *fakeHub) snapshotLocked() executorpool.Snapshot {
 	s := executorpool.Snapshot{PoolID: h.poolID, Name: h.poolName, MaxRunners: h.maxRunners, Demand: h.demand,
 		RunnerStates: []executorpool.RunnerState{}, At: time.Now().UTC()}
+	if !h.noOwner {
+		s.Owner = &executorpool.PoolOwner{Customer: h.customer, Hub: h.hubID}
+	}
 	if !h.noStorage {
 		s.QueuedProjects = []executorpool.ProjectDemand{}
 		for _, d := range h.projects {
@@ -145,7 +171,8 @@ func (h *fakeHub) snapshotLocked() executorpool.Snapshot {
 		C        bool
 		States   []executorpool.RunnerState
 		Projects []executorpool.ProjectDemand
-	}{s.Demand, s.MaxRunners, s.Cordoned, s.RunnerStates, s.QueuedProjects})
+		Owner    *executorpool.PoolOwner
+	}{s.Demand, s.MaxRunners, s.Cordoned, s.RunnerStates, s.QueuedProjects, s.Owner})
 	sum := sha256.Sum256(b)
 	s.Revision = hex.EncodeToString(sum[:8])
 	return s
@@ -158,11 +185,22 @@ func (h *fakeHub) route(w http.ResponseWriter, r *http.Request) {
 	}
 	h.userAgents[r.Header.Get("User-Agent")] = true
 	h.protocols[r.Header.Get(executorpool.ControllerProtocolHeader)] = true
-	down, refuse := h.down, h.refuse
+	down, refuse, revoked := h.down, h.refuse, h.revokedPool
 	authorized := r.Header.Get("Authorization") == "Bearer "+h.credential
 	h.mu.Unlock()
 	if down {
 		writeHubJSON(w, 503, map[string]any{"error": "the hub is restarting"})
+		return
+	}
+	if revoked && authorized {
+		h.mu.Lock()
+		id := h.revokedPoolID
+		if id == "" {
+			id = h.poolID
+		}
+		h.mu.Unlock()
+		writeHubJSON(w, 401, map[string]any{"error": "the executor pool was revoked", "code": hubPoolRevokedCode,
+			"pool_id": id})
 		return
 	}
 	if refuse || !authorized {
@@ -178,6 +216,20 @@ func (h *fakeHub) route(w http.ResponseWriter, r *http.Request) {
 		h.handleMint(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == hubRetirePath:
 		h.handleRetire(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == hubNodesPath && !h.refusesNodes():
+		var rep executorpool.NodeReport
+		if err := json.NewDecoder(r.Body).Decode(&rep); err != nil {
+			writeHubJSON(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		if err := rep.Validate(time.Now()); err != nil {
+			writeHubJSON(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		h.mu.Lock()
+		h.nodeReports = append(h.nodeReports, rep)
+		h.mu.Unlock()
+		writeHubJSON(w, 200, map[string]any{"ok": true})
 	case r.Method == http.MethodPost && r.URL.Path == hubStatusPath && !h.isLegacyStorage():
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -251,6 +303,22 @@ func (h *fakeHub) namedAs() (userAgents, protocols []string) {
 	return userAgents, protocols
 }
 
+func (h *fakeHub) refusesNodes() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.noNodes
+}
+
+// lastNodeReport is the newest node report, and how many came.
+func (h *fakeHub) lastNodeReport() (executorpool.NodeReport, int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.nodeReports) == 0 {
+		return executorpool.NodeReport{}, 0
+	}
+	return h.nodeReports[len(h.nodeReports)-1], len(h.nodeReports)
+}
+
 func (h *fakeHub) isLegacyStorage() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -259,13 +327,24 @@ func (h *fakeHub) isLegacyStorage() bool {
 
 func (h *fakeHub) handleMint(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Count int      `json:"count"`
-		Holds []string `json:"holds"`
+		Count    int      `json:"count"`
+		Holds    []string `json:"holds"`
+		Customer *string  `json:"customer"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.mintReqs = append(h.mintReqs, req.Count)
+	h.mintCustomers = append(h.mintCustomers, req.Customer)
+	owner := h.customer
+	if h.mintCustomer != "" {
+		owner = h.mintCustomer
+	}
+	if h.refuseCustomer && req.Customer != nil && *req.Customer != owner {
+		h.refusedMints++
+		writeHubJSON(w, 409, map[string]any{"error": "the pool belongs to another customer", "code": "executor_pool_customer_changed"})
+		return
+	}
 	h.mintHolds = append(h.mintHolds, append([]string(nil), req.Holds...))
 	if len(req.Holds) != 0 && len(req.Holds) != req.Count {
 		writeHubJSON(w, 400, map[string]any{"error": "holds must name every runner"})

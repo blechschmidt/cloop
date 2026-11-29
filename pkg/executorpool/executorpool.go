@@ -228,6 +228,11 @@ type Pool struct {
 	CordonedAt   time.Time `json:"cordoned_at,omitzero"`
 	CordonedBy   string    `json:"cordoned_by,omitempty"`
 	CordonReason string    `json:"cordon_reason,omitempty"`
+	// CustomerID is the customer that owns the pool, "" for none (Task
+	// 20522): its runners run that customer's projects alone, and its
+	// controller places them on that customer's dedicated nodes (Task 20525).
+	// Assigned through the customer API only, never with the definition.
+	CustomerID string `json:"customer_id,omitempty"`
 }
 
 // Revoked reports whether the pool was revoked.
@@ -252,7 +257,7 @@ func fromRow(r statedb.ExecutorPoolRow) Pool {
 	p := Pool{ID: r.ID, Name: r.Name, Labels: r.Labels, MaxRunners: r.MaxRunners, Owner: r.Owner,
 		WorkDirRoot: r.WorkDirRoot, CreatedAt: r.CreatedAt, CreatedBy: r.CreatedBy, UpdatedAt: r.UpdatedAt,
 		UpdatedBy: r.UpdatedBy, RevokedAt: r.RevokedAt, RevokedBy: r.RevokedBy, CordonedAt: r.CordonedAt,
-		CordonedBy: r.CordonedBy, CordonReason: r.CordonReason}
+		CordonedBy: r.CordonedBy, CordonReason: r.CordonReason, CustomerID: r.CustomerID}
 	if strings.TrimSpace(r.Capabilities) != "" {
 		_ = json.Unmarshal([]byte(r.Capabilities), &p.Capabilities)
 	}

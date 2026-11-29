@@ -227,6 +227,15 @@ func (a poolAccess) OwnerMayRead(owner, projectPath string) (bool, error) {
 	return a.s.identityMayReadProject(owner, projectPath)
 }
 
+// Customer is the customer that owns the project at projectPath — a
+// feature's is its project's — read from the shared database (Task 20525).
+func (a poolAccess) Customer(projectPath string) (string, error) {
+	if a.db == nil {
+		return "", errors.New("no control-plane database")
+	}
+	return a.db.ProjectCustomer(policyProjectPath(projectPath))
+}
+
 // poolAccessFor is the Access the pools judge queued runs with.
 func (s *Server) poolAccessFor(store *executorpool.Store) executorpool.Access {
 	return poolAccess{s: s, db: store.DB()}

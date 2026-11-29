@@ -36,6 +36,19 @@ const (
 	ReasonRetireRefused     = "RetireRefused"
 	ReasonCredentialMissing = "CredentialUnreadable"
 	ReasonHubTooOld         = "HubTooOld"
+
+	// Customer-dedicated nodes (Task 20525).
+	ReasonNodeProvisionerMissing = "NodeProvisionerMissing"
+	ReasonCustomerMismatch       = "CustomerMismatch"
+	ReasonNodePoolUnavailable    = "NodePoolUnavailable"
+	ReasonNodePoolNotOurs        = "NodePoolNotOurs"
+	ReasonNodePoolReplacing      = "NodePoolReplacing"
+	ReasonNodePoolDeleted        = "NodePoolDeleted"
+	ReasonNodesScaledDown        = "NodesScaledDown"
+	ReasonNoDedicatedNodes       = "NoDedicatedNodes"
+	ReasonPoolRevoked            = "PoolRevoked"
+	ReasonRunnersUnschedulable   = "RunnersUnschedulable"
+	ReasonOwnerUnrecognized      = "OwnerUnrecognized"
 )
 
 // dedupWindow is how long an identical Event is not repeated.

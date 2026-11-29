@@ -136,3 +136,65 @@ func TestEveryAPICallIsCoveredByRequiredRulesAndEveryRuleIsUsed(t *testing.T) {
 		}
 	}
 }
+
+// TestANodeProvisionerNeedsExactlyTheClusterRules (Task 20525): a controller
+// with a node provisioner reads nodes cluster-wide, by list and watch alone,
+// which RequiredClusterRules grants and nothing else does; one without a
+// provisioner never asks for a node (the test above holds it to the Role).
+func TestANodeProvisionerNeedsExactlyTheClusterRules(t *testing.T) {
+	r := newRig(t)
+	r.hub.set(func(h *fakeHub) { h.customer = acmeCustomer })
+	r.hub.setDemand(1)
+	r.pool("acme", r.dedicatedSpec(DedicatedNodes{MaxNodes: 1}))
+	rc := r.start(withProvisioner(newFakeProvisioner(false)))
+	r.node("aks-acme-0", r.hub.poolID, acmeCustomer, true)
+	r.startedRunners(1)
+	rc.stop(t)
+
+	type grv struct{ g, r, v string }
+	namespaced, cluster := map[grv]bool{}, map[grv]bool{}
+	for _, set := range []struct {
+		rules []Rule
+		into  map[grv]bool
+	}{{RequiredRules(), namespaced}, {RequiredClusterRules(), cluster}} {
+		for _, rule := range set.rules {
+			for _, g := range rule.APIGroups {
+				for _, res := range rule.Resources {
+					for _, v := range rule.Verbs {
+						set.into[grv{g, res, v}] = true
+					}
+				}
+			}
+		}
+	}
+	used := map[grv]bool{}
+	for _, c := range r.k8s.callLog() {
+		g, res, v, ok := callRule(c)
+		if !ok {
+			t.Errorf("a call outside the API: %s %s", c.Method, c.Path)
+			continue
+		}
+		k := grv{g, res, v}
+		clusterScoped := !strings.Contains(c.Path, "/namespaces/")
+		switch {
+		case res == "nodes" && clusterScoped && cluster[k]:
+		case res == "nodes":
+			t.Errorf("%s %s?%s is not granted by RequiredClusterRules", c.Method, c.Path, c.Query)
+		case !namespaced[k]:
+			t.Errorf("%s %s?%s needs %s %q %s, which RequiredRules does not grant", c.Method, c.Path, c.Query, v, res, g)
+		}
+		used[k] = true
+	}
+	for k := range cluster {
+		if !used[k] {
+			t.Errorf("RequiredClusterRules grants %s %q, and nothing called it", k.v, k.r)
+		}
+	}
+	for _, rule := range RequiredClusterRules() {
+		for _, v := range rule.Verbs {
+			if v != "list" && v != "watch" {
+				t.Errorf("the controller may %s nodes; it only ever reads them", v)
+			}
+		}
+	}
+}

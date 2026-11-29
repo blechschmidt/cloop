@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -302,12 +303,12 @@ func TestPoolListShowsWhatItsControllerSays(t *testing.T) {
 	}
 	// A current controller is not behind; the hub writes only the change.
 	if st := call(http.MethodGet, poolFeedPath+"?wait=0", executorpool.ControllerUserAgent("v0.0.9"),
-		"4", nil); st != http.StatusOK {
+		strconv.Itoa(executorpool.ControllerProtocol), nil); st != http.StatusOK {
 		t.Fatalf("feed: %d", st)
 	}
 	_, detail := r.call(http.MethodGet, "/api/executor-pools/"+id, "", nil)
 	cred := detail["credentials"].([]any)[0].(map[string]any)
-	if cred["controller_version"] != "v0.0.9" || cred["controller_protocol"].(float64) != 4 {
+	if cred["controller_version"] != "v0.0.9" || cred["controller_protocol"].(float64) != executorpool.ControllerProtocol {
 		t.Fatalf("the credential's controller: %v", cred)
 	}
 	if hasProblem(detail["health"].(map[string]any), executorpool.ProblemBehind) {

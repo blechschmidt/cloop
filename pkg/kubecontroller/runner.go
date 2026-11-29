@@ -190,8 +190,8 @@ func runnerLabels(pool *ExecutorPool, secret bool, podName string) map[string]st
 }
 
 // buildRunnerPod is one runner's Pod, before the API server has seen it; st
-// is its volume, nil for none.
-func buildRunnerPod(pool *ExecutorPool, name, image string, st *runnerStorage) *Pod {
+// is its volume, nil for none, and pl the nodes it may land on (placement.go).
+func buildRunnerPod(pool *ExecutorPool, name, image string, st *runnerStorage, pl placement) *Pod {
 	t := pool.Spec.Template
 	withCA := strings.TrimSpace(pool.Spec.HubCABundle) != ""
 	ctrl := true
@@ -286,13 +286,21 @@ func buildRunnerPod(pool *ExecutorPool, name, image string, st *runnerStorage) *
 		// runner's already, not on every Pod that mounts it.
 		podSecurity.FSGroupChangePolicy = ptr("OnRootMismatch")
 	}
-	return &Pod{
+	labels := runnerLabels(pool, false, name)
+	if pl.dedicated {
+		// The Pod is labelled as its nodes are, for the policies and the
+		// cost reports that select a customer's runners.
+		for k, v := range pl.nodeLabels() {
+			labels[k] = v
+		}
+	}
+	pod := &Pod{
 		APIVersion: "v1",
 		Kind:       "Pod",
 		Metadata: ObjectMeta{
 			Name:        name,
 			Namespace:   pool.Metadata.Namespace,
-			Labels:      runnerLabels(pool, false, name),
+			Labels:      labels,
 			Annotations: annotations,
 			OwnerReferences: []OwnerReference{{APIVersion: APIVersion, Kind: Kind, Name: pool.Metadata.Name,
 				UID: pool.Metadata.UID, Controller: &ctrl}},
@@ -329,6 +337,8 @@ func buildRunnerPod(pool *ExecutorPool, name, image string, st *runnerStorage) *
 			Volumes: volumes,
 		},
 	}
+	applyPlacement(&pod.Spec, pl)
+	return pod
 }
 
 // restrictedContainer is the security context of every container in a

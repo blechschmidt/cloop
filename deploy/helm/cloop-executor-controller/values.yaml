@@ -9,7 +9,9 @@
 #
 # The chart installs it with the least authority that works: one Role in the
 # release namespace, holding the verbs the controller calls and nothing more,
-# and nothing cluster-wide.
+# and nothing cluster-wide — unless a node provisioner is set for
+# customer-dedicated nodes (dedicatedNodes below), which adds read access to
+# nodes and nothing else.
 #
 # Install it in a namespace of its own: not the hub's, and not one holding
 # anything else. Two reasons:
@@ -113,6 +115,45 @@ runnerServiceAccount:
 rbac:
   create: true
 
+# ── Customer-dedicated nodes ────────────────────────────────────────────────
+# A pool whose ExecutorPool sets dedicatedNodes gets nodes of its own,
+# labelled and tainted cloop.io/customer=<customer> and cloop.io/pool=<pool>:
+# only that pool's runners select and tolerate them, and every other pool's
+# runners are kept off them. The customer is the hub's word, from the pool's
+# demand feed, never the ExecutorPool's.
+#
+# With a provisioner set, the controller also reads the nodes labelled
+# cloop.io/pool, which takes a ClusterRole: list and watch on nodes, nothing
+# else, rendered only then. It never writes a node.
+dedicatedNodes:
+  # "" (none), aks (an AKS agent pool per pool, created, scaled and deleted by
+  # the controller), or static (nodes you label and taint yourself).
+  provisioner: ""
+  aks:
+    # The managed cluster the agent pools are created in: usually this one.
+    subscriptionId: ""
+    resourceGroup: ""
+    clusterName: ""
+    # Empty takes the controller's default Microsoft.ContainerService API
+    # version, OS SKU (AKS's) and Resource Manager (Azure's public cloud).
+    apiVersion: ""
+    osSKU: ""
+    armEndpoint: ""
+  azure:
+    # How the controller authenticates to Azure Resource Manager:
+    # workload-identity (an AKS cluster with the workload identity add-on: the
+    # controller's ServiceAccount is federated with an identity, and its Pods
+    # carry azure.workload.identity/use) or managed-identity (a user-assigned
+    # identity named by clientId, attached to nodes no runner runs on; it
+    # needs networkPolicy.enabled). No secret is stored anywhere.
+    auth: workload-identity
+    # The identity's client ID. For workload identity it is also written on
+    # the controller's ServiceAccount (azure.workload.identity/client-id).
+    clientId: ""
+    # The Entra tenant, for workload identity (the webhook sets
+    # AZURE_TENANT_ID as well).
+    tenantId: ""
+
 # ── The pool ────────────────────────────────────────────────────────────────
 # An ExecutorPool created from these values. Off by default: a pool is tied to
 # one pool on one hub, and its credential has to be minted there first (the
@@ -146,6 +187,21 @@ pool:
     # <fullname>-pool-credential. For evaluation: the value lands in your
     # values file and in the release's stored manifest.
     value: ""
+
+  # The hub customer that owns the pool, cus_…, as the hub's install command
+  # renders it. The controller checks it against the hub's word and acts on
+  # the hub's: a pool whose customer differs starts nothing.
+  customer: ""
+
+  # Nodes of the pool's own (dedicatedNodes.provisioner above must be set):
+  #   dedicatedNodes:
+  #     vmSize: Standard_D4s_v5   # the aks provisioner creates them with it
+  #     minNodes: 0
+  #     maxNodes: 4
+  #     runnersPerNode: 1
+  #     scaleDownDelay: 10m        # how long a node holds no runner before it goes
+  #     zones: ["1", "2", "3"]
+  dedicatedNodes: {}
 
   # Runners kept started beyond the demand, and the most this pool starts.
   minRunners: 0

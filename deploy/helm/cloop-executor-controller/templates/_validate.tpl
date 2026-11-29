@@ -71,6 +71,57 @@ hub.
 {{- fail "controller.workers must be at least 1." }}
 {{- end }}
 
+{{/* --- customer-dedicated nodes ---------------------------------------- */}}
+{{- $dn := .Values.dedicatedNodes }}
+{{- $provisioner := toString $dn.provisioner }}
+{{- if not (has $provisioner (list "" "aks" "static")) }}
+{{- fail (printf "dedicatedNodes.provisioner must be aks, static or empty (got %q)." $provisioner) }}
+{{- end }}
+{{- if eq $provisioner "aks" }}
+{{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" (toString $dn.aks.subscriptionId)) }}
+{{- fail (printf "dedicatedNodes.aks.subscriptionId %q is not a subscription ID: the aks provisioner creates the pools' agent pools in that subscription's cluster." (toString $dn.aks.subscriptionId)) }}
+{{- end }}
+{{- if not (regexMatch "^[-\\w._()]{1,90}$" (toString $dn.aks.resourceGroup)) }}
+{{- fail (printf "dedicatedNodes.aks.resourceGroup %q is not a resource group's name." (toString $dn.aks.resourceGroup)) }}
+{{- end }}
+{{- if not (regexMatch "^[A-Za-z0-9][-_A-Za-z0-9]{0,62}$" (toString $dn.aks.clusterName)) }}
+{{- fail (printf "dedicatedNodes.aks.clusterName %q is not an AKS cluster's name." (toString $dn.aks.clusterName)) }}
+{{- end }}
+{{- if not (has (toString $dn.azure.auth) (list "workload-identity" "managed-identity")) }}
+{{- fail (printf "dedicatedNodes.azure.auth must be workload-identity or managed-identity (got %q)." (toString $dn.azure.auth)) }}
+{{- end }}
+{{- if eq (toString $dn.azure.auth) "managed-identity" }}
+{{- if not $dn.azure.clientId }}
+{{- fail "dedicatedNodes.azure.auth is managed-identity but dedicatedNodes.azure.clientId is empty: name a user-assigned identity on nodes no runner runs on. The node's own identity answers every Pod on the node through the metadata service, runners included." }}
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+{{- fail "dedicatedNodes.azure.auth is managed-identity but networkPolicy.enabled is false: without the runners' NetworkPolicy a run could ask the node's metadata service (169.254.169.254) for a managed identity's token. Turn the policy on, or use workload identity." }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and .Values.pool.create .Values.pool.dedicatedNodes }}
+{{- $pdn := .Values.pool.dedicatedNodes }}
+{{- if not $provisioner }}
+{{- fail "pool.dedicatedNodes is set but dedicatedNodes.provisioner is empty: the controller would have no way to give the pool nodes, and would start none of its runners. Set dedicatedNodes.provisioner to aks or static." }}
+{{- end }}
+{{- $maxNodes := int (default 0 $pdn.maxNodes) }}
+{{- $minNodes := int (default 0 $pdn.minNodes) }}
+{{- if or (lt $maxNodes 1) (gt $maxNodes 1000) }}
+{{- fail (printf "pool.dedicatedNodes.maxNodes %d must be between 1 and 1000." $maxNodes) }}
+{{- end }}
+{{- if or (lt $minNodes 0) (gt $minNodes $maxNodes) }}
+{{- fail (printf "pool.dedicatedNodes.minNodes %d must be between 0 and pool.dedicatedNodes.maxNodes (%d)." $minNodes $maxNodes) }}
+{{- end }}
+{{- if and (eq $provisioner "aks") (not $pdn.vmSize) }}
+{{- fail "pool.dedicatedNodes.vmSize is empty: the aks provisioner creates the pool's agent pool with it, such as Standard_D4s_v5." }}
+{{- end }}
+{{- end }}
+{{- with .Values.pool.customer }}
+{{- if not (regexMatch "^cus_[0-9a-f]{24}$" (toString .)) }}
+{{- fail (printf "pool.customer %q is not a hub customer ID (cus_ and 24 hex digits), as the hub's install command prints it." (toString .)) }}
+{{- end }}
+{{- end }}
+
 {{/* --- service accounts ----------------------------------------------- */}}
 {{- $controllerSA := include "cloop-executor-controller.serviceAccountName" . }}
 {{- $runnerSA := include "cloop-executor-controller.runnerServiceAccountName" . }}

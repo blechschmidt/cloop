@@ -147,6 +147,17 @@ quoted string reads back as exactly what it holds, newlines included.
 {{- end }}
 {{- end -}}
 
+{{/*
+Whether the controller authenticates to Azure with workload identity: the aks
+node provisioner with azure.auth workload-identity (the default). "true" or
+empty.
+*/}}
+{{- define "cloop-executor-controller.workloadIdentity" -}}
+{{- if and (eq (toString .Values.dedicatedNodes.provisioner) "aks") (eq (toString (default "workload-identity" .Values.dedicatedNodes.azure.auth)) "workload-identity") -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{/* The pool created from values, and the Secret its credential is in. */}}
 {{- define "cloop-executor-controller.poolName" -}}
 {{- default (include "cloop-executor-controller.fullname" .) .Values.pool.name -}}

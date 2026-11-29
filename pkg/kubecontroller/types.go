@@ -89,7 +89,53 @@ type ExecutorPoolSpec struct {
 	// (Task 20484): a project's workspace and caches, kept for its next run.
 	// Nil, or not enabled, starts every runner on emptyDirs alone.
 	Persistence *Persistence `json:"persistence,omitempty"`
+	// Customer is the hub customer that owns the pool's hub pool, "cus_…"
+	// (Task 20525), as the hub's install plan renders it from the pool's
+	// record. It is a statement the controller checks, never a source: the
+	// customer a pool's runners and nodes belong to is the one the hub names
+	// on the demand feed (Snapshot.Owner), and a pool whose customer differs
+	// from the hub's starts nothing and provisions nothing.
+	Customer string `json:"customer,omitempty"`
+	// DedicatedNodes gives the pool nodes of its own (Task 20525): a node
+	// pool the controller's node provisioner keeps — an AKS agent pool, or
+	// nodes an operator labelled — labelled and tainted cloop.io/customer
+	// and cloop.io/pool, which only this pool's runners tolerate and select.
+	// Nil runs the runners on the cluster's shared nodes, and never on any
+	// pool's dedicated ones.
+	DedicatedNodes *DedicatedNodes `json:"dedicatedNodes,omitempty"`
 }
+
+// DedicatedNodes is the node pool a pool asks for (Task 20525).
+type DedicatedNodes struct {
+	// VMSize is the nodes' virtual machine size, such as Standard_D4s_v5:
+	// what the aks provisioner creates the agent pool with. A static pool's
+	// nodes are what the operator labelled, whatever this says.
+	VMSize string `json:"vmSize,omitempty"`
+	// MinNodes are kept however idle the pool is; MaxNodes bounds them.
+	MinNodes int `json:"minNodes,omitempty"`
+	MaxNodes int `json:"maxNodes"`
+	// RunnersPerNode is how many runners one node takes: the nodes the pool
+	// wants are its wanted runners divided by this, rounded up. 1 by
+	// default — a node per run, nothing shared between two runs but the
+	// customer.
+	RunnersPerNode int `json:"runnersPerNode,omitempty"`
+	// ScaleDownDelay is how long a node must have held no runner before the
+	// provisioner removes it, down to MinNodes: a Go duration, "10m" by
+	// default.
+	ScaleDownDelay string `json:"scaleDownDelay,omitempty"`
+	// Zones are the availability zones the nodes are spread over; empty
+	// leaves it to the cloud. Fixed once the node pool exists: a change
+	// replaces the node pool once no runner is on it.
+	Zones []string `json:"zones,omitempty"`
+}
+
+// DedicatedNodes defaults.
+const (
+	DefaultNodeScaleDownDelay = "10m"
+	DefaultRunnersPerNode     = 1
+	MaxRunnersPerNode         = 250
+	MaxNodeZones              = 8
+)
 
 // Persistence is what a pool's runner volumes are (Task 20484).
 //
@@ -268,6 +314,12 @@ type ExecutorPoolStatus struct {
 	// Storage counts the pool's runner volumes and their bytes (Task 20484);
 	// absent for a pool without any.
 	Storage *StorageStatus `json:"storage,omitempty"`
+	// Customer is the customer the hub says owns the pool, "" for none
+	// (Task 20525).
+	Customer string `json:"customer,omitempty"`
+	// Nodes is what the controller keeps of the pool's dedicated nodes;
+	// absent for a pool without any.
+	Nodes *NodesStatus `json:"nodes,omitempty"`
 	// Conditions: Ready, Degraded, Invalid.
 	Conditions []Condition `json:"conditions,omitempty"`
 }
@@ -288,6 +340,24 @@ type StorageStatus struct {
 	// the runner that last used it, or by its init container.
 	BytesUsed     int64 `json:"bytesUsed"`
 	BytesCapacity int64 `json:"bytesCapacity"`
+}
+
+// NodesStatus is what the controller knows of a pool's dedicated nodes
+// (Task 20525).
+type NodesStatus struct {
+	// Provisioner keeps them: aks, or static for nodes an operator labelled.
+	Provisioner string `json:"provisioner"`
+	// NodePool is the node pool's name: the AKS agent pool.
+	NodePool string `json:"nodePool,omitempty"`
+	// Desired is how many nodes the pool's demand wants, within minNodes and
+	// maxNodes; Nodes how many are labelled for the pool, Ready how many of
+	// those are Ready and schedulable.
+	Desired int `json:"desired"`
+	Nodes   int `json:"nodes"`
+	Ready   int `json:"ready"`
+	// ProvisioningState is the cloud's word on the node pool: Creating,
+	// Scaling, Succeeded, Failed …; empty for static nodes.
+	ProvisioningState string `json:"provisioningState,omitempty"`
 }
 
 // Condition types.

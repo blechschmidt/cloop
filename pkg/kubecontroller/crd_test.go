@@ -197,6 +197,34 @@ func TestTheCRDStatesTheRulesValidateRepeats(t *testing.T) {
 			t.Errorf("the CRD's %s has no rule %q", want.where, want.rule)
 		}
 	}
+	// Customer-dedicated nodes (Task 20525): the template may not name the
+	// controller's placement keys, and the node pool's bounds are stated.
+	tmpl := spec.Properties["template"]
+	if !strings.Contains(rules(tmpl.Properties["nodeSelector"]), "k != 'cloop.io/customer' && k != 'cloop.io/pool'") {
+		t.Error("template.nodeSelector does not refuse the controller's placement keys")
+	}
+	if !strings.Contains(rules(*tmpl.Properties["tolerations"].Items), "self.key != 'cloop.io/customer' && self.key != 'cloop.io/pool'") {
+		t.Error("template.tolerations does not refuse the controller's placement keys")
+	}
+	if !strings.Contains(rules(spec.Properties["runnerLabels"]), "!k.startsWith('cloop.io/')") {
+		t.Error("runnerLabels may set cloop.io/ keys")
+	}
+	dn := spec.Properties["dedicatedNodes"]
+	if !strings.Contains(rules(dn), "self.minNodes <= self.maxNodes") || len(dn.Required) != 1 || dn.Required[0] != "maxNodes" {
+		t.Errorf("dedicatedNodes does not state its bounds: %+v", dn)
+	}
+	if m := dn.Properties["maxNodes"]; m.Maximum == nil || *m.Maximum != 1000 {
+		t.Error("dedicatedNodes.maxNodes is not bounded by the hub's ceiling")
+	}
+	if d := dn.Properties["scaleDownDelay"].Default; d != DefaultNodeScaleDownDelay {
+		t.Errorf("dedicatedNodes.scaleDownDelay defaults to %v", d)
+	}
+	if !strings.Contains(rules(dn.Properties["scaleDownDelay"]), "duration(self) <= duration('24h')") {
+		t.Error("dedicatedNodes.scaleDownDelay is not bounded")
+	}
+	if p := spec.Properties["customer"].Pattern; p != `^cus_[0-9a-f]{24}$` {
+		t.Errorf("spec.customer's pattern is %q", p)
+	}
 	if m := spec.Properties["maxRunners"]; m.Maximum == nil || *m.Maximum != 1000 {
 		t.Errorf("maxRunners' maximum is not the hub's ceiling of 1000")
 	}

@@ -141,6 +141,8 @@ var publicRoutes = map[string]runRoute{
 		handlers: []string{"handlePoolControllerRetire"}, authenticates: "authenticatePoolController"},
 	"/api/pool-controller/status": {class: ownProject, scope: "pool",
 		handlers: []string{"handlePoolControllerStatus"}, authenticates: "authenticatePoolController"},
+	"/api/pool-controller/nodes": {class: ownProject, scope: "pool",
+		handlers: []string{"handlePoolControllerNodes"}, authenticates: "authenticatePoolController"},
 
 	"/api/ci/token": {class: refusedClass, handlers: []string{"handleCIExchange"},
 		why: "exchanges a forge-signed OIDC assertion for a CI session; a run credential is no assertion"},

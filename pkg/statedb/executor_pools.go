@@ -65,6 +65,15 @@ var (
 	// ErrExecutorPoolCordoned refuses a runner mint for a pool an
 	// administrator holds (Task 20486).
 	ErrExecutorPoolCordoned = errors.New("statedb: executor pool is cordoned")
+	// ErrExecutorPoolCustomerChanged refuses a runner mint whose controller
+	// placed its runners for another customer than the one that owns the
+	// pool now (Task 20525): they would stand on that customer's dedicated
+	// nodes and be handed this customer's runs.
+	ErrExecutorPoolCustomerChanged = errors.New("statedb: the executor pool belongs to another customer now")
+	// ErrExecutorPoolHasRunners refuses moving a pool to another customer
+	// while it has live runners (Task 20525): a runner minted for one
+	// customer must never be handed another's run.
+	ErrExecutorPoolHasRunners = errors.New("statedb: the executor pool has live runners")
 )
 
 // PoolAtCapacityError refuses a runner mint that would take a pool past its
@@ -107,6 +116,10 @@ type ExecutorPoolRow struct {
 	CordonedAt   time.Time
 	CordonedBy   string
 	CordonReason string
+	// CustomerID is the customer that owns the pool, "" for none (Task
+	// 20522). Read with the pool and never written through this row:
+	// AssignCustomer is the only writer, and it checks the pairings.
+	CustomerID string
 }
 
 // Revoked reports whether the pool was revoked.
@@ -218,6 +231,13 @@ func (r PoolQueueRow) Open() bool {
 
 const executorPoolColumns = `id, name, labels_json, capabilities_json, max_runners, owner, workdir_root,
 	created_at, created_by, updated_at, updated_by, revoked_at, revoked_by, cordoned_at, cordoned_by, cordon_reason`
+
+// executorPoolSelect is what a pool read selects: the columns a pool is
+// written with, and the customer that owns it (Task 20522's column, written
+// only by AssignCustomer, so never among the columns an insert or update
+// names). Task 20525 reads it with the pool: a pool's controller places a
+// customer's runners on that customer's dedicated nodes.
+const executorPoolSelect = executorPoolColumns + `, COALESCE(customer_id, '')`
 
 const poolCredentialColumns = `id, pool_id, secret_hash, created_at, created_by, last_used_at, revoked_at, revoked_by,
 	controller_version, controller_protocol`
@@ -346,7 +366,7 @@ func (d *DB) GetExecutorPool(id string) (ExecutorPoolRow, error) {
 }
 
 func getExecutorPool(q poolQuerier, id string) (ExecutorPoolRow, error) {
-	row, err := scanExecutorPool(q.QueryRow(`SELECT `+executorPoolColumns+` FROM executor_pools WHERE id = ?`,
+	row, err := scanExecutorPool(q.QueryRow(`SELECT `+executorPoolSelect+` FROM executor_pools WHERE id = ?`,
 		strings.TrimSpace(id)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return ExecutorPoolRow{}, fmt.Errorf("%w: %q", ErrExecutorPoolNotFound, id)
@@ -361,7 +381,7 @@ func getExecutorPool(q poolQuerier, id string) (ExecutorPoolRow, error) {
 func (d *DB) ListExecutorPools() ([]ExecutorPoolRow, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	rows, err := d.conn.Query(`SELECT ` + executorPoolColumns + ` FROM executor_pools ORDER BY name, id`)
+	rows, err := d.conn.Query(`SELECT ` + executorPoolSelect + ` FROM executor_pools ORDER BY name, id`)
 	if err != nil {
 		return nil, fmt.Errorf("statedb: list executor pools: %w", classifyDriverErr(err))
 	}
@@ -431,6 +451,8 @@ type ExecutorPoolRevocation struct {
 	Runners []ExecutorPoolRunnerRow
 	// Cancelled are the runs that were waiting for the pool.
 	Cancelled []PoolQueueRow
+	// Nodes counts the dedicated nodes whose record the revocation closed.
+	Nodes int
 }
 
 // RevokeExecutorPool revokes a pool and, in the same transaction, every
@@ -497,6 +519,16 @@ func (d *DB) RevokeExecutorPool(id, by string, at time.Time) (ExecutorPoolRevoca
 			WHERE enrollment_id = ?`, PoolRunnerRetired, stamp, "the pool was revoked", r.EnrollmentID); err != nil {
 			return out, fmt.Errorf("statedb: retire runner %q: %w", r.EnrollmentID, classifyDriverErr(err))
 		}
+	}
+
+	// The pool's dedicated nodes (Task 20525) are its customer's no longer:
+	// its controller is told the pool is gone and deletes them, and can
+	// report nothing after this, so their record ends here.
+	if res, err := tx.Exec(`UPDATE node_lifecycle SET deleted_at = ?, deletion = ?
+		WHERE pool_id = ? AND deleted_at = 0`, usageMicros(at), NodeDeletionPoolRevoked, id); err != nil {
+		return out, fmt.Errorf("statedb: close the node records of executor pool %q: %w", id, classifyDriverErr(err))
+	} else if n, err := res.RowsAffected(); err == nil {
+		out.Nodes = int(n)
 	}
 
 	open, err := queryPoolQueue(tx, `WHERE pool_id = ? AND state IN (?, ?)`, id, PoolQueueWaiting, PoolQueueAssigned)
@@ -820,6 +852,16 @@ func (d *DB) SetExecutorPoolCordon(id string, cordon bool, by, reason string, at
 // tokens and max_runners holds. tokens and runners pair up by index; each
 // token row is the runner's executor_enrollment_tokens row.
 func (d *DB) MintExecutorPoolRunners(poolID string, tokens []EnrollmentTokenRow, runners []ExecutorPoolRunnerRow, now time.Time) error {
+	return d.MintExecutorPoolRunnersFor(poolID, nil, tokens, runners, now)
+}
+
+// MintExecutorPoolRunnersFor is MintExecutorPoolRunners for a controller that
+// placed the runners for customer (Task 20525): when customer is not nil, the
+// pool must belong to that customer ("" for none) in the same transaction,
+// or the mint is refused with ErrExecutorPoolCustomerChanged. A pool moved to
+// another customer between the controller's feed and its mint never gets
+// runners standing on the old customer's nodes.
+func (d *DB) MintExecutorPoolRunnersFor(poolID string, customer *string, tokens []EnrollmentTokenRow, runners []ExecutorPoolRunnerRow, now time.Time) error {
 	if len(tokens) == 0 || len(tokens) != len(runners) {
 		return errors.New("statedb: mint executor pool runners: tokens and runners must pair up")
 	}
@@ -842,6 +884,10 @@ func (d *DB) MintExecutorPoolRunners(poolID string, tokens []EnrollmentTokenRow,
 	}
 	if pool.Cordoned() {
 		return fmt.Errorf("%w: %q", ErrExecutorPoolCordoned, poolID)
+	}
+	if customer != nil && strings.TrimSpace(*customer) != pool.CustomerID {
+		return fmt.Errorf("%w: pool %q belongs to %q, and its runners were placed for %q", ErrExecutorPoolCustomerChanged,
+			poolID, pool.CustomerID, strings.TrimSpace(*customer))
 	}
 	live, err := countLivePoolRunners(tx, poolID, now)
 	if err != nil {
@@ -1509,7 +1555,7 @@ func scanExecutorPool(sc rowScanner) (ExecutorPoolRow, error) {
 	)
 	if err := sc.Scan(&row.ID, &row.Name, &labels, &row.Capabilities, &row.MaxRunners, &row.Owner, &row.WorkDirRoot,
 		&created, &row.CreatedBy, &updated, &row.UpdatedBy, &revokedAt, &row.RevokedBy,
-		&cordoned, &row.CordonedBy, &row.CordonReason); err != nil {
+		&cordoned, &row.CordonedBy, &row.CordonReason, &row.CustomerID); err != nil {
 		return ExecutorPoolRow{}, err
 	}
 	row.Labels = unmarshalLabelMap(labels)

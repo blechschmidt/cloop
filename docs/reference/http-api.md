@@ -93,14 +93,14 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-414 endpoints, by the permission each one requires:
+416 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `public` (no permission) | 80 |
+| `public` (no permission) | 81 |
 | `audit.read` | 5 |
 | `config.write` | 19 |
-| `executor.manage` | 50 |
+| `executor.manage` | 51 |
 | `executor.read` | 6 |
 | `project.read` | 69 |
 | `project.readers` | 2 |
@@ -219,6 +219,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | POST | `/api/executor-pools/{id}/cordon` | `executor.manage` | pool |
 | POST | `/api/executor-pools/{id}/credentials` | `executor.manage` | pool |
 | DELETE | `/api/executor-pools/{id}/credentials/{cid}` | `executor.manage` | pool |
+| GET | `/api/executor-pools/{id}/nodes` | `executor.manage` | pool |
 | POST | `/api/executor-pools/{id}/revoke` | `executor.manage` | pool |
 | POST | `/api/executor-pools/{id}/uncordon` | `executor.manage` | pool |
 | GET | `/api/executors` | `executor.read` | global |
@@ -325,6 +326,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | POST | `/api/options/task-timeout` | `config.write` | project |
 | POST | `/api/options/toggle` | `config.write` | project |
 | GET | `/api/pool-controller/feed` | `public` | global |
+| POST | `/api/pool-controller/nodes` | `public` | global |
 | POST | `/api/pool-controller/runners` | `public` | global |
 | POST | `/api/pool-controller/runners/retire` | `public` | global |
 | POST | `/api/pool-controller/status` | `public` | global |

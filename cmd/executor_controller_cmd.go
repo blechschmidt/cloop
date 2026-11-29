@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/blechschmidt/cloop/pkg/executor/kubernetes"
 	"github.com/blechschmidt/cloop/pkg/kubecontroller"
@@ -60,9 +61,14 @@ var executorControllerCRDCmd = &cobra.Command{
 var executorControllerRBACCmd = &cobra.Command{
 	Use:   "rbac",
 	Short: "Print the Role rules the controller's ServiceAccount needs",
-	Args:  cobra.NoArgs,
+	Long: `Print the Role rules the controller's ServiceAccount needs in the namespace it
+serves, and, after them, the ClusterRole rules it needs as well when it runs a
+node provisioner for customer-dedicated nodes (--node-provisioner): read-only
+access to the nodes labelled cloop.io/pool.`,
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		_, err := fmt.Fprint(cmd.OutOrStdout(), kubecontroller.RulesYAML())
+		_, err := fmt.Fprint(cmd.OutOrStdout(), kubecontroller.RulesYAML()+
+			"---\n# With --node-provisioner, a ClusterRole as well:\n"+kubecontroller.ClusterRulesYAML())
 		return err
 	},
 }
@@ -80,6 +86,10 @@ func runExecutorController(cmd *cobra.Command, _ []string) error {
 	healthAddr, _ := cmd.Flags().GetString("health-addr")
 	provenance, _ := cmd.Flags().GetString("image-provenance")
 	requireDigest, _ := cmd.Flags().GetBool("require-image-digest")
+	provisioner, err := controllerNodeProvisioner(cmd.Flags())
+	if err != nil {
+		return err
+	}
 
 	required := false
 	switch strings.ToLower(strings.TrimSpace(provenance)) {
@@ -121,7 +131,7 @@ func runExecutorController(cmd *cobra.Command, _ []string) error {
 	}
 	opts := kubecontroller.Options{REST: rest, Token: token, Namespace: namespace, Resync: resync, Workers: workers,
 		HealthAddr: healthAddr, ImageProvenanceRequired: required, RequireImageDigest: requireDigest,
-		ServiceAccount: self, Logf: logf}
+		ServiceAccount: self, NodeProvisioner: provisioner, Logf: logf}
 	if leaderElect {
 		if strings.TrimSpace(leNamespace) == "" {
 			leNamespace = homeNamespace
@@ -149,6 +159,10 @@ func runExecutorController(cmd *cobra.Command, _ []string) error {
 	if requireDigest {
 		logf("runner images must be pinned by digest")
 	}
+	if provisioner != nil {
+		logf("dedicated nodes: the %s node provisioner; nodes labelled %s are watched", provisioner.Name(),
+			kubecontroller.NodeLabelPool)
+	}
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -157,6 +171,40 @@ func runExecutorController(cmd *cobra.Command, _ []string) error {
 	}
 	logf("stopped")
 	return nil
+}
+
+// controllerNodeProvisioner builds the node provisioner the flags ask for,
+// nil for none (Task 20525).
+func controllerNodeProvisioner(f *pflag.FlagSet) (kubecontroller.NodeProvisioner, error) {
+	kind, _ := f.GetString("node-provisioner")
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "":
+		for _, name := range []string{"aks-subscription-id", "aks-resource-group", "aks-cluster"} {
+			if f.Changed(name) {
+				return nil, fmt.Errorf("--%s is for the aks node provisioner: add --node-provisioner aks", name)
+			}
+		}
+		return nil, nil
+	case kubecontroller.ProvisionerStatic:
+		return kubecontroller.NewStaticProvisioner(), nil
+	case kubecontroller.ProvisionerAKS:
+	default:
+		return nil, fmt.Errorf("--node-provisioner must be %s or %s, not %q", kubecontroller.ProvisionerAKS,
+			kubecontroller.ProvisionerStatic, kind)
+	}
+	str := func(name string) string {
+		v, _ := f.GetString(name)
+		return strings.TrimSpace(v)
+	}
+	cred, err := kubecontroller.NewAzureCredential(kubecontroller.AzureAuthConfig{Mode: str("azure-auth"),
+		ClientID: str("azure-client-id"), TenantID: str("azure-tenant-id"), AuthorityHost: str("azure-authority-host"),
+		ARMEndpoint: str("arm-endpoint")})
+	if err != nil {
+		return nil, err
+	}
+	return kubecontroller.NewAKSProvisioner(kubecontroller.AKSConfig{SubscriptionID: str("aks-subscription-id"),
+		ResourceGroup: str("aks-resource-group"), Cluster: str("aks-cluster"), APIVersion: str("aks-api-version"),
+		Endpoint: str("arm-endpoint"), OSSKU: str("aks-os-sku"), Credential: cred})
 }
 
 // controllerAPIConfig reaches the API server: the Pod's ServiceAccount, or a
@@ -240,6 +288,23 @@ func init() {
 		"warn or required: whether a runner image of cloop's own whose signature cannot be verified still runs")
 	f.Bool("require-image-digest", false,
 		"refuse a pool whose template names its runner image by tag rather than repository@sha256:…")
+	// Customer-dedicated nodes (Task 20525).
+	f.String("node-provisioner", "",
+		"keep the dedicated nodes pools ask for: aks (AKS agent pools) or static (nodes an operator labels); "+
+			"needs read access to nodes, which cloop executor controller rbac prints")
+	f.String("aks-subscription-id", "", "the AKS cluster's Azure subscription ID (with --node-provisioner aks)")
+	f.String("aks-resource-group", "", "the AKS cluster's resource group (with --node-provisioner aks)")
+	f.String("aks-cluster", "", "the AKS cluster's name (with --node-provisioner aks)")
+	f.String("aks-api-version", kubecontroller.DefaultAKSAPIVersion, "the Microsoft.ContainerService API version")
+	f.String("aks-os-sku", "", "the agent pools' OS SKU, such as Ubuntu or AzureLinux (default: AKS's)")
+	f.String("arm-endpoint", kubecontroller.DefaultARMEndpoint, "Azure Resource Manager's endpoint")
+	f.String("azure-auth", kubecontroller.AzureAuthAuto,
+		"how the controller authenticates to Azure: auto, workload-identity or managed-identity")
+	f.String("azure-client-id", "",
+		"the identity's client ID: for workload identity AZURE_CLIENT_ID when empty; for a managed identity "+
+			"required, a user-assigned one on nodes no runner runs on")
+	f.String("azure-tenant-id", "", "the Entra tenant (default: AZURE_TENANT_ID; workload identity only)")
+	f.String("azure-authority-host", "", "Entra ID's host (default: AZURE_AUTHORITY_HOST, or Azure's public cloud)")
 
 	executorControllerCmd.AddCommand(executorControllerCRDCmd)
 	executorControllerCmd.AddCommand(executorControllerRBACCmd)

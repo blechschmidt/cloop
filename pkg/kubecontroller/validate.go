@@ -67,8 +67,18 @@ var (
 
 // reservedLabelPrefixes are label keys the controller owns: runnerLabels may
 // not set them, or an operator's label could make a Pod the controller's or
-// hide one from it.
-var reservedLabelPrefixes = []string{"cloop.dev/", "app.kubernetes.io/managed-by", "app.kubernetes.io/name"}
+// hide one from it — or, under cloop.io/ (Task 20525), dress a runner as
+// another customer's.
+var reservedLabelPrefixes = []string{"cloop.dev/", "cloop.io/", "app.kubernetes.io/managed-by", "app.kubernetes.io/name"}
+
+var (
+	// customerID is a hub customer's ID (pkg/customer.NewID).
+	customerID = regexp.MustCompile(`^cus_[0-9a-f]{24}$`)
+	// vmSize is a cloud VM size, such as Standard_D4s_v5.
+	vmSize = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	// zoneName is an availability zone, such as 1 or westeurope-2.
+	zoneName = regexp.MustCompile(`^[A-Za-z0-9][-A-Za-z0-9]{0,31}$`)
+)
 
 // reservedEnv are variables the runner's own configuration uses.
 var reservedEnv = map[string]bool{"HOME": true, "PATH": true}
@@ -88,7 +98,62 @@ func (s ExecutorPoolSpec) Normalize() ExecutorPoolSpec {
 		s.ScaleDownDelay = DefaultScaleDownDelay
 	}
 	s.Persistence = s.Persistence.normalized(s.MaxRunners)
+	s.Customer = strings.TrimSpace(s.Customer)
+	s.DedicatedNodes = s.DedicatedNodes.normalized()
 	return s
+}
+
+// normalized applies a node pool's defaults; nil stays nil.
+func (d *DedicatedNodes) normalized() *DedicatedNodes {
+	if d == nil {
+		return nil
+	}
+	out := *d
+	out.VMSize = strings.TrimSpace(out.VMSize)
+	if out.RunnersPerNode == 0 {
+		out.RunnersPerNode = DefaultRunnersPerNode
+	}
+	if strings.TrimSpace(out.ScaleDownDelay) == "" {
+		out.ScaleDownDelay = DefaultNodeScaleDownDelay
+	}
+	if len(out.Zones) > 0 {
+		zones := make([]string, 0, len(out.Zones))
+		seen := map[string]bool{}
+		for _, z := range out.Zones {
+			z = strings.TrimSpace(z)
+			if z != "" && !seen[z] {
+				seen[z] = true
+				zones = append(zones, z)
+			}
+		}
+		sort.Strings(zones)
+		out.Zones = zones
+	}
+	return &out
+}
+
+// ScaleDownDelayDuration is the parsed node scale-down delay; Validate has
+// refused one that does not parse.
+func (d *DedicatedNodes) ScaleDownDelayDuration() time.Duration {
+	if d == nil {
+		return 0
+	}
+	v, err := time.ParseDuration(strings.TrimSpace(d.ScaleDownDelay))
+	if err != nil || v < 0 {
+		v, _ = time.ParseDuration(DefaultNodeScaleDownDelay)
+	}
+	return v
+}
+
+// NodesFor is how many nodes runners runners want, within minNodes and
+// maxNodes.
+func (d *DedicatedNodes) NodesFor(runners int) int {
+	if d == nil {
+		return 0
+	}
+	per := max(1, d.RunnersPerNode)
+	want := (max(0, runners) + per - 1) / per
+	return clamp(d.MinNodes, want, max(d.MinNodes, d.MaxNodes))
 }
 
 // ScaleDownDelayDuration is the parsed scale-down delay; Validate has
@@ -176,6 +241,18 @@ func (s ExecutorPoolSpec) Validate() []string {
 
 	s.Template.validate(&v)
 	s.Persistence.validate(&v, s.MaxRunners)
+	// customer — CRD: pattern. A statement checked against the hub's word,
+	// never a source (placement.go).
+	if s.Customer != "" && !customerID.MatchString(s.Customer) {
+		v.add("spec.customer", fmt.Sprintf("%q is not a customer id (cus_ and 24 hex digits)", s.Customer))
+	}
+	s.DedicatedNodes.validate(&v)
+	// The template may not place runners on dedicated nodes itself — CRD:
+	// the rules on template.nodeSelector and template.tolerations; the
+	// affinity is checked here alone (its schema preserves what it holds).
+	for _, p := range templateNamesReserved(s.Template) {
+		v.problems = append(v.problems, p)
+	}
 	// A runner runs model-authored code: the controller's own credential is
 	// the one Secret it must never be handed — with it, a run could mint
 	// runners and read the pool's demand. CRD: the rule on spec.
@@ -246,6 +323,9 @@ func (t RunnerTemplate) validate(v *validator) {
 					v.add(f+".affinity", fmt.Sprintf("has %q, which is not nodeAffinity, podAffinity or podAntiAffinity", k))
 				}
 			}
+			// The parts the controller adds to must be what they say they
+			// are (placement.go), or a runner would carry them half-merged.
+			v.problems = append(v.problems, affinityProblems(t.Affinity)...)
 		}
 	}
 	if len(t.Env) > maxEnv {
@@ -270,6 +350,43 @@ func (t RunnerTemplate) validate(v *validator) {
 			v.add(p+".secretKeyRef.key", "is required")
 		} else {
 			v.secretKey(p+".secretKeyRef.key", e.SecretKeyRef.Key)
+		}
+	}
+}
+
+// validate checks a node pool — CRD: minimum, maximum, patterns, the rule
+// "minNodes must not exceed maxNodes", and a duration between 0s and 24h.
+func (d *DedicatedNodes) validate(v *validator) {
+	if d == nil {
+		return
+	}
+	const f = "spec.dedicatedNodes"
+	if d.VMSize != "" && !vmSize.MatchString(d.VMSize) {
+		v.add(f+".vmSize", fmt.Sprintf("%q is not a VM size such as Standard_D4s_v5", d.VMSize))
+	}
+	if d.MinNodes < 0 || d.MinNodes > executorpool.MaxRunnersCeiling {
+		v.add(f+".minNodes", fmt.Sprintf("must be between 0 and %d", executorpool.MaxRunnersCeiling))
+	}
+	if d.MaxNodes < 1 || d.MaxNodes > executorpool.MaxRunnersCeiling {
+		v.add(f+".maxNodes", fmt.Sprintf("must be between 1 and %d", executorpool.MaxRunnersCeiling))
+	}
+	if d.MinNodes > d.MaxNodes && d.MaxNodes >= 1 {
+		v.add(f+".minNodes", fmt.Sprintf("(%d) must not exceed maxNodes (%d)", d.MinNodes, d.MaxNodes))
+	}
+	if d.RunnersPerNode < 1 || d.RunnersPerNode > MaxRunnersPerNode {
+		v.add(f+".runnersPerNode", fmt.Sprintf("must be between 1 and %d", MaxRunnersPerNode))
+	}
+	if dur, err := time.ParseDuration(strings.TrimSpace(d.ScaleDownDelay)); err != nil {
+		v.add(f+".scaleDownDelay", fmt.Sprintf("%q is not a duration such as 10m", d.ScaleDownDelay))
+	} else if dur < 0 || dur > maxScaleDownDelay {
+		v.add(f+".scaleDownDelay", fmt.Sprintf("must be between 0s and %s", maxScaleDownDelay))
+	}
+	if len(d.Zones) > MaxNodeZones {
+		v.add(f+".zones", fmt.Sprintf("has more than %d zones", MaxNodeZones))
+	}
+	for i, z := range d.Zones {
+		if !zoneName.MatchString(z) {
+			v.add(fmt.Sprintf("%s.zones[%d]", f, i), fmt.Sprintf("%q is not an availability zone", z))
 		}
 	}
 }

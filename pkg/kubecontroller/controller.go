@@ -60,6 +60,12 @@ type Options struct {
 	// is known — in a Pod, read from its token: a pool whose runners would
 	// run as it is Invalid (Task 20485). nil checks nothing.
 	ServiceAccount *ServiceAccountRef
+	// NodeProvisioner keeps the dedicated nodes pools ask for (Task 20525):
+	// AKS agent pools, or nodes an operator labelled. With one, the
+	// controller also watches the nodes labelled cloop.io/pool — read only,
+	// which needs RequiredClusterRules. nil leaves a pool that asks for
+	// dedicated nodes Degraded, and starts none of its runners.
+	NodeProvisioner NodeProvisioner
 	// Logf receives operational messages; nil logs to stderr.
 	Logf func(format string, args ...any)
 
@@ -92,6 +98,12 @@ type Controller struct {
 	reports *storageReports
 	// claimObs remembers when this replica first saw each volume claim.
 	claimObs *claimObservations
+	// nodes are the dedicated nodes (Task 20525), watched only with a node
+	// provisioner; nil otherwise. nodeLife is what the hub was told of them,
+	// and nodeIdle since when each has held no runner.
+	nodes    *informer[Node, *Node]
+	nodeLife *nodeLifecycle
+	nodeIdle *nodeIdle
 
 	// queue is the leader term's queue, nil between terms.
 	queue atomic.Pointer[workQueue]
@@ -176,6 +188,14 @@ func New(opts Options) (*Controller, error) {
 		func(old, cur *PersistentVolumeClaim) { c.enqueueClaimPool(old, cur) })
 	c.reports = newStorageReports()
 	c.claimObs = newClaimObservations()
+	c.nodeLife = newNodeLifecycle()
+	c.nodeIdle = newNodeIdle()
+	if opts.NodeProvisioner != nil {
+		// Only the nodes labelled for some pool, and only to read: the
+		// controller never writes a node.
+		c.nodes = newInformer[Node](c.api, resNodes, "", NodeLabelPool, opts.Resync, logf,
+			func(old, cur *Node) { c.enqueueNodePool(old, cur) })
+	}
 	return c, nil
 }
 
@@ -238,7 +258,11 @@ func (c *Controller) Run(ctx context.Context) error {
 		defer serveHealth(ctx, &wg, srv, ln)()
 	}
 
-	for _, run := range []func(context.Context){c.pools.run, c.pods.run, c.secrets.run, c.claims.run} {
+	runs := []func(context.Context){c.pools.run, c.pods.run, c.secrets.run, c.claims.run}
+	if c.nodes != nil {
+		runs = append(runs, c.nodes.run)
+	}
+	for _, run := range runs {
 		run := run
 		wg.Add(1)
 		go func() {
@@ -284,6 +308,8 @@ func (c *Controller) lead(ctx context.Context) {
 		// A new term tells the hub where storage stands again, healthy or
 		// not: another leader may have reported in between.
 		c.reports.reset()
+		c.nodeLife.reset()
+		c.nodeIdle.reset()
 	}()
 
 	var wg sync.WaitGroup
@@ -296,6 +322,7 @@ func (c *Controller) lead(ctx context.Context) {
 	}
 	c.enqueueAll()
 	c.sweep(ctx)
+	c.sweepNodeGroupsSafely(ctx)
 	tick := time.NewTicker(c.opts.Resync)
 	defer tick.Stop()
 	for {
@@ -307,6 +334,7 @@ func (c *Controller) lead(ctx context.Context) {
 		case <-tick.C:
 			c.enqueueAll()
 			c.sweep(ctx)
+			c.sweepNodeGroupsSafely(ctx)
 		}
 	}
 }
@@ -323,9 +351,23 @@ func (c *Controller) waitForSync(ctx context.Context) bool {
 	}
 }
 
-// synced reports whether every informer has made its first list.
+// synced reports whether every informer a pass needs has made its first
+// list. The node informer is not among them (Task 20525): a controller that
+// cannot read nodes — no ClusterRole — still serves every pool without
+// dedicated nodes, and planNodes holds the ones with them.
 func (c *Controller) synced() bool {
 	return c.pools.HasSynced() && c.pods.HasSynced() && c.secrets.HasSynced() && c.claims.HasSynced()
+}
+
+// nodesSynced reports whether the node informer, when there is one, has made
+// its first list: what /readyz adds, so a missing ClusterRole shows.
+func (c *Controller) nodesSynced() bool { return c.nodes == nil || c.nodes.HasSynced() }
+
+// sweepNodeGroupsSafely is sweepNodeGroups with a panic logged rather than
+// taking the leader down.
+func (c *Controller) sweepNodeGroupsSafely(ctx context.Context) {
+	defer c.recoverGoroutine("node pool sweep")
+	c.sweepNodeGroups(ctx)
 }
 
 func (c *Controller) enqueueAll() {
@@ -429,6 +471,11 @@ func (c *Controller) healthServer(addr string) (*http.Server, net.Listener, erro
 		if !c.synced() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("caches not synced\n"))
+			return
+		}
+		if !c.nodesSynced() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("nodes not readable: the node provisioner needs list and watch on nodes\n"))
 			return
 		}
 		role := "follower"

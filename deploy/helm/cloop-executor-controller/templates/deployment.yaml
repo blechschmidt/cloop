@@ -33,6 +33,11 @@ spec:
         {{- with .Values.podLabels }}
         {{- include "cloop-executor-controller.stringMap" . | nindent 8 }}
         {{- end }}
+        {{- if include "cloop-executor-controller.workloadIdentity" . }}
+        # The Azure Workload Identity webhook projects the ServiceAccount's
+        # federated token into Pods that carry this label.
+        azure.workload.identity/use: "true"
+        {{- end }}
       {{- with .Values.podAnnotations }}
       annotations:
         {{- include "cloop-executor-controller.stringMap" . | nindent 8 }}
@@ -74,6 +79,31 @@ spec:
             - {{ printf "--image-provenance=%s" (toString .Values.controller.imageProvenance) | toJson }}
             {{- if .Values.requireDigest }}
             - --require-image-digest
+            {{- end }}
+            {{- $dn := .Values.dedicatedNodes }}
+            {{- with $dn.provisioner }}
+            - {{ printf "--node-provisioner=%s" (toString .) | toJson }}
+            {{- end }}
+            {{- if eq (toString $dn.provisioner) "aks" }}
+            - {{ printf "--aks-subscription-id=%s" (toString $dn.aks.subscriptionId) | toJson }}
+            - {{ printf "--aks-resource-group=%s" (toString $dn.aks.resourceGroup) | toJson }}
+            - {{ printf "--aks-cluster=%s" (toString $dn.aks.clusterName) | toJson }}
+            {{- with $dn.aks.apiVersion }}
+            - {{ printf "--aks-api-version=%s" (toString .) | toJson }}
+            {{- end }}
+            {{- with $dn.aks.osSKU }}
+            - {{ printf "--aks-os-sku=%s" (toString .) | toJson }}
+            {{- end }}
+            {{- with $dn.aks.armEndpoint }}
+            - {{ printf "--arm-endpoint=%s" (toString .) | toJson }}
+            {{- end }}
+            - {{ printf "--azure-auth=%s" (toString $dn.azure.auth) | toJson }}
+            {{- with $dn.azure.clientId }}
+            - {{ printf "--azure-client-id=%s" (toString .) | toJson }}
+            {{- end }}
+            {{- with $dn.azure.tenantId }}
+            - {{ printf "--azure-tenant-id=%s" (toString .) | toJson }}
+            {{- end }}
             {{- end }}
             {{- range .Values.controller.extraArgs }}
             - {{ toString . | toJson }}

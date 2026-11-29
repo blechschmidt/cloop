@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -22,6 +23,10 @@ import (
 type Store struct {
 	db  *statedb.DB
 	now func() time.Time
+
+	// hubMu guards hubID, the control plane's ID once read (HubID).
+	hubMu sync.Mutex
+	hubID string
 }
 
 // NewStore returns the pools stored in db, which must be the control plane's
@@ -443,9 +448,11 @@ func (s *Store) RevokeCredential(poolID, credentialID, actor string) (statedb.Po
 }
 
 // Authenticate verifies a controller credential and returns its live pool.
-// Every failure is ErrCredentialInvalid, ErrCredentialRevoked or ErrRevoked;
-// the route answers each with the same 401, and the error is for the log and
-// the refusal metric.
+// Every failure is ErrCredentialInvalid, ErrCredentialRevoked or ErrRevoked,
+// each answered with a 401. With ErrRevoked — a genuine credential of a
+// revoked pool — the pool is returned too, and the answer says the pool was
+// revoked and which (Task 20525): its controller deletes that pool's
+// dedicated nodes, and only that pool's.
 func (s *Store) Authenticate(token string) (Pool, Credential, error) {
 	id, secret, err := ParseCredential(token)
 	if err != nil {
@@ -463,17 +470,24 @@ func (s *Store) Authenticate(token string) (Pool, Credential, error) {
 	if !secretMatches(secret, row.SecretHash) {
 		return Pool{}, Credential{}, fmt.Errorf("%w: secret does not match credential %s", ErrCredentialInvalid, id)
 	}
-	if row.Revoked() {
-		return Pool{}, Credential{}, fmt.Errorf("%w: credential %s was revoked at %s", ErrCredentialRevoked, id,
-			row.RevokedAt.UTC().Format(time.RFC3339))
-	}
 	pool, err := s.Get(row.PoolID)
 	if err != nil {
 		return Pool{}, Credential{}, err
 	}
+	// The pool before the credential (Task 20525): revoking a pool revokes
+	// its credentials with it, and its controller — which proved it holds
+	// one — is told the pool itself is gone, which is what lets it delete
+	// the pool's dedicated nodes. A credential revoked on its own, as in a
+	// rotation, says nothing of the pool.
 	if pool.Revoked() {
-		return Pool{}, Credential{}, fmt.Errorf("%w: pool %s was revoked at %s", ErrRevoked, pool.ID,
+		// The pool comes back with the error, for the answer to name it: the
+		// caller proved it holds one of its credentials.
+		return pool, Credential{}, fmt.Errorf("%w: pool %s was revoked at %s", ErrRevoked, pool.ID,
 			pool.RevokedAt.UTC().Format(time.RFC3339))
+	}
+	if row.Revoked() {
+		return Pool{}, Credential{}, fmt.Errorf("%w: credential %s was revoked at %s", ErrCredentialRevoked, id,
+			row.RevokedAt.UTC().Format(time.RFC3339))
 	}
 	now := s.now().UTC()
 	if now.Sub(row.LastUsedAt) >= touchInterval {
@@ -500,7 +514,16 @@ type RunnerOptions struct {
 	// 20484): empty, or one entry per runner, each "" or a tenant. A runner
 	// holding a tenant is handed only that tenant's runs.
 	Holds []string
+	// Customer, when not nil, is the customer the controller placed the
+	// runners for (Task 20525) — on that customer's dedicated nodes. The mint
+	// is refused, in its transaction, unless the pool belongs to that
+	// customer ("" for none) then.
+	Customer *string
 }
+
+// ErrCustomerChanged refuses a mint placed for another customer than the one
+// that owns the pool now (Task 20525).
+var ErrCustomerChanged = statedb.ErrExecutorPoolCustomerChanged
 
 // RunnerConfig is one runner a controller may start.
 type RunnerConfig struct {
@@ -584,7 +607,7 @@ func (s *Store) MintRunners(pool Pool, n int, opts RunnerOptions) ([]RunnerConfi
 			Server: opts.Server, Pin: opts.Pin, Labels: rec.Labels, WorkDirRoot: rec.WorkDirRoot,
 			ExpiresAt: rec.ExpiresAt, Ephemeral: true, Holds: holds})
 	}
-	if err := s.db.MintExecutorPoolRunners(pool.ID, tokens, runners, now); err != nil {
+	if err := s.db.MintExecutorPoolRunnersFor(pool.ID, opts.Customer, tokens, runners, now); err != nil {
 		return nil, err
 	}
 	ids := make([]string, 0, n)
@@ -776,7 +799,11 @@ func (s *Store) Snapshot(pool Pool, access Access) (Snapshot, map[string]Verdict
 	if err != nil {
 		return Snapshot{}, nil, err
 	}
-	snap, verdicts := ComputeSnapshot(pool, runners, queue, fp, access, s.now())
+	hub, err := s.HubID()
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	snap, verdicts := ComputeSnapshot(pool, runners, queue, fp, hub, access, s.now())
 	return snap, verdicts, nil
 }
 

@@ -61,7 +61,7 @@ func TestServiceAccountFromTokenReadsTheSubject(t *testing.T) {
 
 func TestATokenIsMountedOnlyWhenThePoolAsksForItByName(t *testing.T) {
 	automount := func(pool *ExecutorPool) any {
-		raw, err := json.Marshal(buildRunnerPod(pool, "build-abc123", "ghcr.io/blechschmidt/cloop-harness@"+fakeDigest, nil))
+		raw, err := json.Marshal(buildRunnerPod(pool, "build-abc123", "ghcr.io/blechschmidt/cloop-harness@"+fakeDigest, nil, placement{}))
 		if err != nil {
 			t.Fatal(err)
 		}

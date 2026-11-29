@@ -88,17 +88,20 @@ type ExecutorPool struct {
 	MaxRunners   int               `json:"max_runners"`
 	Owner        string            `json:"owner,omitempty"`
 	WorkDirRoot  string            `json:"workdir_root,omitempty"`
-	CreatedAt    time.Time         `json:"created_at"`
-	CreatedBy    string            `json:"created_by,omitempty"`
-	RevokedAt    time.Time         `json:"revoked_at,omitzero"`
-	RevokedBy    string            `json:"revoked_by,omitempty"`
-	CordonedAt   time.Time         `json:"cordoned_at,omitzero"`
-	CordonedBy   string            `json:"cordoned_by,omitempty"`
-	CordonReason string            `json:"cordon_reason,omitempty"`
-	Binding      string            `json:"binding"`
-	Cordoned     bool              `json:"cordoned"`
-	Snapshot     *PoolSnapshot     `json:"snapshot,omitempty"`
-	Health       *PoolHealth       `json:"health,omitempty"`
+	// CustomerID is the customer that owns the pool, "" for none: the one
+	// its controller places its runners and dedicated nodes for.
+	CustomerID   string        `json:"customer_id,omitempty"`
+	CreatedAt    time.Time     `json:"created_at"`
+	CreatedBy    string        `json:"created_by,omitempty"`
+	RevokedAt    time.Time     `json:"revoked_at,omitzero"`
+	RevokedBy    string        `json:"revoked_by,omitempty"`
+	CordonedAt   time.Time     `json:"cordoned_at,omitzero"`
+	CordonedBy   string        `json:"cordoned_by,omitempty"`
+	CordonReason string        `json:"cordon_reason,omitempty"`
+	Binding      string        `json:"binding"`
+	Cordoned     bool          `json:"cordoned"`
+	Snapshot     *PoolSnapshot `json:"snapshot,omitempty"`
+	Health       *PoolHealth   `json:"health,omitempty"`
 }
 
 // Revoked reports whether the pool was revoked.

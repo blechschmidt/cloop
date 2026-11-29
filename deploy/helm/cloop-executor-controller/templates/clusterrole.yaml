@@ -1,0 +1,41 @@
+{{- if and .Values.rbac.create .Values.dedicatedNodes.provisioner }}
+# Only with a node provisioner (dedicatedNodes.provisioner): the controller
+# reads the nodes labelled cloop.io/pool, which are cluster-scoped, to place a
+# pool's runners on its own ready nodes, remove the ones that idled, and report
+# each node's life to the hub. Read only: AKS labels and taints an agent pool's
+# nodes itself, and you label a static pool's.
+#
+# The rules are RequiredClusterRules() in pkg/kubecontroller/rbac.go, held to
+# the calls the controller makes by rbac_test.go and to this file by
+# helm_test.go. Kubernetes cannot scope list or watch to a label, so the rule
+# reads every node: names, labels, capacity and addresses.
+#
+# Named with the release's namespace: a ClusterRole is cluster-wide, and two
+# releases in two namespaces must not share one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "%s-%s-nodes" .Release.Namespace (include "cloop-executor-controller.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "cloop-executor-controller.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s-nodes" .Release.Namespace (include "cloop-executor-controller.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "cloop-executor-controller.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ printf "%s-%s-nodes" .Release.Namespace (include "cloop-executor-controller.fullname" .) | trunc 63 | trimSuffix "-" }}
+subjects:
+  # The controller's account alone.
+  - kind: ServiceAccount
+    name: {{ include "cloop-executor-controller.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

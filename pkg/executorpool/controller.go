@@ -30,11 +30,13 @@ import (
 //	2  runner states on the feed and retirement by the controller (Task 20483)
 //	3  runner storage: what a runner holds, queued projects, health reports (Task 20484)
 //	4  the controller names its build and protocol; cordoned pools; volume counts in reports (Task 20486)
+//	5  whose the pool is (the customer and the hub's id), pool revocation said apart from a refused
+//	   credential, and node lifecycle reports for customer-dedicated nodes (Task 20525)
 //
 // Raise it, with a line above, whenever the hub starts telling controllers
 // something a controller has to act on: hub doctor then names every
 // controller still speaking an older one.
-const ControllerProtocol = 4
+const ControllerProtocol = 5
 
 // ControllerProtocolHeader carries the protocol a controller speaks.
 const ControllerProtocolHeader = "X-Cloop-Pool-Controller-Protocol"

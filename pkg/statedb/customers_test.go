@@ -148,10 +148,6 @@ func customerFixture(t *testing.T) *DB {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.conn.Exec(`INSERT INTO executor_pool_runners (enrollment_id, pool_id, name, executor_id, state, minted_at)
-		VALUES ('enr-1', 'pool-b', 'r1', 'runner-b', 'idle', '2026-11-29T00:00:00Z')`); err != nil {
-		t.Fatal(err)
-	}
 	for _, slug := range []string{"team-a", "team-b", "team-shared"} {
 		if _, err := db.CreateTeam(TeamRow{Slug: slug}, nil); err != nil {
 			t.Fatal(err)
@@ -166,6 +162,12 @@ func customerFixture(t *testing.T) *DB {
 		if _, err := db.AssignCustomer(a.kind, a.id, a.customer, "admin", time.Time{}, nil); err != nil {
 			t.Fatalf("assign %s %s: %v", a.kind, a.id, err)
 		}
+	}
+	// A runner of b's pool, minted once the pool was b's: a pool with a live
+	// runner moves to no other customer.
+	if _, err := db.conn.Exec(`INSERT INTO executor_pool_runners (enrollment_id, pool_id, name, executor_id, state, minted_at)
+		VALUES ('enr-1', 'pool-b', 'r1', 'runner-b', 'idle', '2026-11-29T00:00:00Z')`); err != nil {
+		t.Fatal(err)
 	}
 	return db
 }
@@ -333,7 +335,15 @@ func TestPairingsNeverJoinTwoCustomers(t *testing.T) {
 		_, err := db.AssignCustomer(CustomerResourceProject, "/p/a", "", "admin", time.Time{}, nil)
 		return err
 	}(), "free a's project while it runs on a's executor")
-	// A pool nobody uses moves freely.
+	// A pool nobody uses moves freely — once no runner minted for its
+	// customer is live (Task 20525): its idle runner would be handed the new
+	// customer's runs on the old customer's dedicated nodes.
+	if _, err := db.AssignCustomer(CustomerResourcePool, "pool-b", "cus_a", "admin", time.Time{}, nil); !errors.Is(err, ErrExecutorPoolHasRunners) {
+		t.Fatalf("move a pool with a live runner: %v", err)
+	}
+	if ok, err := db.RetireExecutorPoolRunner("runner-b", "test", time.Now(), PoolRunnerIdle); err != nil || !ok {
+		t.Fatalf("retire the idle runner: %v, %v", ok, err)
+	}
 	if _, err := db.AssignCustomer(CustomerResourcePool, "pool-b", "cus_a", "admin", time.Time{}, nil); err != nil {
 		t.Fatalf("move a pool nobody uses: %v", err)
 	}

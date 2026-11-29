@@ -52,6 +52,10 @@ spec:
           type: integer
           priority: 1
           jsonPath: .status.storage.claims
+        - name: Nodes
+          type: integer
+          priority: 1
+          jsonPath: .status.nodes.ready
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status
@@ -156,8 +160,8 @@ spec:
                     maxLength: 63
                     pattern: '^(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])?$'
                   x-kubernetes-validations:
-                    - rule: "self.all(k, !k.startsWith('cloop.dev/') && !k.startsWith('app.kubernetes.io/managed-by') && !k.startsWith('app.kubernetes.io/name'))"
-                      message: label keys under cloop.dev/, app.kubernetes.io/name and app.kubernetes.io/managed-by are the controller's
+                    - rule: "self.all(k, !k.startsWith('cloop.dev/') && !k.startsWith('cloop.io/') && !k.startsWith('app.kubernetes.io/managed-by') && !k.startsWith('app.kubernetes.io/name'))"
+                      message: label keys under cloop.dev/, cloop.io/, app.kubernetes.io/name and app.kubernetes.io/managed-by are the controller's
                     - rule: "self.all(k, size(k) <= 317 && k.matches('^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$'))"
                       message: runnerLabels keys must be label keys
                 template:
@@ -229,6 +233,9 @@ spec:
                       additionalProperties:
                         type: string
                         maxLength: 63
+                      x-kubernetes-validations:
+                        - rule: "self.all(k, k != 'cloop.io/customer' && k != 'cloop.io/pool')"
+                          message: cloop.io/customer and cloop.io/pool are the controller's; it places a pool's runners on its dedicated nodes itself
                     tolerations:
                       type: array
                       maxItems: 32
@@ -241,6 +248,8 @@ spec:
                             message: a toleration with no key must have operator Exists
                           - rule: "!has(self.tolerationSeconds) || (has(self.effect) && self.effect == 'NoExecute')"
                             message: tolerationSeconds applies to effect NoExecute only
+                          - rule: "!has(self.key) || (self.key != 'cloop.io/customer' && self.key != 'cloop.io/pool')"
+                            message: cloop.io/customer and cloop.io/pool are the controller's; a pool's runners tolerate its own dedicated nodes alone
                         properties:
                           key:
                             type: string
@@ -398,6 +407,66 @@ spec:
                       default: 1Gi
                       maxLength: 64
                       pattern: '^\+?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[kMGTPE]|([eE]\+?[0-9]+))?$'
+                customer:
+                  type: string
+                  description: >-
+                    The hub customer that owns the pool's hub pool, as the
+                    hub's install plan renders it. Checked against the hub's
+                    word, never taken from here: a pool whose customer differs
+                    from the hub's starts nothing.
+                  maxLength: 28
+                  pattern: '^cus_[0-9a-f]{24}$'
+                dedicatedNodes:
+                  type: object
+                  description: >-
+                    Nodes of the pool's own, kept by the controller's node
+                    provisioner, labelled and tainted cloop.io/customer and
+                    cloop.io/pool, which only this pool's runners tolerate and
+                    select.
+                  required:
+                    - maxNodes
+                  x-kubernetes-validations:
+                    - rule: "!has(self.minNodes) || self.minNodes <= self.maxNodes"
+                      message: dedicatedNodes.minNodes must not exceed maxNodes
+                  properties:
+                    vmSize:
+                      type: string
+                      description: The nodes' VM size, such as Standard_D4s_v5.
+                      maxLength: 64
+                      pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$'
+                    minNodes:
+                      type: integer
+                      description: Nodes kept however idle the pool is.
+                      minimum: 0
+                      maximum: 1000
+                    maxNodes:
+                      type: integer
+                      description: The most nodes the pool has.
+                      minimum: 1
+                      maximum: 1000
+                    runnersPerNode:
+                      type: integer
+                      description: How many runners one node takes; 1 by default.
+                      default: 1
+                      minimum: 1
+                      maximum: 250
+                    scaleDownDelay:
+                      type: string
+                      description: How long a node must hold no runner before it is removed.
+                      default: 10m
+                      maxLength: 32
+                      x-kubernetes-validations:
+                        - rule: "self.matches('^([0-9]+(\\\\.[0-9]+)?(ns|us|ms|s|m|h))+$') && duration(self) >= duration('0s') && duration(self) <= duration('24h')"
+                          message: dedicatedNodes.scaleDownDelay must be a duration between 0s and 24h, such as 10m
+                    zones:
+                      type: array
+                      description: The availability zones the nodes are spread over.
+                      maxItems: 8
+                      x-kubernetes-list-type: set
+                      items:
+                        type: string
+                        maxLength: 32
+                        pattern: '^[A-Za-z0-9][-A-Za-z0-9]{0,31}$'
             status:
               type: object
               properties:
@@ -447,6 +516,24 @@ spec:
                     bytesCapacity:
                       type: integer
                       format: int64
+                customer:
+                  type: string
+                nodes:
+                  type: object
+                  description: The pool's dedicated nodes.
+                  properties:
+                    provisioner:
+                      type: string
+                    nodePool:
+                      type: string
+                    desired:
+                      type: integer
+                    nodes:
+                      type: integer
+                    ready:
+                      type: integer
+                    provisioningState:
+                      type: string
                 conditions:
                   type: array
                   x-kubernetes-list-type: map

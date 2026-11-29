@@ -44,7 +44,12 @@ const (
 	hubRunnersPath = "/api/pool-controller/runners"
 	hubRetirePath  = "/api/pool-controller/runners/retire"
 	hubStatusPath  = "/api/pool-controller/status"
+	hubNodesPath   = "/api/pool-controller/nodes"
 )
+
+// hubPoolRevokedCode is the hub's code for a credential whose pool was
+// revoked (Task 20525), as opposed to a credential refused on its own.
+const hubPoolRevokedCode = "executor_pool_revoked"
 
 // Feed timing.
 var (
@@ -63,6 +68,9 @@ var (
 	// request gets beyond its wait: a hub that holds a connection without
 	// answering must not hold a reconcile worker with it.
 	hubCallTimeout = 30 * time.Second
+	// refusedFeedDelay is the least a feed waits after the hub refused its
+	// credential.
+	refusedFeedDelay = 15 * time.Second
 )
 
 // hubConfig is what a pool's hub connection is made from. Two configs that
@@ -91,6 +99,9 @@ type HubError struct {
 	Status  int
 	Code    string
 	Message string
+	// PoolID names the pool a refusal is about, when the hub says: the
+	// revoked pool of an executor_pool_revoked refusal (Task 20525).
+	PoolID string
 }
 
 func (e *HubError) Error() string {
@@ -110,6 +121,14 @@ func (e *HubError) Unauthorized() bool { return e.Status == http.StatusUnauthori
 
 // AtCapacity reports whether the hub refused runners past max_runners.
 func (e *HubError) AtCapacity() bool { return e.Status == http.StatusConflict }
+
+// PoolRevoked reports whether the hub said the pool itself was revoked
+// (Task 20525): the credential is genuine and its pool is gone for good, so
+// the pool's dedicated nodes go too. A credential refused for anything else —
+// rotated, unknown — says nothing of the pool. Which pool is in PoolID.
+func (e *HubError) PoolRevoked() bool {
+	return e.Status == http.StatusUnauthorized && e.Code == hubPoolRevokedCode
+}
 
 // hubClient talks to one hub for one pool.
 type hubClient struct {
@@ -218,11 +237,12 @@ func (h *hubClient) do(ctx context.Context, method, path string, query url.Value
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		he := &HubError{Status: resp.StatusCode}
 		var e struct {
-			Error string `json:"error"`
-			Code  string `json:"code"`
+			Error  string `json:"error"`
+			Code   string `json:"code"`
+			PoolID string `json:"pool_id"`
 		}
 		if json.Unmarshal(raw, &e) == nil {
-			he.Code, he.Message = e.Code, e.Error
+			he.Code, he.Message, he.PoolID = e.Code, e.Error, strings.TrimSpace(e.PoolID)
 		} else {
 			he.Message = firstLine(string(raw))
 		}
@@ -283,14 +303,20 @@ type RunnerConfig = executorpool.RunnerConfig
 // MintRunners asks for n runner configurations. holds, when not empty, is
 // what each runner's storage holds (Task 20484): "" for nothing, or a tenant
 // whose runs alone the hub may hand the runner. A hub older than runner
-// storage ignores it; the caller checks each configuration's echo.
-func (h *hubClient) MintRunners(ctx context.Context, n int, holds []string) ([]RunnerConfig, error) {
+// storage ignores it; the caller checks each configuration's echo. customer,
+// when not nil, is the customer the runners were placed for on dedicated
+// nodes (Task 20525): the hub mints them only while the pool is that
+// customer's.
+func (h *hubClient) MintRunners(ctx context.Context, n int, holds []string, customer *string) ([]RunnerConfig, error) {
 	ctx, cancel := context.WithTimeout(ctx, hubCallTimeout)
 	defer cancel()
 	var out struct {
 		Runners []RunnerConfig `json:"runners"`
 	}
 	body := map[string]any{"count": n}
+	if customer != nil {
+		body["customer"] = *customer
+	}
 	for _, t := range holds {
 		if t != "" {
 			body["holds"] = holds
@@ -339,6 +365,13 @@ func (h *hubClient) ReportStatus(ctx context.Context, healthy bool, reason, mess
 		body["storage"] = storage
 	}
 	return h.do(ctx, http.MethodPost, hubStatusPath, nil, body, nil)
+}
+
+// ReportNodes tells the hub about the pool's dedicated nodes (Task 20525).
+func (h *hubClient) ReportNodes(ctx context.Context, rep executorpool.NodeReport) error {
+	ctx, cancel := context.WithTimeout(ctx, hubCallTimeout)
+	defer cancel()
+	return h.do(ctx, http.MethodPost, hubNodesPath, nil, rep, nil)
 }
 
 // ── the feed ───────────────────────────────────────────────────────────────
@@ -402,7 +435,7 @@ func (f *feed) run(ctx context.Context, changed func(), logf func(string, ...any
 			if errors.As(err, &he) && he.Unauthorized() {
 				// A refused credential is not fixed by asking again soon: it
 				// waits for the Secret to change, which the next attempt reads.
-				delay = max(delay, 15*time.Second)
+				delay = max(delay, refusedFeedDelay)
 			}
 			if !sleep(ctx, delay) {
 				return

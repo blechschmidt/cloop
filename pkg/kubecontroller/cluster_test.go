@@ -163,7 +163,7 @@ func TestAgainstARealAPIServer(t *testing.T) {
 	api := &kubeAPI{c: mustRealClient(t, rc)}
 	pool := &ExecutorPool{Metadata: ObjectMeta{Name: "probe", Namespace: ns, UID: "00000000-0000-0000-0000-000000000000"},
 		Spec: validSpec()}
-	pod := buildRunnerPod(pool, "probe-admitted", "registry.k8s.io/pause:3.9", nil)
+	pod := buildRunnerPod(pool, "probe-admitted", "registry.k8s.io/pause:3.9", nil, placement{})
 	pod.Metadata.OwnerReferences = nil
 	admitted, err := api.createPod(context.Background(), pod)
 	if err != nil {
@@ -214,7 +214,7 @@ func TestAgainstARealAPIServer(t *testing.T) {
 		t.Fatalf("release: %v %v", err, released)
 	}
 	storagePod := buildRunnerPod(pool, "probe-storage", "registry.k8s.io/pause:3.9",
-		&runnerStorage{claim: claim.Metadata.Name, wipe: true, p: p})
+		&runnerStorage{claim: claim.Metadata.Name, wipe: true, p: p}, placement{})
 	storagePod.Metadata.OwnerReferences = nil
 	admittedStorage, err := api.createPod(context.Background(), storagePod)
 	if err != nil {

@@ -36,6 +36,9 @@ func fastTimings(t *testing.T) {
 		// Runner volumes (Task 20484).
 		{&claimGrace, 500 * time.Millisecond}, {&storagePendingTimeout, 400 * time.Millisecond},
 		{&storageRetryAfter, time.Minute}, {&storageReportRefresh, time.Minute},
+		// Dedicated nodes (Task 20525).
+		{&refusedFeedDelay, 200 * time.Millisecond}, {&nodeGroupPoll, 200 * time.Millisecond},
+		{&nodeReportRetry, 200 * time.Millisecond},
 	}
 	for i := range saved {
 		old := *saved[i].p

@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -935,7 +936,164 @@ func TestHelmChartRefusesWhatItShould(t *testing.T) {
 			pool("pool.credential.existingSecret=c", "pool.scaleDownDelay=soon")},
 		{"fewer volumes than runners", "fewer than pool.maxRunners",
 			pool("pool.credential.existingSecret=c", "pool.persistence.enabled=true", "pool.persistence.maxClaims=2")},
+		// Customer-dedicated nodes (Task 20525).
+		{"an unknown node provisioner", "dedicatedNodes.provisioner must be aks, static or empty",
+			[]string{"dedicatedNodes.provisioner=gke"}},
+		{"AKS without a subscription", "dedicatedNodes.aks.subscriptionId",
+			[]string{"dedicatedNodes.provisioner=aks", "dedicatedNodes.aks.resourceGroup=rg", "dedicatedNodes.aks.clusterName=c"}},
+		{"AKS with a path for a resource group", "dedicatedNodes.aks.resourceGroup",
+			[]string{"dedicatedNodes.provisioner=aks", "dedicatedNodes.aks.subscriptionId=00000000-1111-2222-3333-444444444444",
+				"dedicatedNodes.aks.resourceGroup=rg/../x", "dedicatedNodes.aks.clusterName=c"}},
+		{"AKS with a secret to authenticate with", "dedicatedNodes.azure.auth",
+			[]string{"dedicatedNodes.provisioner=aks", "dedicatedNodes.aks.subscriptionId=00000000-1111-2222-3333-444444444444",
+				"dedicatedNodes.aks.resourceGroup=rg", "dedicatedNodes.aks.clusterName=c", "dedicatedNodes.azure.auth=client-secret"}},
+		{"dedicated nodes with no provisioner", "dedicatedNodes.provisioner is empty",
+			pool("pool.credential.existingSecret=c", "pool.dedicatedNodes.maxNodes=2")},
+		{"dedicated nodes with no maximum", "pool.dedicatedNodes.maxNodes 0",
+			pool("pool.credential.existingSecret=c", "dedicatedNodes.provisioner=static", "pool.dedicatedNodes.minNodes=1")},
+		{"an AKS pool with no VM size", "pool.dedicatedNodes.vmSize is empty",
+			pool("pool.credential.existingSecret=c", "dedicatedNodes.provisioner=aks",
+				"dedicatedNodes.aks.subscriptionId=00000000-1111-2222-3333-444444444444", "dedicatedNodes.aks.resourceGroup=rg",
+				"dedicatedNodes.aks.clusterName=c", "pool.dedicatedNodes.maxNodes=2")},
+		{"a customer that is not an id", "pool.customer",
+			pool("pool.credential.existingSecret=c", "pool.customer=acme")},
+		{"the node's own managed identity", "dedicatedNodes.azure.clientId is empty",
+			[]string{"dedicatedNodes.provisioner=aks", "dedicatedNodes.aks.subscriptionId=00000000-1111-2222-3333-444444444444",
+				"dedicatedNodes.aks.resourceGroup=rg", "dedicatedNodes.aks.clusterName=c", "dedicatedNodes.azure.auth=managed-identity"}},
+		{"a managed identity runners can reach", "networkPolicy.enabled is false",
+			[]string{"dedicatedNodes.provisioner=aks", "dedicatedNodes.aks.subscriptionId=00000000-1111-2222-3333-444444444444",
+				"dedicatedNodes.aks.resourceGroup=rg", "dedicatedNodes.aks.clusterName=c", "dedicatedNodes.azure.auth=managed-identity",
+				"dedicatedNodes.azure.clientId=x"}},
 	} {
 		refuses(t, helm, tc.what, tc.reason, tc.set...)
+	}
+}
+
+// aksValues installs the aks node provisioner.
+var aksValues = []string{"dedicatedNodes.provisioner=aks",
+	"dedicatedNodes.aks.subscriptionId=00000000-1111-2222-3333-444444444444",
+	"dedicatedNodes.aks.resourceGroup=rg-aks", "dedicatedNodes.aks.clusterName=prod",
+	"dedicatedNodes.azure.clientId=cccccccc-0000-0000-0000-000000000001"}
+
+// TestHelmChartReadsNodesOnlyWithANodeProvisioner (Task 20525): with a node
+// provisioner the chart adds exactly RequiredClusterRules — read on nodes —
+// bound to the controller's account alone, and the Role stays RequiredRules;
+// without one it renders nothing cluster-wide (the Role test above checks).
+func TestHelmChartReadsNodesOnlyWithANodeProvisioner(t *testing.T) {
+	helm := helmBinary(t)
+	want := grants{}
+	for _, r := range RequiredClusterRules() {
+		for _, g := range r.APIGroups {
+			for _, res := range r.Resources {
+				want.add(g, res, r.Verbs...)
+			}
+		}
+	}
+	for name, set := range map[string][]string{
+		"static": {"dedicatedNodes.provisioner=static"},
+		"aks":    aksValues,
+	} {
+		t.Run(name, func(t *testing.T) {
+			objs := renderChart(t, helm, set...)
+			cr, crb := only(t, objs, "ClusterRole"), only(t, objs, "ClusterRoleBinding")
+			got := roleGrants(t, cr)
+			if !reflect.DeepEqual(got.keys(), want.keys()) {
+				t.Fatalf("the ClusterRole grants on %v, want %v", got.keys(), want.keys())
+			}
+			for _, key := range want.keys() {
+				if !reflect.DeepEqual(sortedVerbs(got[key]), sortedVerbs(want[key])) {
+					t.Errorf("the ClusterRole grants %v on %s, want %v", sortedVerbs(got[key]), key, sortedVerbs(want[key]))
+				}
+			}
+			if !strings.Contains(cr.name(), chartNamespace) {
+				t.Errorf("the ClusterRole %q does not carry the release namespace: two releases would share it", cr.name())
+			}
+			if crb.str("roleRef", "kind") != "ClusterRole" || crb.str("roleRef", "name") != cr.name() {
+				t.Errorf("the binding refers to %s %s", crb.str("roleRef", "kind"), crb.str("roleRef", "name"))
+			}
+			controllerSA := only(t, objs, "Deployment").str("spec", "template", "spec", "serviceAccountName")
+			subjects, _ := crb.get("subjects").([]any)
+			if len(subjects) != 1 {
+				t.Fatalf("the ClusterRoleBinding has %d subjects", len(subjects))
+			}
+			if s := chartObject(subjects[0].(map[string]any)); s.str("name") != controllerSA || s.str("namespace") != chartNamespace {
+				t.Errorf("the ClusterRoleBinding binds %v, want the controller's account", s)
+			}
+			// The Role is what it always is.
+			role := roleGrants(t, only(t, objs, "Role"))
+			req := requiredGrants(true)
+			if !reflect.DeepEqual(role.keys(), req.keys()) {
+				t.Errorf("with a provisioner the Role grants on %v, want %v", role.keys(), req.keys())
+			}
+		})
+	}
+	if n := len(objectsOf(renderChart(t, helm, "dedicatedNodes.provisioner=static", "rbac.create=false"), "ClusterRole")); n != 0 {
+		t.Errorf("rbac.create=false still rendered %d ClusterRole(s)", n)
+	}
+}
+
+// TestHelmChartWiresWorkloadIdentityForTheAKSProvisioner: the controller's
+// Pods carry the workload identity label and its account the client ID, for
+// the aks provisioner with workload identity — and nothing of it otherwise.
+func TestHelmChartWiresWorkloadIdentityForTheAKSProvisioner(t *testing.T) {
+	helm := helmBinary(t)
+	sa := func(objs []chartObject) chartObject {
+		for _, o := range objectsOf(objs, "ServiceAccount") {
+			if !strings.HasSuffix(o.name(), "-runner") {
+				return o
+			}
+		}
+		t.Fatal("no controller ServiceAccount")
+		return nil
+	}
+	objs := renderChart(t, helm, aksValues...)
+	dep := only(t, objs, "Deployment")
+	if v := dep.str("spec", "template", "metadata", "labels", "azure.workload.identity/use"); v != "true" {
+		t.Errorf("the controller's Pods are labelled azure.workload.identity/use=%q", v)
+	}
+	if v := sa(objs).str("metadata", "annotations", "azure.workload.identity/client-id"); v != "cccccccc-0000-0000-0000-000000000001" {
+		t.Errorf("the controller's account names client ID %q", v)
+	}
+	args := strings.Join(stringList(container(t, chartObject(dep.get("spec", "template", "spec").(map[string]any))).get("args")), " ")
+	for _, want := range []string{"--node-provisioner=aks", "--aks-subscription-id=00000000-1111-2222-3333-444444444444",
+		"--aks-resource-group=rg-aks", "--aks-cluster=prod", "--azure-auth=workload-identity"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the controller's args %q lack %s", args, want)
+		}
+	}
+	for name, set := range map[string][]string{
+		"managed identity": append(append([]string(nil), aksValues...), "dedicatedNodes.azure.auth=managed-identity",
+			"networkPolicy.enabled=true", "networkPolicy.hub.cidrs[0]=10.0.0.0/8"),
+		"static": {"dedicatedNodes.provisioner=static", "dedicatedNodes.azure.clientId=x"},
+		"none":   nil,
+	} {
+		objs := renderChart(t, helm, set...)
+		if v := only(t, objs, "Deployment").get("spec", "template", "metadata", "labels", "azure.workload.identity/use"); v != nil {
+			t.Errorf("%s: the Pods carry the workload identity label", name)
+		}
+		if v := sa(objs).get("metadata", "annotations", "azure.workload.identity/client-id"); v != nil {
+			t.Errorf("%s: the account carries a workload identity client ID", name)
+		}
+	}
+}
+
+// TestHelmChartRendersADedicatedPool: the pool's customer and node pool as
+// given, a spec the controller accepts.
+func TestHelmChartRendersADedicatedPool(t *testing.T) {
+	helm := helmBinary(t)
+	objs := renderChart(t, helm, append(append([]string(nil), aksValues...), "pool.create=true",
+		"pool.hubURL=https://hub.example.com", "pool.credential.existingSecret=c",
+		"pool.customer=cus_aaaaaaaaaaaaaaaaaaaaaaaa", "pool.dedicatedNodes.vmSize=Standard_D4s_v5",
+		"pool.dedicatedNodes.minNodes=0", "pool.dedicatedNodes.maxNodes=3", "pool.dedicatedNodes.runnersPerNode=2",
+		"pool.dedicatedNodes.scaleDownDelay=15m", "pool.dedicatedNodes.zones[0]=1", "pool.dedicatedNodes.zones[1]=2")...)
+	var ep ExecutorPool
+	only(t, objs, "ExecutorPool").into(t, &ep)
+	d := ep.Spec.DedicatedNodes
+	if ep.Spec.Customer != "cus_aaaaaaaaaaaaaaaaaaaaaaaa" || d == nil || d.VMSize != "Standard_D4s_v5" || d.MinNodes != 0 ||
+		d.MaxNodes != 3 || d.RunnersPerNode != 2 || d.ScaleDownDelay != "15m" || strings.Join(d.Zones, ",") != "1,2" {
+		t.Fatalf("the pool rendered as customer %q, nodes %+v", ep.Spec.Customer, d)
+	}
+	if problems := ep.Spec.Normalize().Validate(); len(problems) != 0 {
+		t.Fatalf("the controller would refuse the rendered pool: %v", problems)
 	}
 }

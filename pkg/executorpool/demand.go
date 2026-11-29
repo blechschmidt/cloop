@@ -60,6 +60,10 @@ type Access interface {
 	// key, "" for nobody) may read projectPath now (Task 20484): whether the
 	// run may be handed its project's kept workspace. An error is "no".
 	StarterMayRead(starter, projectPath string) (bool, error)
+	// Customer returns the customer that owns projectPath now — a
+	// feature's is its project's — "" for none (Task 20525). An error means
+	// the hub cannot say, which decides nothing.
+	Customer(projectPath string) (string, error)
 }
 
 // Verdict is whether a queued run is visible to a pool.
@@ -93,6 +97,21 @@ func Visible(pool Pool, entry statedb.PoolQueueRow, audienceFP string, access Ac
 	}
 	if got != pool.Binding() {
 		return Verdict{Reason: "the project is no longer bound to executor pool " + pool.Name, Final: true}
+	}
+	if pool.CustomerID != "" {
+		// A customer's pool runs that customer's projects alone (Task 20522's
+		// rule, statedb.BindingAllowed), and its runners stand on that
+		// customer's dedicated nodes (Task 20525): a run whose project
+		// belongs to anybody else — reassigned after it was queued, say — is
+		// never counted, described or handed to them.
+		pc, err := access.Customer(entry.ProjectPath)
+		if err != nil {
+			return Verdict{Reason: "the hub cannot read which customer the project belongs to: " + err.Error()}
+		}
+		if !statedb.BindingAllowed(pc, pool.CustomerID) {
+			return Verdict{Reason: "executor pool " + pool.Name + " belongs to a customer this project does not belong to, " +
+				"so its runners may not run it", Final: true}
+		}
 	}
 	if entry.AudienceFP != audienceFP {
 		return Verdict{Reason: "executor pool " + pool.Name + "'s access list changed after the run was queued; " +
@@ -281,6 +300,13 @@ type Snapshot struct {
 	// anything, and find a runner it minted and never started. Only the
 	// pool's own runners, which its controller minted.
 	RunnerStates []RunnerState `json:"runner_states"`
+	// Owner says whose the pool is (Task 20525): the customer that owns it,
+	// "" for none, and the hub's own ID. A controller that keeps dedicated
+	// nodes labels, taints and tags them with these, and acts on the hub's
+	// word alone: never on a customer an ExecutorPool object names. Nil from
+	// a hub older than dedicated nodes, which such a controller provisions
+	// none for.
+	Owner *PoolOwner `json:"owner,omitempty"`
 	// QueuedProjects splits Demand by project (Task 20484), the project with
 	// the oldest waiting run first: what a controller that keeps runner
 	// storage reads to give a project back the volume that already holds its
@@ -336,8 +362,9 @@ type RunnerState struct {
 // count; see Visible. The verdicts for every open entry come back too, keyed
 // by queue ID, for the caller that acts on them.
 func ComputeSnapshot(pool Pool, runners []statedb.ExecutorPoolRunnerRow, queue []statedb.PoolQueueRow,
-	audienceFP string, access Access, now time.Time) (Snapshot, map[string]Verdict) {
-	snap := Snapshot{PoolID: pool.ID, Name: pool.Name, Revoked: pool.Revoked(), MaxRunners: pool.MaxRunners, At: now.UTC()}
+	audienceFP, hubID string, access Access, now time.Time) (Snapshot, map[string]Verdict) {
+	snap := Snapshot{PoolID: pool.ID, Name: pool.Name, Revoked: pool.Revoked(), MaxRunners: pool.MaxRunners, At: now.UTC(),
+		Owner: &PoolOwner{Customer: pool.CustomerID, Hub: hubID}}
 	verdicts := map[string]Verdict{}
 	snap.QueuedProjects = []ProjectDemand{}
 	byTenant := map[string]int{}
@@ -415,8 +442,12 @@ func (s Snapshot) revision(pool Pool) string {
 	for _, d := range s.QueuedProjects {
 		states.WriteString(d.Tenant + "+" + fmt.Sprint(d.Queued) + ";")
 	}
-	key := fmt.Sprintf("%s|%t|%t|%d|%d|%d|%d|%d|%d|%d|%s|%s", s.PoolID, s.Revoked, s.Cordoned, s.MaxRunners, s.Demand,
-		s.Waiting, s.Busy, s.Idle, s.Pending, s.Wanted, spec, states.String())
+	owner := ""
+	if s.Owner != nil {
+		owner = s.Owner.Customer + "@" + s.Owner.Hub
+	}
+	key := fmt.Sprintf("%s|%t|%t|%d|%d|%d|%d|%d|%d|%d|%s|%s|%s", s.PoolID, s.Revoked, s.Cordoned, s.MaxRunners, s.Demand,
+		s.Waiting, s.Busy, s.Idle, s.Pending, s.Wanted, spec, states.String(), owner)
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:8])
 }

@@ -566,6 +566,22 @@ func (d *DB) AssignCustomer(kind, id, customerID, by string, at time.Time, audit
 		if prev == customerID {
 			return nil, nil
 		}
+		if kind == CustomerResourcePool {
+			// A pool's runners were minted, and placed, for the customer that
+			// owned it then (Task 20525): on that customer's dedicated nodes,
+			// or on shared ones when no customer owned it. One moved while any
+			// is live would hand the new owner's runs to runners placed for
+			// somebody else — on another customer's nodes, or on nodes every
+			// customer's runs share.
+			live, err := countLivePoolRunners(tx, id, at)
+			if err != nil {
+				return nil, err
+			}
+			if live > 0 {
+				return nil, fmt.Errorf("%w: executor pool %s has %d live runner(s); cordon it (cloop executor pool "+
+					"cordon %s) and move it once they are gone", ErrExecutorPoolHasRunners, id, live, id)
+			}
+		}
 		conflicts, err := assignmentConflictsTx(tx, kind, id, customerID)
 		if err != nil {
 			return nil, err

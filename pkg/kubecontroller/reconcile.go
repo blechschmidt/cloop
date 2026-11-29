@@ -125,6 +125,10 @@ type passState struct {
 	busy     int
 	queued   int
 	storage  *StorageStatus
+	// nodes and customer are what the status says of dedicated nodes (Task
+	// 20525): carried over from the last pass until this one knows better.
+	nodes    *NodesStatus
+	customer string
 }
 
 func (s *passState) degrade(reason, msg string) {
@@ -162,7 +166,7 @@ func (c *Controller) reconcile(ctx context.Context, key string) (result, error) 
 	}
 	pool.Spec = pool.Spec.Normalize()
 	now := c.now()
-	st := &passState{}
+	st := &passState{nodes: pool.Status.Nodes, customer: pool.Status.Customer}
 
 	views, created, deleted := c.runnersOf(pool, now)
 	// Runner volumes first (storage.go): a finished runner's claim is
@@ -196,6 +200,9 @@ func (c *Controller) reconcile(ctx context.Context, key string) (result, error) 
 		if feeds != nil {
 			feeds.stop(key)
 		}
+		// Its dedicated nodes take no runner until the spec is fixed: the ones
+		// that idle are let go (Task 20525).
+		c.shrinkInvalid(ctx, pool, live, &res, now)
 		st.invalid = problems
 		c.events.record(ctx, pool, EventWarning, ReasonInvalidSpec, "the spec is invalid: "+strings.Join(problems, "; "))
 		st.runners = len(live) + len(created)
@@ -232,6 +239,14 @@ func (c *Controller) reconcile(ctx context.Context, key string) (result, error) 
 		var he *HubError
 		var ce *credentialError
 		switch {
+		case errors.As(fs.Err, &he) && he.PoolRevoked():
+			// The pool itself is gone (Task 20525): its dedicated nodes go
+			// with it, now — if the revoked pool is the one this object
+			// served, and not one whose credential was put in its Secret.
+			reason = ReasonPoolRevoked
+			if he.PoolID != "" && he.PoolID == pool.Status.PoolID {
+				c.tearDownRevoked(ctx, pool, st, &res)
+			}
 		case errors.As(fs.Err, &he) && he.Unauthorized():
 			reason = ReasonHubRefused
 		case errors.As(fs.Err, &ce):
@@ -342,6 +357,10 @@ func (c *Controller) reconcile(ctx context.Context, key string) (result, error) 
 		}
 	}
 
+	// Dedicated nodes (dedicated.go): where the runners go, and how many the
+	// pool's nodes have room for.
+	nodes := c.planNodes(ctx, pool, f, snap, fresh, plan.desired, len(plan.start) > 0, live, created, st, now, &res)
+
 	started := 0
 	storageBlocked, blockedMsg := false, ""
 	switch {
@@ -357,7 +376,19 @@ func (c *Controller) reconcile(ctx context.Context, key string) (result, error) 
 			}
 			n = max(0, snap.Spare)
 		}
+		switch {
+		case nodes.block:
+			n = 0
+		case nodes.capacity >= 0 && n > nodes.capacity:
+			// The rest wait for their nodes, which the provisioner was asked
+			// for; a node becoming ready queues the pool again.
+			n = nodes.capacity
+			res.sooner(requeueWhileStarting)
+		}
 		starts := make([]startPlan, n)
+		for i := range starts {
+			starts[i].place = nodes.place
+		}
 		if persist.On() && n > 0 {
 			queued := map[string]bool{}
 			for _, d := range snap.QueuedProjects {
@@ -425,6 +456,11 @@ func (c *Controller) reconcile(ctx context.Context, key string) (result, error) 
 		res.sooner(c.reportStorage(ctx, key, f, reason, msg, storageUsage(st.storage), now))
 		if reason != "" {
 			res.sooner(storageReportRefresh)
+		}
+		if snap != nil && snap.PoolID != "" && c.duplicateOf(pool, snap) == "" {
+			// What became of the pool's dedicated nodes, for the hub's record
+			// of whose they were and for how long (nodes.go).
+			res.sooner(c.reportNodes(ctx, f, snap.PoolID, pool.Spec.DedicatedNodes != nil || st.nodes != nil, now))
 		}
 	}
 	return res, c.writeStatus(ctx, cached, pool, st, &fs, now)
@@ -740,9 +776,11 @@ func (c *Controller) duplicateOf(pool *ExecutorPool, snap *executorpool.Snapshot
 	return ""
 }
 
-// startPlan is one runner to start: its volume, when the pool keeps them.
+// startPlan is one runner to start: its volume, when the pool keeps them,
+// and the nodes it may land on.
 type startPlan struct {
-	vol *volumePlan
+	vol   *volumePlan
+	place placement
 }
 
 // startRunners starts a runner for each plan: Pods first — each claiming its
@@ -776,7 +814,13 @@ func (c *Controller) startRunners(ctx context.Context, pool *ExecutorPool, f *fe
 		c.events.record(ctx, pool, EventWarning, ReasonPodRefused, podErr.Error())
 		return 0, podErr
 	}
-	configs, err := f.client.MintRunners(ctx, len(pods), holds)
+	// Runners placed on a customer's dedicated nodes are minted only while
+	// the pool is still that customer's (Task 20525).
+	var customer *string
+	if len(plans) > 0 && plans[0].place.dedicated {
+		customer = &plans[0].place.customer
+	}
+	configs, err := f.client.MintRunners(ctx, len(pods), holds, customer)
 	if err != nil {
 		for _, p := range pods {
 			c.deleteRunner(ctx, pool, &runnerView{pod: p}, now)
@@ -836,7 +880,7 @@ var errClaimRaced = errors.New("the volume was claimed by someone else first")
 func (c *Controller) createRunner(ctx context.Context, pool *ExecutorPool, image string, persist *Persistence,
 	hubPool string, plan startPlan, now time.Time) (*Pod, string, error) {
 	if plan.vol == nil {
-		p, err := c.createRunnerPod(ctx, pool, image)
+		p, err := c.createRunnerPod(ctx, pool, image, plan.place)
 		return p, "", err
 	}
 	name, err := runnerPodName(pool)
@@ -854,7 +898,7 @@ func (c *Controller) createRunner(ctx context.Context, pool *ExecutorPool, image
 	st := &runnerStorage{claim: claimed.Metadata.Name, holds: plan.vol.holds, wipe: plan.vol.wipe, p: persist}
 	cctx, cancel := context.WithTimeout(ctx, claimCreateTimeout)
 	defer cancel()
-	p, err := c.api.createPod(cctx, buildRunnerPod(pool, name, image, st))
+	p, err := c.api.createPod(cctx, buildRunnerPod(pool, name, image, st, plan.place))
 	if err != nil {
 		if kubernetes.IsConflict(err) || kubernetes.IsForbidden(err) || kubernetes.IsInvalid(err) {
 			// Refused outright: no Pod mounts the volume.
@@ -868,13 +912,13 @@ func (c *Controller) createRunner(ctx context.Context, pool *ExecutorPool, image
 }
 
 // createRunnerPod creates one runner Pod, with no volume, under a fresh name.
-func (c *Controller) createRunnerPod(ctx context.Context, pool *ExecutorPool, image string) (*Pod, error) {
+func (c *Controller) createRunnerPod(ctx context.Context, pool *ExecutorPool, image string, pl placement) (*Pod, error) {
 	for attempt := 0; ; attempt++ {
 		name, err := runnerPodName(pool)
 		if err != nil {
 			return nil, err
 		}
-		p, err := c.api.createPod(ctx, buildRunnerPod(pool, name, image, nil))
+		p, err := c.api.createPod(ctx, buildRunnerPod(pool, name, image, nil, pl))
 		if kubernetes.IsConflict(err) && attempt < 3 {
 			continue
 		}
@@ -1008,6 +1052,7 @@ func (c *Controller) writeStatus(ctx context.Context, cached, pool *ExecutorPool
 	next.PendingRunners, next.IdleRunners, next.BusyRunners = st.pending, st.idle, st.busy
 	next.QueuedRuns = st.queued
 	next.Storage = st.storage
+	next.Nodes, next.Customer = st.nodes, st.customer
 	if fs != nil && fs.Have {
 		next.PoolID, next.PoolName = fs.Msg.Snapshot.PoolID, fs.Msg.Snapshot.Name
 		next.LastHubContact = fs.At.UTC().Truncate(time.Minute).Format(time.RFC3339)

@@ -44,8 +44,27 @@ func RequiredRules() []Rule {
 	}
 }
 
+// RequiredClusterRules are the cluster-wide rules a controller with a node
+// provisioner needs as well (Task 20525): it reads the nodes labelled
+// cloop.io/pool — Kubernetes cannot scope a list to a label, so the rule
+// reads every node, which holds names, labels, capacity and addresses — and
+// never writes one: AKS labels and taints an agent pool's nodes itself, and
+// an operator labels a static pool's. A controller without one needs nothing
+// cluster-wide.
+func RequiredClusterRules() []Rule {
+	return []Rule{
+		{APIGroups: []string{""}, Resources: []string{"nodes"}, Verbs: []string{"list", "watch"}},
+	}
+}
+
 // RulesYAML renders RequiredRules as the rules: list of a Role.
-func RulesYAML() string {
+func RulesYAML() string { return rulesYAML(RequiredRules()) }
+
+// ClusterRulesYAML renders RequiredClusterRules as the rules: list of a
+// ClusterRole.
+func ClusterRulesYAML() string { return rulesYAML(RequiredClusterRules()) }
+
+func rulesYAML(rules []Rule) string {
 	var b strings.Builder
 	b.WriteString("rules:\n")
 	quote := func(xs []string) string {
@@ -55,7 +74,7 @@ func RulesYAML() string {
 		}
 		return "[" + strings.Join(q, ", ") + "]"
 	}
-	for _, r := range RequiredRules() {
+	for _, r := range rules {
 		b.WriteString("  - apiGroups: " + quote(r.APIGroups) + "\n")
 		b.WriteString("    resources: " + quote(r.Resources) + "\n")
 		b.WriteString("    verbs: " + quote(r.Verbs) + "\n")

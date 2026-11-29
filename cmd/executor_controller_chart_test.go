@@ -85,6 +85,18 @@ func TestTheControllerChartPassesFlagsTheCommandAccepts(t *testing.T) {
 		{"pinned images and required provenance", []string{"requireDigest=true",
 			"image.digest=sha256:" + strings.Repeat("3", 64), "controller.imageProvenance=required",
 			"controller.resync=90s", "controller.workers=4", "controller.healthPort=9090"}},
+		// Customer-dedicated nodes (Task 20525).
+		{"static dedicated nodes", []string{"dedicatedNodes.provisioner=static"}},
+		{"AKS agent pools with workload identity", []string{"dedicatedNodes.provisioner=aks",
+			"dedicatedNodes.aks.subscriptionId=00000000-1111-2222-3333-444444444444",
+			"dedicatedNodes.aks.resourceGroup=rg-aks", "dedicatedNodes.aks.clusterName=prod",
+			"dedicatedNodes.aks.osSKU=AzureLinux", "dedicatedNodes.azure.clientId=cccccccc-0000-0000-0000-000000000001",
+			"dedicatedNodes.azure.tenantId=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}},
+		{"AKS agent pools with a user-assigned managed identity", []string{"dedicatedNodes.provisioner=aks",
+			"dedicatedNodes.aks.subscriptionId=00000000-1111-2222-3333-444444444444",
+			"dedicatedNodes.aks.resourceGroup=rg-aks", "dedicatedNodes.aks.clusterName=prod",
+			"dedicatedNodes.azure.auth=managed-identity", "dedicatedNodes.azure.clientId=cccccccc-0000-0000-0000-000000000002",
+			"networkPolicy.enabled=true", "networkPolicy.hub.cidrs[0]=10.0.0.0/8"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := []string{"template", "ctl", chart, "--namespace", "runners",
@@ -170,6 +182,23 @@ func TestTheControllerChartPassesFlagsTheCommandAccepts(t *testing.T) {
 			digest, _ := fs.GetBool("require-image-digest")
 			if want := strings.Contains(strings.Join(tc.set, " "), "requireDigest=true"); digest != want {
 				t.Errorf("--require-image-digest=%v with requireDigest=%v", digest, want)
+			}
+			// The node provisioner the flags ask for is one the command can
+			// build: in a Pod, the workload identity webhook supplies the
+			// token file.
+			t.Setenv("AZURE_FEDERATED_TOKEN_FILE", filepath.Join(t.TempDir(), "token"))
+			np, err := controllerNodeProvisioner(fs)
+			want := ""
+			for _, s := range tc.set {
+				if v, ok := strings.CutPrefix(s, "dedicatedNodes.provisioner="); ok {
+					want = v
+				}
+			}
+			switch {
+			case err != nil:
+				t.Errorf("the chart's node provisioner flags are refused: %v", err)
+			case want == "" && np != nil, want != "" && (np == nil || np.Name() != want):
+				t.Errorf("the chart asks for provisioner %q and the command builds %v", want, np)
 			}
 		})
 	}

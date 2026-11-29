@@ -416,6 +416,17 @@ func runExecutorPoolShow(cmd *cobra.Command, args []string) error {
 	if d.Owner != "" {
 		fmt.Fprintf(out, "  owner:        %s\n", d.Owner)
 	}
+	if d.CustomerID != "" {
+		// The ExecutorPool states its customer too (Task 20525): the
+		// controller compares the two, and places by the hub's.
+		fmt.Fprintf(out, "  customer:     %s\n", d.CustomerID)
+		if list, err := c.ExecutorPools(ctx); err == nil {
+			plan := kubecontroller.InstallPlan{PoolName: d.Name, Chart: list.Chart, Namespace: poolNamespace,
+				Release: poolRelease}.Normalize()
+			fmt.Fprintf(out, "                for its ExecutorPool: helm upgrade %s %s -n %s --reuse-values "+
+				"--set-string pool.customer=%s\n", plan.Release, plan.Chart, plan.Namespace, d.CustomerID)
+		}
+	}
 	if len(d.Audience) > 0 {
 		names := make([]string, 0, len(d.Audience))
 		for _, a := range d.Audience {

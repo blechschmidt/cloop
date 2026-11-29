@@ -79,7 +79,7 @@ func isPoolControllerEndpoint(r *http.Request) bool {
 	switch r.URL.Path {
 	case poolFeedPath:
 		return r.Method == http.MethodGet || r.Method == http.MethodHead
-	case poolRunnersPath, poolRetirePath, poolStatusPath:
+	case poolRunnersPath, poolRetirePath, poolStatusPath, poolNodesPath:
 		return r.Method == http.MethodPost
 	}
 	return false
@@ -141,6 +141,20 @@ func (s *Server) authenticatePoolController(w http.ResponseWriter, r *http.Reque
 		if errors.Is(err, executorpool.ErrCredentialRevoked) || errors.Is(err, executorpool.ErrRevoked) {
 			reason = hubmetrics.ExecutorPoolRefusalRevoked
 		}
+		if errors.Is(err, executorpool.ErrRevoked) {
+			// The credential is genuine and its pool was revoked (Task 20525):
+			// its controller is told so in words of their own, and takes the
+			// pool's dedicated nodes down. A credential revoked on its own,
+			// rotated say, gets the answer any refused one gets.
+			if minting {
+				hubmetrics.ExecutorPoolMintRefusals.Inc(reason)
+			}
+			fmt.Fprintf(os.Stderr, "ui: pool controller refused from %s: %v\n", s.clientIP(r), err)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="cloop pool controller"`)
+			writeJSONStatus(w, http.StatusUnauthorized, map[string]any{"error": "the executor pool was revoked",
+				"code": poolRevokedCode, "pool_id": pool.ID})
+			return nil, executorpool.Pool{}, executorpool.Credential{}, "", false
+		}
 		unauthorized(reason, err)
 		return nil, executorpool.Pool{}, executorpool.Credential{}, "", false
 	}
@@ -150,11 +164,23 @@ func (s *Server) authenticatePoolController(w http.ResponseWriter, r *http.Reque
 	return store, pool, cred, token, true
 }
 
+// poolRevokedCode is the code a controller credential of a revoked pool is
+// refused with (Task 20525); poolCredentialRevokedCode a credential refused
+// for anything else once a feed was open.
+const (
+	poolRevokedCode           = "executor_pool_revoked"
+	poolCredentialRevokedCode = "pool_credential_revoked"
+)
+
 // poolFeedMessage is one message of a controller's feed.
 type poolFeedMessage struct {
 	// Type is "snapshot", or "revoked" as the last message of a feed whose
 	// credential or pool was revoked.
-	Type     string                `json:"type"`
+	Type string `json:"type"`
+	// Code says which, on a "revoked" message: executor_pool_revoked when
+	// the pool itself was, pool_credential_revoked when only the credential
+	// no longer holds (Task 20525).
+	Code     string                `json:"code,omitempty"`
 	Snapshot executorpool.Snapshot `json:"snapshot"`
 	// Pool is the pool's definition: what to start its runners as.
 	Pool executorpool.Spec `json:"pool"`
@@ -170,9 +196,13 @@ type poolFeedMessage struct {
 func (s *Server) poolFeedState(r *http.Request, store *executorpool.Store, token string) (poolFeedMessage, bool, error) {
 	pool, _, err := store.Authenticate(token)
 	if err != nil {
-		if errors.Is(err, executorpool.ErrCredentialRevoked) || errors.Is(err, executorpool.ErrRevoked) ||
-			errors.Is(err, executorpool.ErrCredentialInvalid) {
-			return poolFeedMessage{Type: "revoked", Snapshot: executorpool.Snapshot{Revoked: true}}, false, nil
+		switch {
+		case errors.Is(err, executorpool.ErrRevoked):
+			return poolFeedMessage{Type: "revoked", Code: poolRevokedCode,
+				Snapshot: executorpool.Snapshot{PoolID: pool.ID, Revoked: true}}, false, nil
+		case errors.Is(err, executorpool.ErrCredentialRevoked) || errors.Is(err, executorpool.ErrCredentialInvalid):
+			return poolFeedMessage{Type: "revoked", Code: poolCredentialRevokedCode,
+				Snapshot: executorpool.Snapshot{Revoked: true}}, false, nil
 		}
 		return poolFeedMessage{}, true, err
 	}
@@ -230,8 +260,11 @@ func (s *Server) servePoolFeedPoll(w http.ResponseWriter, r *http.Request, store
 			return
 		}
 		if !live {
-			writeJSONStatus(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized", "code": "pool_credential_revoked",
-				"type": "revoked"})
+			body := map[string]any{"error": "unauthorized", "code": msg.Code, "type": "revoked"}
+			if msg.Code == poolRevokedCode {
+				body["error"], body["pool_id"] = "the executor pool was revoked", msg.Snapshot.PoolID
+			}
+			writeJSONStatus(w, http.StatusUnauthorized, body)
 			return
 		}
 		if msg.Snapshot.Revision != after {
@@ -325,6 +358,11 @@ type poolRunnersRequest struct {
 	Holds []string `json:"holds,omitempty"`
 	// TTLSeconds bounds the tokens; 0 is the most allowed, ten minutes.
 	TTLSeconds int `json:"ttl_seconds,omitempty"`
+	// Customer is the customer the controller placed the runners for, on
+	// that customer's dedicated nodes (Task 20525); absent for runners on
+	// shared nodes. Present, it must be the pool's customer when the runners
+	// are minted.
+	Customer *string `json:"customer,omitempty"`
 }
 
 // handlePoolControllerRunners serves POST /api/pool-controller/runners.
@@ -358,6 +396,7 @@ func (s *Server) handlePoolControllerRunners(w http.ResponseWriter, r *http.Requ
 	configs, err := store.MintRunners(pool, req.Count, executorpool.RunnerOptions{
 		Server: s.agentConnectURL(r), Pin: s.transportPin(), TTL: ttl,
 		Actor: executorpool.CredentialActor(pool.ID, cred.ID), CredentialID: cred.ID, Holds: holds,
+		Customer: req.Customer,
 	})
 	var capErr *statedb.PoolAtCapacityError
 	switch {
@@ -370,7 +409,19 @@ func (s *Server) handlePoolControllerRunners(w http.ResponseWriter, r *http.Requ
 		return
 	case errors.Is(err, executorpool.ErrRevoked):
 		hubmetrics.ExecutorPoolMintRefusals.Inc(hubmetrics.ExecutorPoolRefusalRevoked)
-		writeJSONStatus(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized", "code": "pool_credential_revoked"})
+		writeJSONStatus(w, http.StatusUnauthorized, map[string]any{"error": "the executor pool was revoked",
+			"code": poolRevokedCode, "pool_id": pool.ID})
+		return
+	case errors.Is(err, executorpool.ErrCustomerChanged):
+		// The pool moved to another customer since the controller read its
+		// feed (Task 20525): a 409, after which it reads the feed again and
+		// places runners for the customer it says.
+		hubmetrics.ExecutorPoolMintRefusals.Inc(hubmetrics.ExecutorPoolRefusalInvalidRequest)
+		writeJSONStatus(w, http.StatusConflict, map[string]any{
+			"error": fmt.Sprintf("executor pool %s belongs to another customer than the one its runners were placed for",
+				pool.Name),
+			"code": "executor_pool_customer_changed",
+		})
 		return
 	case errors.Is(err, executorpool.ErrCordoned):
 		// Held by an administrator (Task 20486). A 409, which a controller

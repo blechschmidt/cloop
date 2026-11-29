@@ -70,10 +70,13 @@ const (
 // PruneResult says what one retention pass deleted, or would have.
 type PruneResult struct {
 	Events, Hourly, Meters int
+	// Nodes are dedicated nodes' records (Task 20525), kept as long as the
+	// hourly rollups: they are what a cloud bill is attributed by.
+	Nodes int
 }
 
 // Rows is every row the pass deleted.
-func (r PruneResult) Rows() int { return r.Events + r.Hourly + r.Meters }
+func (r PruneResult) Rows() int { return r.Events + r.Hourly + r.Meters + r.Nodes }
 
 // Prune applies r to db at now. It deletes only events the cluster leader has
 // folded into the rollups already: an event not folded yet is never deleted,
@@ -99,6 +102,13 @@ func Prune(db *statedb.DB, r Retention, now time.Time, dryRun bool) (PruneResult
 	if r.HourlyMaxAge > 0 {
 		n, err := db.PruneUsageHourlyRollups(now.Add(-r.HourlyMaxAge), dryRun)
 		res.Hourly = n
+		if err != nil {
+			errs = append(errs, err)
+		}
+		// A node's record outlives its node by as long as the hourly
+		// rollups do; a live node's is never deleted.
+		n, err = db.PruneNodeLifecycle(now.Add(-r.HourlyMaxAge), dryRun)
+		res.Nodes = n
 		if err != nil {
 			errs = append(errs, err)
 		}

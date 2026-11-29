@@ -100,5 +100,14 @@ func (c *Controller) policyProblems(pool *ExecutorPool) []string {
 				"as it — name an account made for them", name))
 		}
 	}
+	// A template naming another pool's dedicated nodes (Task 20525), as far
+	// as this controller knows them: the CRD's rules refuse the reserved keys
+	// themselves, and only here can another pool's node pool or customer be
+	// told apart from anything else.
+	own := ""
+	if pool.Status.PoolID != "" {
+		own = nodeGroupName(pool.Status.PoolID)
+	}
+	v.problems = append(v.problems, foreignPlacement(t, c.foreignNodesOf(pool, pool.Status.Customer), own)...)
 	return v.problems
 }
