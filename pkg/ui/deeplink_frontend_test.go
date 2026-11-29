@@ -247,6 +247,13 @@ func TestDashboard_Addresses(t *testing.T) {
 				r.Forward.Details, r.Forward.Address, r.Forward.Asked)
 		}
 
+		var again addressView
+		decodeAddress(t, results, "close_then_open_at_once", &again)
+		if !again.Details || again.Address != "/?project=/srv/beta&tab=tasks&task=202" {
+			t.Errorf("closing task 201's details and opening 202's at once: details shown %v, address %q; want "+
+				"task 202's details and an address that names them", again.Details, again.Address)
+		}
+
 		var edit addressView
 		decodeAddress(t, results, "edit_from_details", &edit)
 		if !edit.EditOpen || edit.Details || edit.Address != "/?project=/srv/beta&tab=tasks" {
@@ -307,6 +314,31 @@ func TestDashboard_Addresses(t *testing.T) {
 			t.Errorf("a link to another project's task on a hub of one: on %q, details shown %v, said %q, history "+
 				"calls %v; want the only project's Overview, no task opened, and why", r.Other.Tab, r.Other.Details,
 				r.Other.Toast, r.Other.Ops)
+		}
+	})
+
+	t.Run("a press during boot stays", func(t *testing.T) {
+		var r struct {
+			Tab     addressView `json:"tab"`
+			Project addressView `json:"project"`
+		}
+		decodeAddress(t, results, "press_during_boot", &r)
+		for _, c := range []struct {
+			how, address string
+			v            addressView
+		}{
+			{"a tab pressed", "/?tab=tasks", r.Tab},
+			// Opened, the project is named, as one opened from its card is.
+			{"a project opened and its tab pressed", "/?project=/srv/alpha&tab=tasks", r.Project},
+		} {
+			if c.v.Error != "" {
+				t.Fatalf("%s while the page loaded: %s", c.how, c.v.Error)
+			}
+			if c.v.Tab != "tasks" || c.v.Address != c.address || !reflect.DeepEqual(c.v.Ops, []string{"replace " + c.address}) {
+				t.Errorf("%s while a hub of one project loaded: on %q at %q, history calls %v; want the Tasks tab "+
+					"kept at %s, written in place — boot must not reset it to the Overview", c.how, c.v.Tab, c.v.Address,
+					c.v.Ops, c.address)
+			}
 		}
 	})
 

@@ -474,12 +474,15 @@ function quietly(fn) {
   syncURL(true);
 }
 
-// route opens what the address names: at boot, and on Back and Forward. A
-// project the list does not hold is said so, and none of its views is opened:
-// on a hub with one project, its tab and task would be that project's. What
-// cannot be shown is left out of the address written after. A hub with one
-// project has it in view whether or not the address names it.
-function route(projects) {
+// route opens what the address names: at boot, and on Back and Forward, where
+// (all) the address is the whole view and what it leaves out goes back to its
+// default. At boot what it leaves out is left as it is: on a hub with one
+// project the page is usable while its state loads, and a tab pressed then
+// must stay. A project the list does not hold is said so, and none of its
+// views is opened: on a hub with one project, its tab and task would be that
+// project's. What cannot be shown is left out of the address written after. A
+// hub with one project has it in view whether or not the address names it.
+function route(projects, all) {
   const q = new URLSearchParams(location.search), path = q.get('project');
   let tab = q.get('tab'), task = parseInt(q.get('task'));
   if (!document.getElementById('tab-' + tab)) tab = '';
@@ -489,18 +492,22 @@ function route(projects) {
     if (!GLOBAL_TABS.includes(tab)) tab = task = '';
   }
   if (i >= 0) { if (isMultiProject && i !== selectedProjectIdx) openProject(i, projects[i].name, tab); }
-  else if (selectedProjectIdx !== null) clearProjectSelection();
-  tab = tab || homeTab();
-  if (tab !== activeTab) switchTab(tab);
+  else if (all && selectedProjectIdx !== null) clearProjectSelection();
+  if (tab || all) {
+    tab = tab || homeTab();
+    if (tab !== activeTab) switchTab(tab);
+  }
   if (task > 0 && !noneOpen()) { if (task !== routeTask) openTaskDetails(task); }
-  else if (routeTask) closeTaskDetails();
+  else if (all && routeTask) closeTaskDetails();
 }
 
 // Back and Forward. A dialog belongs to the view it was opened over: left
-// open, one could write to the project Back has just left.
-addEventListener('popstate', () => selfBack ? selfBack = false : routed && quietly(() => {
+// open, one could write to the project Back has just left. The Back that
+// closing a task's details makes lands a moment later, perhaps after another
+// press: the address is then set to what is on screen.
+addEventListener('popstate', () => selfBack ? (selfBack = false, syncURL(true)) : routed && quietly(() => {
   OVERLAY_STACK.slice().reverse().forEach(o => o.dismiss && o.dismiss());
-  route(projList());
+  route(projList(), 1);
 }));
 
 // updateScopeHint reflects whether the active tab is per-project or global.

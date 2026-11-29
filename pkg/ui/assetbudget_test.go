@@ -473,7 +473,7 @@ import (
 // made redundant — the view a sign-in round trip kept in session storage,
 // which the address it returns to now carries — and by moving the sandbox
 // terminal a running task's Attach opens, markup and code, to
-// deferred/attach.js: 1,265 B. 113,190 B after. The ceiling stays: 1,610 B of
+// deferred/attach.js: 1,265 B. 113,218 B after. The ceiling stays: 1,582 B of
 // slack.
 const eagerWireBudgetBytes = 114_800
 

@@ -200,6 +200,18 @@ const scenarios = {
     return out;
   },
 
+  // Closing a task's details and opening another's in one turn: the Back the
+  // closing makes lands after the opening, and the address must still name
+  // what is on screen when it has.
+  async close_then_open_at_once() {
+    const h = await boot('?project=/srv/beta&tab=tasks');
+    await deliver(h, 1);
+    await press(() => window.openTaskDetails(201));
+    await press(() => { window.closeTaskDetails(); window.openTaskDetails(202); });
+    await settle(8);
+    return view(h);
+  },
+
   // "Edit task" from a task's details: the details close by going back, and
   // the edit dialog they opened stays — the Back was the page's own.
   async edit_from_details() {
@@ -251,6 +263,43 @@ const scenarios = {
     // A link to another project's task: not the only project's task #101.
     h = await boot('?project=/srv/other&tab=tasks&task=101', ['alpha']);
     out.other_project = Object.assign(view(h), {ops: ops(h), toast: toastText()});
+    return out;
+  },
+
+  // On a hub of one project the page is usable while its state loads. A tab
+  // pressed then, with the project opened or not, stays when boot ends: the
+  // address names nothing, so boot opens nothing over it.
+  async press_during_boot() {
+    const out = {};
+    for (const how of ['tab', 'project']) {
+      for (const k of Object.keys(require.cache)) delete require.cache[k];
+      require(shimPath);
+      const h = globalThis.__harness;
+      h.projects = roster(['alpha']);
+      h.states = clone(STATES);
+      views = [];
+      globalThis.cloopTelemetry = {setView: v => views.push(v), setRelease() {}};
+      location.search = '';
+      // The state boot reads on such a hub is held until the press is made.
+      const real = globalThis.fetch;
+      let release = null;
+      globalThis.fetch = function(url, o) {
+        if (!release && String(url).startsWith('/api/state')) {
+          return new Promise(r => { release = () => r(real(url, o)); });
+        }
+        return real(url, o);
+      };
+      require(bundlePath);
+      document.dispatchEvent({type: 'DOMContentLoaded', target: document});
+      await settle(8);
+      if (!release) { out[how] = {error: 'boot never asked for the state'}; continue; }
+      if (how === 'project') window.openProject(0, 'alpha');
+      window.switchTab('tasks');
+      await settle();
+      release();
+      await settle(8);
+      out[how] = Object.assign(view(h), {ops: ops(h)});
+    }
     return out;
   },
 

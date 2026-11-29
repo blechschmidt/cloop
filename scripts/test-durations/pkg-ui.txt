@@ -1285,7 +1285,6 @@
 0.31 TestRunEndedLeavesUnseededRunsAlone
 0.30 TestAutoTLSIssuanceIsAudited
 0.30 TestDashboard_DictationFieldsAreDictatable
-0.30 TestDashboard_OpensTheProjectALinkNames
 0.28 TestRunBindsLoopbackWithoutSignIn
 0.27 TestACordonOfAnExecutorOnTheHubIsNotAnnounced
 0.26 TestConflictTracker_ConcurrentSafe
