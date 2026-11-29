@@ -178,13 +178,25 @@ func migrateJSONLToDB(db *statedb.DB, existing []statedb.CostEntry, jsonl []Ledg
 		taskID int
 	}
 	have := make(map[key]struct{}, len(existing))
+	var oldest time.Time
 	for _, e := range existing {
 		have[key{e.Timestamp.UTC().Format(time.RFC3339), e.TaskID}] = struct{}{}
+		if oldest.IsZero() || e.Timestamp.Before(oldest) {
+			oldest = e.Timestamp
+		}
 	}
 	var inserted int
 	for _, e := range jsonl {
 		k := key{e.Timestamp.UTC().Format(time.RFC3339), e.TaskID}
 		if _, ok := have[k]; ok {
+			continue
+		}
+		// Older than every row the table holds: retention pruned it from the
+		// table (it deletes the oldest rows first), and adding it back would
+		// undo that and hand it to the hub's spend and usage bookings again
+		// as a new row (Task 20524). The one-time migration this exists for
+		// ran when the table was empty or had only newer rows.
+		if !oldest.IsZero() && e.Timestamp.Before(oldest.Truncate(time.Second)) {
 			continue
 		}
 		_ = db.AppendCost(statedb.CostEntry{

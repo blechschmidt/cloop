@@ -1561,6 +1561,13 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **Reading a project's cost ledger no longer brings back rows retention
+  deleted.** The janitor prunes the oldest rows of a project's `costs` table,
+  but the JSONL mirror keeps them, and every read of the ledger migrated them
+  back as new rows: the hub's spend drain then charged them to the payer's
+  daily budget a second time. Entries older than every row the table holds are
+  now left in the mirror (Task 20524).
+
 - **A person who can see no project now gets a dashboard.** The project list
   answered `"projects": null`, not `[]`, when nothing was left after the
   filters, and the dashboard read that as no answer and kept asking, so the
