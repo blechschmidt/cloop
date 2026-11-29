@@ -1143,6 +1143,10 @@ func (s *Server) handleGrantCreate(w http.ResponseWriter, r *http.Request) {
 		apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, err.Error()))
 		return
 	}
+	// Never to another customer's project or executor (Task 20522).
+	if s.refuseGrantSubject(w, r, subject) {
+		return
+	}
 	ttl, err := grantTTL(req.TTLMinutes)
 	if err != nil {
 		apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, err.Error()))
@@ -1322,7 +1326,8 @@ func (s *Server) handleGrantDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	var target secretbroker.Grant
 	for _, g := range existing {
-		if g.ID == id && g.VisibleTo(viewer) {
+		// Nor one over another customer's project or executor (Task 20522).
+		if g.ID == id && g.VisibleTo(viewer) && s.callerReachesGrantSubject(r, g.Subject) {
 			target = g
 			break
 		}
@@ -1504,7 +1509,7 @@ func (s *Server) handleGrantHolders(w http.ResponseWriter, r *http.Request) {
 	}
 	visible := false
 	for _, g := range grants {
-		if g.ID == id && g.VisibleTo(viewer) {
+		if g.ID == id && g.VisibleTo(viewer) && s.callerReachesGrantSubject(r, g.Subject) {
 			visible = true
 			break
 		}
@@ -1525,6 +1530,11 @@ func (s *Server) handleGrantHolders(w http.ResponseWriter, r *http.Request) {
 	fleet := s.holdsSharedSecretRead(r)
 	views := append(s.localLeaseViews(names), s.peerLeaseViews(r.Context())...)
 	for _, v := range views {
+		// A workload of a project across the customer boundary is not named
+		// (Task 20522).
+		if !s.callerReachesProject(r, v.ProjectPath) {
+			continue
+		}
 		ids := make([]string, 0, len(v.Materials))
 		byGrant := map[string]leaseMaterialView{}
 		for _, m := range v.Materials {
@@ -1593,6 +1603,17 @@ func (s *Server) handleLeasesList(w http.ResponseWriter, r *http.Request) {
 	// lives in the memory of the member that issued it, and a panel that
 	// listed one member's would show an outstanding credential as absent.
 	resp.Leases = append(resp.Leases, s.peerLeaseViews(r.Context())...)
+	// Only the leases of projects the caller reaches across the customer
+	// boundary (Task 20522).
+	if t := s.requestTenancy(r); t.Active && !t.HubWide {
+		kept := resp.Leases[:0:0]
+		for _, l := range resp.Leases {
+			if s.callerReachesProject(r, l.ProjectPath) {
+				kept = append(kept, l)
+			}
+		}
+		resp.Leases = kept
+	}
 	jsonOK(w, resp)
 }
 

@@ -272,6 +272,17 @@ but not for anything reachable from a network.`,
 			srv.TLSKeyFile = cfg.UI.TLS.KeyFile
 			srv.TLSMinVersion = cfg.UI.TLS.MinVersion
 
+			// Customer accounts (Task 20522): the boundary above people,
+			// teams, projects and executor pools, and the suspensions that
+			// stop a customer's runs. Opened whether or not single sign-on is
+			// on — a suspended customer's projects start nothing either way —
+			// and fatal like the team store: a hub that could not read the
+			// table would come up with every customer's resources open to
+			// every other customer's people.
+			if _, customerErr := srv.OpenCustomerStore(); customerErr != nil {
+				return fmt.Errorf("could not open customer accounts: %w", customerErr)
+			}
+
 			// Optional OIDC single sign-on (ui.oidc.* — Task 20152). Unlike
 			// the caps above this is fail-closed: a dashboard configured to
 			// require SSO must not silently start wide open, so an invalid

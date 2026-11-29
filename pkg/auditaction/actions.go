@@ -903,6 +903,30 @@ const (
 	// ActionTeamMemberRemove records a person taken off a team.
 	ActionTeamMemberRemove Action = "team.member.remove"
 
+	// ── customer ───────────────────────────────────────────────────────────
+
+	// ActionCustomerCreate records a hub administrator creating a customer
+	// account (Task 20522).
+	ActionCustomerCreate Action = "customer.create"
+	// ActionCustomerUpdate records a customer renamed, its billing contact
+	// changed, or relinked to another identity-provider or SCIM group.
+	ActionCustomerUpdate Action = "customer.update"
+	// ActionCustomerSuspend records a customer suspended: its projects start
+	// no new run and its people reach none of what it owns.
+	ActionCustomerSuspend Action = "customer.suspend"
+	// ActionCustomerResume records a suspended customer made active again.
+	ActionCustomerResume Action = "customer.resume"
+	// ActionCustomerClose records a customer closed for good.
+	ActionCustomerClose Action = "customer.close"
+	// ActionCustomerMemberAdd records a person added to a customer by name,
+	// or their role on it changed.
+	ActionCustomerMemberAdd Action = "customer.member.add"
+	// ActionCustomerMemberRemove records a person taken off a customer.
+	ActionCustomerMemberRemove Action = "customer.member.remove"
+	// ActionCustomerAssign records a project, executor, executor pool or team
+	// moved to a customer, or off one.
+	ActionCustomerAssign Action = "customer.assign"
+
 	// ── audit ──────────────────────────────────────────────────────────────
 
 	// ActionAuditGap records audit events that could not be appended to the

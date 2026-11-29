@@ -100,6 +100,9 @@ func readOnlyRefusal(path string) string {
 	if cp := controlPlaneDir(); cp != "" && samePath(path, cp) {
 		return "it is the hub's own directory, whose .cloop holds the control plane"
 	}
+	if err := checkCustomerAdmitsRun(path); err != nil {
+		return "its customer may not run anything now (" + oneLineText(err.Error()) + ")"
+	}
 	if err := checkDispatchConfinement(path); err != nil {
 		return "its directory breaks the hub's project confinement (" + oneLineText(err.Error()) + ")"
 	}

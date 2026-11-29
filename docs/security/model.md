@@ -3958,6 +3958,137 @@ cloop hub team show payments-devs
 cloop hub team delete payments-devs --reason "squad dissolved"
 ```
 
+### Customers
+
+A **customer** is a tenant above the hub's people, teams, projects, executors and
+executor pools, for a hub one provider runs for several organisations
+(`pkg/customer`, stored in the control plane's `customers`, `customer_members`
+and `project_customers` tables, and in a `customer_id` column on `executors`,
+`executor_pools` and `teams`). A customer has a slug, a display name, a billing
+contact, and a status: `active`, `suspended` or `closed`.
+
+**A hub with no customers behaves exactly as before.** The boundary appears with
+the first customer (`TestNoCustomersNoBoundary`,
+`TestNoCustomersNoBoundaryOverHTTP`).
+
+**On a hub with customers, access is denied by default across them.** The rule
+is one predicate, `authz.CustomerAllows`, next to `authz.Enforced` in
+`pkg/authz/authz.go`. A resource a customer owns is reached only by that
+customer's people and by the hub's administrators:
+
+- A person who belongs to customer A never reaches anything customer B owns,
+  however it was shared with them and whatever role a mapping gives them. A
+  project of B shared with them by name, or with the built-in team `everyone`,
+  is still not there for them.
+- A person who belongs to a customer reaches nothing the hub's operator keeps
+  for itself either, the resources no customer owns, including the hub's own
+  project.
+- A person in no customer reaches only what no customer owns, where the role
+  policy and project access decide as before.
+- The hub's administrators reach everything: a person named in
+  `oidc.admin_emails`, or one holding the admin role hub-wide who belongs to no
+  customer. So do the static token and a service token nobody owns.
+
+Every project, executor and pool route answers a resource across the boundary
+with the 404 a resource that does not exist gets, before its handler runs
+(`TestCustomerBoundaryHidesAnotherCustomersProjectOnEveryProjectRoute`,
+`TestCustomerBoundaryHidesAnotherCustomersPoolOnEveryPoolRoute`,
+`TestCustomerBoundaryHidesAnotherCustomersExecutorOnEveryExecutorRoute`). The
+project list, the executor and pool lists, the teams list, the grants a person
+may see, their knowledge sources, task attachments (which live in projects),
+and the hub-wide event pushes are narrowed the same way. `tests/arch` lists
+every project, pool and executor lookup in the dashboard with how the boundary
+holds for it (`TestEveryProjectPoolAndExecutorLookupIsClassified`), and fails a
+second copy of the rule (`TestTheCustomerBoundaryHasOneDefinition`).
+
+**A customer's people hold no hub-wide authority.** Whatever their role, what
+someone inside a customer holds outside any one project is capped at working
+inside it: listing and creating its projects, running them, reading the
+executors they may use and keeping personal secrets (`authz.CustomerCeiling`).
+The hub's configuration, its audit trail, its people, sessions and tokens, the
+organisation's secrets and knowledge sources, and the executor fleet are out of
+reach, a device their own customer owns included: its labels and sandbox
+decide which of the operator's credentials reach it, so the hub's
+administrators keep it. On their customer's projects they hold what their role
+gives them there except handing out the organisation's shared credentials, such
+as a GitHub App or the hub's Claude login (`authz.CustomerProjectCeiling`).
+See `TestCustomerBoundaryCapsHubWideAuthority`, `TestCustomerCeiling`,
+`TestCustomerProjectCeiling` and
+`TestCustomerBoundaryWithholdsTheOrganisationsCredentialsAndTheFleet`.
+
+**No pairing joins two customers.** A project bound to an executor or a pool,
+shared with a team, or on another project's readers list pairs two owners. A
+customer's executor or pool runs that customer's projects alone, not another
+customer's and not the operator's own; one no customer owns runs anybody's,
+which is how the hub's administrators lend shared capacity. A team or a
+readers-list entry may pair a customer's project with something no customer
+owns, never with another customer's. The write that makes a pairing and the
+assignment that changes an owner each check this inside their own transaction,
+and the refusal names every pairing it found
+(`TestPairingsNeverJoinTwoCustomers`,
+`TestCustomerBoundaryRefusesPairingsAcrossCustomers`). The same rule is checked
+against the executor every dispatch actually resolves to, so a failover, the
+registry's default executor or a pool's runner cannot put one customer's
+project on another's machine either
+(`TestADispatchNeverCrossesTheCustomerBoundary`). A run's reads of another
+project never cross the boundary, even through a readers-list entry made before
+the projects changed hands. A grant made by somebody the boundary holds names
+one project or one executor they reach: a wildcard, a label selector or `any`
+would reach other customers' runs. The hub's own host executor belongs to no
+customer and cannot be assigned to one.
+
+**Tokens stand where their owner does.** A token minted for a person stands
+where that person does. A token nobody owns stands with what no customer owns:
+on a hub without a role policy, anyone in no customer could have minted one
+(`TestAnUnownedTokenStandsWithWhatNoCustomerOwns`). Reaching every customer
+takes a person who administers the hub, or the hub's static token.
+
+**Who belongs to a customer.** The people added to it by name, at
+`customer.admin` or `customer.member`; if it follows an identity-provider group
+(`idp_group`), everyone whose ID token carries that group; if it follows a
+provisioned group (`scim_group`), everyone the identity provider placed in it
+over SCIM. Groups are compared exactly as a team's are
+(`TestMembershipByNameGroupAndDirectory`). A `customer.admin` may also see the
+customer's billing contact and people. A customer that follows an
+identity-provider group knows its people only from the group claim their ID
+token carries. An identity provider that leaves the claim out holds nobody in
+the customer: Entra does when a person is in more groups than a token holds.
+Prefer named members or a SCIM group for a customer whose people also hold a
+role hub-wide. Offboarding a person leaves their
+customer memberships in place, so that taking their access away never also
+releases them from their customer's boundary.
+
+**Only the hub's administrators keep customers.** Creating, changing,
+suspending, resuming and closing a customer, its named people, and assigning a
+project, executor, pool or team to it need `user.manage`, a recent sign-in on a
+hub with single sign-on, and a hub administrator behind them: `/api/customers`
+or `cloop customer`. A hub without a role policy gives everyone in no customer
+`user.manage`, which is why the routes also ask for a hub administrator.
+
+**Suspending a customer stops it.** Its projects start no new run, by any path:
+a person's Start, an automatic resume, a failover or a pool's queue
+(`checkCustomerAdmitsRun`). Its people reach none of what it owns, and their
+open dashboard streams and sandbox terminals into it are closed at once, the
+way a team change closes them
+(`TestSuspendingACustomerShutsItsPeopleOutAndRefusesRuns`). Resuming lets them
+back in. A run already under way when the customer is suspended finishes; stop
+it from its project if it must not. A closed customer is never reopened, and
+what it owned stays out of everybody's reach but the hub administrators' until
+they assign it elsewhere.
+Each change is recorded in the control plane:
+[`customer.create`](../reference/audit-events.md#customer),
+[`customer.suspend`](../reference/audit-events.md#customer),
+[`customer.resume`](../reference/audit-events.md#customer),
+[`customer.close`](../reference/audit-events.md#customer) and
+[`customer.assign`](../reference/audit-events.md#customer) among them.
+
+**Older builds do not know customers.** A build from before customers that
+shares the control plane, such as an old dashboard left running beside a new
+one, enforces no boundary. Upgrade every hub member before creating the first
+customer. Turn a role policy on before then as well: on a hub without one,
+everybody in no customer holds every hub-wide permission, the audit trail
+included.
+
 ### Configuring role mappings
 
 Map OIDC claims to roles under `ui.oidc.role_mappings`. Each mapping binds a

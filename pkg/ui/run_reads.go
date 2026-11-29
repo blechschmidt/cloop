@@ -82,6 +82,15 @@ func runMayRead(db *statedb.DB, reader, project string) error {
 		return fmt.Errorf("%w: no project is registered on this hub at %s", errRunRead, project)
 	}
 	if listed {
+		// Never across the customer boundary (Task 20522): statedb refuses
+		// such an entry and every assignment that would leave one, and a row
+		// that predates both still carries no read from one customer's run
+		// into another's project.
+		if crossing, err := customersApart(db, reader, project); err != nil {
+			return fmt.Errorf("%w: %w: %v", errRunRead, errRunReadUnavailable, err)
+		} else if crossing {
+			return fmt.Errorf("%w: %s and %s belong to different customers", errRunRead, reader, project)
+		}
 		return nil
 	}
 	if projectreaders.InsideControlDir(reader) {
@@ -103,11 +112,31 @@ func readableProjects(db *statedb.DB, reader string) []string {
 	}
 	var out []string
 	for _, p := range lists.ReadableBy(projectreaders.NormalizePath(reader)) {
-		if _, ok := registeredProjectAt(p); ok {
-			out = append(out, p)
+		if _, ok := registeredProjectAt(p); !ok {
+			continue
 		}
+		// Not across the customer boundary (Task 20522); a lookup that fails
+		// gives nothing.
+		if crossing, err := customersApart(db, reader, p); err != nil || crossing {
+			continue
+		}
+		out = append(out, p)
 	}
 	return out
+}
+
+// customersApart reports whether two projects belong to two different
+// customers, read from the control plane itself.
+func customersApart(db *statedb.DB, a, b string) (bool, error) {
+	ca, err := db.ProjectCustomer(a)
+	if err != nil {
+		return false, err
+	}
+	cb, err := db.ProjectCustomer(b)
+	if err != nil {
+		return false, err
+	}
+	return ca != "" && cb != "" && ca != cb, nil
 }
 
 // registeredProjectAt returns the project registered at path — a project, not

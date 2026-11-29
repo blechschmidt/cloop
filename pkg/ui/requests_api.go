@@ -227,6 +227,11 @@ func (s *Server) handleGrantRequestsList(w http.ResponseWriter, r *http.Request)
 	// subject too (Task 20427), so the panel offers no button it refuses.
 	g, scopes := s.grantFor(r), s.newSubjectScopes()
 	for _, req := range requests {
+		// A request for another customer's project or executor is not
+		// named (Task 20522).
+		if !s.callerReachesGrantSubject(r, req.Subject) {
+			continue
+		}
 		v := requestViewOf(req, actor, canDecide && scopes.grants(g, req.Subject), now)
 		if req.Pending(now) {
 			pending++
@@ -281,6 +286,10 @@ func (s *Server) handleGrantRequestCreate(w http.ResponseWriter, r *http.Request
 	subject, err := secretbroker.ParseSubject(body.Subject)
 	if err != nil {
 		apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, err.Error()))
+		return
+	}
+	// Never for another customer's project or executor (Task 20522).
+	if s.refuseGrantSubject(w, r, subject) {
 		return
 	}
 	ttl, err := grantTTL(body.TTLMinutes)

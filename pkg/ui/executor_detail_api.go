@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/executor"
+	"github.com/blechschmidt/cloop/pkg/multiui"
 	"github.com/blechschmidt/cloop/pkg/pm"
 	"github.com/blechschmidt/cloop/pkg/state"
 	"github.com/blechschmidt/cloop/pkg/statedb"
@@ -183,7 +184,7 @@ func (s *Server) handleExecutorDetail(w http.ResponseWriter, r *http.Request) {
 
 	jsonOK(w, executorDetailView{
 		executorView: view,
-		Workload:     s.collectExecutorWorkload(id),
+		Workload:     s.collectExecutorWorkloadFor(r, id),
 	})
 }
 
@@ -194,7 +195,26 @@ func (s *Server) handleExecutorDetail(w http.ResponseWriter, r *http.Request) {
 // was deleted, moved, or never initialised must not take down the fleet view
 // of an executor that is running fine — and ProjectsScanned below reports how
 // much of the sweep actually landed, so a partial answer is visibly partial.
+// collectExecutorWorkloadFor is collectExecutorWorkload as r's caller may
+// see it on a hub with customers: the tasks of projects they can see. An
+// executor's history outlives who owned it — a device a customer now owns may
+// have run the hub operator's projects before (Task 20522) — and naming
+// another tenant's task titles is what the boundary exists to prevent.
+func (s *Server) collectExecutorWorkloadFor(r *http.Request, id string) executorWorkload {
+	user := s.recipientIdentity(r)
+	if !s.customersExist() || !s.oidcEnabled() || user == nil {
+		return s.collectExecutorWorkload(id)
+	}
+	return s.collectExecutorWorkloadWhere(id, func(e multiui.ProjectEntry) bool { return s.identityCanSeeEntry(user, e) })
+}
+
 func (s *Server) collectExecutorWorkload(id string) executorWorkload {
+	return s.collectExecutorWorkloadWhere(id, nil)
+}
+
+// collectExecutorWorkloadWhere is collectExecutorWorkload over the projects
+// visible reports true for, or all of them when it is nil.
+func (s *Server) collectExecutorWorkloadWhere(id string, visible func(multiui.ProjectEntry) bool) executorWorkload {
 	out := executorWorkload{
 		InFlight:  []executorTaskRef{},
 		Completed: []executorTaskRef{},
@@ -205,6 +225,15 @@ func (s *Server) collectExecutorWorkload(id string) executorWorkload {
 	// only the registry would report those executors as having run nothing,
 	// which is the exact false negative this route exists to prevent.
 	projects := s.allProjectEntries()
+	if visible != nil {
+		kept := projects[:0:0]
+		for _, p := range projects {
+			if visible(p) {
+				kept = append(kept, p)
+			}
+		}
+		projects = kept
+	}
 	if len(projects) > maxExecutorDetailProjects {
 		projects = projects[:maxExecutorDetailProjects]
 		out.ProjectsTruncated = true

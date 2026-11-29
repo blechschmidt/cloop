@@ -202,6 +202,11 @@ func (s *Server) handleSecretShare(w http.ResponseWriter, r *http.Request) {
 		apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, sec.Name+" is already yours"))
 		return
 	}
+	// Never with somebody on the other side of the customer boundary (Task
+	// 20522): their runs would spend it outside the customer it belongs to.
+	if s.refusePersonAcrossCustomers(w, r, with) {
+		return
+	}
 	sh, added, err := bs.secret.ShareSecret(context.WithoutCancel(r.Context()), secretbroker.ShareRequest{
 		SecretRef: sec.ID, With: with, Viewer: viewer, Actor: s.auditActor(r),
 	})

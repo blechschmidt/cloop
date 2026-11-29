@@ -300,7 +300,15 @@ func (s *Server) handleForwarderBindingsList(w http.ResponseWriter, r *http.Requ
 		jsonErr(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSONStatus(w, http.StatusOK, map[string]any{"bindings": s.bindingViews(db, rows, now)})
+	// Only the bindings of projects the caller reaches across the customer
+	// boundary (Task 20522).
+	kept := rows[:0:0]
+	for _, b := range rows {
+		if s.callerReachesProject(r, b.Project) {
+			kept = append(kept, b)
+		}
+	}
+	writeJSONStatus(w, http.StatusOK, map[string]any{"bindings": s.bindingViews(db, kept, now)})
 }
 
 // forwarderBindRequest is POST /api/forwarders/{id}/bindings and the

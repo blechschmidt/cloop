@@ -1375,19 +1375,31 @@ func (d *DB) BindProjectPool(projectPath, poolID, boundBy string) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	pool, err := getExecutorPool(d.conn, poolID)
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return fmt.Errorf("statedb: bind project %q to executor pool %q: %w", projectPath, poolID, classifyDriverErr(err))
+	}
+	defer tx.Rollback() //nolint:errcheck
+	pool, err := getExecutorPool(tx, poolID)
 	if err != nil {
 		return err
 	}
 	if pool.Revoked() {
 		return fmt.Errorf("%w: %q", ErrExecutorPoolRevoked, poolID)
 	}
-	if _, err := d.conn.Exec(`INSERT INTO project_executors(project_path, executor_id, bound_at, bound_by)
+	// Never across two customers (Task 20522, customers.go).
+	if err := requireBindingWithinCustomerTx(tx, projectPath, poolBindingValue(poolID)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO project_executors(project_path, executor_id, bound_at, bound_by)
 		VALUES(?,?,?,?)
 		ON CONFLICT(project_path) DO UPDATE SET
 		  executor_id = excluded.executor_id, bound_at = excluded.bound_at, bound_by = excluded.bound_by`,
 		projectPath, poolBindingValue(poolID), formatOptionalTime(time.Now()), boundBy); err != nil {
 		return fmt.Errorf("statedb: bind project %q to executor pool %q: %w", projectPath, poolID, classifyDriverErr(err))
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("statedb: bind project %q to executor pool %q: commit: %w", projectPath, poolID, classifyDriverErr(err))
 	}
 	return nil
 }

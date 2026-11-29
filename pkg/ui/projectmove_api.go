@@ -81,13 +81,17 @@ func (s *Server) handleProjectMovePreflight(w http.ResponseWriter, r *http.Reque
 	// The access list, as for a bind: a preflight describes the target —
 	// where it keeps working copies, whether it answers, what it can run — and
 	// that is not for someone who may not use it.
+	// The target's access list, as for a bind. Across the customer boundary
+	// a target does not exist (Task 20522): its access list is not asked —
+	// its refusal would say it does — and the preflight reports it as one
+	// that does not (moveEnv.Executor, moveEnv.Pool).
 	switch {
 	case target.ExecutorID != "":
-		if !s.admitExecutorAudience(w, r, target.ExecutorID) {
+		if s.callerReachesExecutor(r, target.ExecutorID) && !s.admitExecutorAudience(w, r, target.ExecutorID) {
 			return
 		}
 	case target.PoolID != "":
-		if !s.admitPoolAudience(w, r, target.PoolID) {
+		if s.callerReachesExecutor(r, "pool:"+target.PoolID) && !s.admitPoolAudience(w, r, target.PoolID) {
 			return
 		}
 	}
@@ -165,7 +169,14 @@ func (e *moveEnv) close() {
 	}
 }
 
-func (e *moveEnv) Executor(id string) (executor.Executor, error) { return executor.Get(id) }
+// Executor looks a target up as the mover may see it: an executor across the
+// customer boundary is one that does not exist (Task 20522).
+func (e *moveEnv) Executor(id string) (executor.Executor, error) {
+	if e.r != nil && !e.s.callerReachesExecutor(e.r, id) {
+		return nil, fmt.Errorf("%w: %q", executor.ErrExecutorNotFound, id)
+	}
+	return executor.Get(id)
+}
 
 func (e *moveEnv) DefaultExecutor() (executor.Executor, error) {
 	return executor.DefaultRegistry.Default()
@@ -307,6 +318,10 @@ func (e *moveEnv) LeftBehind(ctx context.Context, p projectmove.Project) (*proje
 
 // Pool answers what bindProjectToPool checks before a bind.
 func (e *moveEnv) Pool(_ context.Context, poolID string, p projectmove.Project) (projectmove.PoolFacts, error) {
+	// Across the customer boundary: no such pool (Task 20522).
+	if e.r != nil && !e.s.callerReachesExecutor(e.r, "pool:"+poolID) {
+		return projectmove.PoolFacts{}, nil
+	}
 	store, err := e.s.poolStore()
 	if err != nil {
 		return projectmove.PoolFacts{}, err

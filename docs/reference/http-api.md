@@ -93,7 +93,7 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-389 endpoints, by the permission each one requires:
+399 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
@@ -116,8 +116,8 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `session.admin` | 2 |
 | `task.mutate` | 43 |
 | `token.admin` | 6 |
-| `user.manage` | 30 |
-| `view.prefs` | 2 |
+| `user.manage` | 38 |
+| `view.prefs` | 4 |
 
 | Method | Path | Permission | Scope |
 |--------|------|------------|-------|
@@ -176,6 +176,16 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | PUT | `/api/config/telemetry` | `user.manage` | global |
 | GET | `/api/cost/identities` | `project.read` | global |
 | POST | `/api/csp-report` | `public` | global |
+| GET | `/api/customers` | `view.prefs` | global |
+| POST | `/api/customers` | `user.manage` | global |
+| POST | `/api/customers/assign` | `user.manage` | global |
+| GET | `/api/customers/{id}` | `view.prefs` | global |
+| PATCH | `/api/customers/{id}` | `user.manage` | global |
+| POST | `/api/customers/{id}/close` | `user.manage` | global |
+| POST | `/api/customers/{id}/members` | `user.manage` | global |
+| DELETE | `/api/customers/{id}/members` | `user.manage` | global |
+| POST | `/api/customers/{id}/resume` | `user.manage` | global |
+| POST | `/api/customers/{id}/suspend` | `user.manage` | global |
 | GET | `/api/deps` | `project.read` | project |
 | POST | `/api/device/approve` | `public` | global |
 | POST | `/api/device/code` | `public` | global |
@@ -189,16 +199,16 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/events` | `project.read` | stream |
 | GET | `/api/executor-pools` | `executor.manage` | global |
 | POST | `/api/executor-pools` | `executor.manage` | global |
-| GET | `/api/executor-pools/{id}` | `executor.manage` | global |
-| PUT | `/api/executor-pools/{id}` | `executor.manage` | global |
-| GET | `/api/executor-pools/{id}/audience` | `executor.manage` | global |
-| POST | `/api/executor-pools/{id}/audience` | `executor.manage` | global |
-| DELETE | `/api/executor-pools/{id}/audience` | `executor.manage` | global |
-| POST | `/api/executor-pools/{id}/cordon` | `executor.manage` | global |
-| POST | `/api/executor-pools/{id}/credentials` | `executor.manage` | global |
-| DELETE | `/api/executor-pools/{id}/credentials/{cid}` | `executor.manage` | global |
-| POST | `/api/executor-pools/{id}/revoke` | `executor.manage` | global |
-| POST | `/api/executor-pools/{id}/uncordon` | `executor.manage` | global |
+| GET | `/api/executor-pools/{id}` | `executor.manage` | pool |
+| PUT | `/api/executor-pools/{id}` | `executor.manage` | pool |
+| GET | `/api/executor-pools/{id}/audience` | `executor.manage` | pool |
+| POST | `/api/executor-pools/{id}/audience` | `executor.manage` | pool |
+| DELETE | `/api/executor-pools/{id}/audience` | `executor.manage` | pool |
+| POST | `/api/executor-pools/{id}/cordon` | `executor.manage` | pool |
+| POST | `/api/executor-pools/{id}/credentials` | `executor.manage` | pool |
+| DELETE | `/api/executor-pools/{id}/credentials/{cid}` | `executor.manage` | pool |
+| POST | `/api/executor-pools/{id}/revoke` | `executor.manage` | pool |
+| POST | `/api/executor-pools/{id}/uncordon` | `executor.manage` | pool |
 | GET | `/api/executors` | `executor.read` | global |
 | POST | `/api/executors/enroll` | `executor.manage` | global |
 | GET | `/api/executors/{id}` | `executor.read` | executor |

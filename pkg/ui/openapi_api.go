@@ -52,6 +52,8 @@ func scopeName(k scopeKind) string {
 		return "project-list"
 	case scopeStream:
 		return "stream"
+	case scopePool:
+		return "pool"
 	default:
 		return "global"
 	}

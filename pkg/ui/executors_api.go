@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blechschmidt/cloop/pkg/authz"
 	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/reconcile"
@@ -929,7 +930,42 @@ func (s *Server) handleExecutorsList(w http.ResponseWriter, r *http.Request) {
 	resp.Executors = applyVirtualExecutors(resp.Executors, db)
 	resp.Executors = s.applyAudience(r, resp.Executors, db)
 	resp.Executors = s.applyPoolRunners(resp.Executors)
+	// Another customer's executors are not listed, nor — for somebody inside
+	// a customer — the ones the hub's operator keeps (Task 20522); a card
+	// names only the bound projects the caller reaches, and the fleet's own
+	// diagnostics are the hub administrators'.
+	if t := s.requestTenancy(r); t.Active && !t.HubWide {
+		resp.Executors = s.reachableExecutorViews(r, resp.Executors)
+		resp.Reconciliation, resp.Sweep = nil, nil
+		if !s.callerReachesProject(r, workDir) {
+			resp.Project = nil
+		}
+	}
 	jsonOK(w, resp)
+}
+
+// reachableExecutorViews drops the cards of the executors r's caller does not
+// reach across the customer boundary.
+func (s *Server) reachableExecutorViews(r *http.Request, views []executorView) []executorView {
+	t := s.requestTenancy(r)
+	if !t.Active || t.HubWide {
+		return views
+	}
+	out := views[:0:0]
+	for _, v := range views {
+		if !authz.CustomerAllows(t, s.executorCustomer(v.ID)) {
+			continue
+		}
+		projects := v.Projects[:0:0]
+		for _, p := range v.Projects {
+			if s.callerReachesProject(r, p) {
+				projects = append(projects, p)
+			}
+		}
+		v.Projects = projects
+		out = append(out, v)
+	}
+	return out
 }
 
 // enrollRequest is the POST /api/executors/enroll body.
@@ -1642,6 +1678,11 @@ func (s *Server) handleProjectExecutorBind(w http.ResponseWriter, r *http.Reques
 	}
 
 	ex, getErr := executor.Get(id)
+	// Another customer's executor — or, for somebody inside a customer, one
+	// the hub's operator keeps — is not there to bind to (Task 20522).
+	if getErr == nil && !s.callerReachesExecutor(r, id) {
+		getErr = fmt.Errorf("%w: %q", executor.ErrExecutorNotFound, id)
+	}
 	if getErr == nil && executor.IsEphemeral(ex) {
 		// A pool's runner takes only the run its pool hands it (Task
 		// 20482): bound by name, it would be a way round the pool's access
@@ -1698,6 +1739,9 @@ func (s *Server) handleProjectExecutorBind(w http.ResponseWriter, r *http.Reques
 	}
 
 	if err := db.BindProjectExecutor(entry.Path, id, s.sessionIdentity(r).OwnerKey()); err != nil {
+		if writeCustomerBoundary(w, err) {
+			return
+		}
 		if errors.Is(err, statedb.ErrExecutorNotFound) {
 			jsonErr(w, fmt.Sprintf("executor %q has no record in the control-plane database", id),
 				http.StatusBadRequest)
@@ -1849,6 +1893,10 @@ func writeHostExecutionDenied(w http.ResponseWriter, denied *executor.HostExecut
 // the same way. A handler that fell back to a bare 500 would tell the operator
 // "something broke" about the one failure mode that is not a break at all.
 func jsonWorkloadErr(w http.ResponseWriter, err error) {
+	// The project's customer is suspended or closed (Task 20522).
+	if writeCustomerHold(w, err) {
+		return
+	}
 	// A project bound to an executor pool (Task 20482), asked for something
 	// that is not a run: its pool's runners take queued runs only.
 	var poolWait *executor.PoolCapacityError

@@ -272,7 +272,7 @@ func (s *Server) recipientGrant(user *oidcauth.Identity, tok *apitoken.Token) *g
 	}
 	if !s.authzActive() {
 		g := &grant{server: s, bypass: authz.SourceAuthzDisabled}
-		if user != nil && (s.Authz.HasRuntimeBindings() || s.membersExist()) {
+		if user != nil && (s.Authz.HasRuntimeBindings() || s.membersExist() || s.customersExist()) {
 			g.subject = subjectFromIdentity(user)
 		}
 		return g
@@ -557,7 +557,7 @@ func closeWithdrawn(ctx context.Context, conn *websocket.Conn, reason string) {
 // For a single stream; evictWithdrawnStreams asks the same question of all of
 // them against one listing.
 func (s *Server) streamWithdrawn(user *oidcauth.Identity, tok *apitoken.Token, workDir string) bool {
-	if s.memberStore() == nil {
+	if s.memberStore() == nil && !s.customersExist() {
 		// No memberships on this hub: nothing changes a stream's standing
 		// between its gate and its room.
 		return false

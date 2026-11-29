@@ -15,7 +15,8 @@ import (
 // Access is a Service acting for one principal. Who may do what:
 //
 //	list or read sources     knowledge.admin: every source. secret.own: the
-//	                         organisation's, and their own personal ones.
+//	                         organisation's, and their own personal ones —
+//	                         only their own for a caller inside a customer.
 //	create, change, delete   an org source: knowledge.admin. A personal one:
 //	                         its owner (secret.own); an admin may delete one,
 //	                         never change it — changing where it points would
@@ -55,6 +56,8 @@ func (a *Access) canSee(row statedb.KnowledgeSourceRow) bool {
 		return true
 	case row.Scope == ScopePersonal:
 		return a.owns(row)
+	case a.p.Confined:
+		return false
 	}
 	return a.mayOwn()
 }

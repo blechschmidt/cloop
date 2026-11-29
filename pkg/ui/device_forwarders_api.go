@@ -76,6 +76,11 @@ func (s *Server) handleForwardersList(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// The device forwarders are the hub operator's hardware, which nobody
+	// inside a customer reaches (Task 20522).
+	if s.requestTenancy(r).Confined {
+		rows = nil
+	}
 	hub, _ := s.forwarderHub()
 	connected := map[string]bool{}
 	if hub != nil {

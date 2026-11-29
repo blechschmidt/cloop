@@ -89,6 +89,10 @@ func (d *DB) PutProjectMember(row ProjectMemberRow, audit MemberAudit) (ProjectM
 		if err := requireTeamForShareTx(tx, row.IdentityKey); err != nil {
 			return nil, err
 		}
+		// And never one another customer owns (Task 20522, customers.go).
+		if err := requireShareWithinCustomerTx(tx, row.ProjectPath, row.IdentityKey); err != nil {
+			return nil, err
+		}
 		existing, found, err := getProjectMemberTx(tx, row.ProjectPath, row.IdentityKey)
 		if err != nil {
 			return nil, err

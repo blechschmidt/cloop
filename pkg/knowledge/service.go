@@ -87,6 +87,11 @@ type Principal struct {
 	// PrincipalFor builds one for callers that hold a resolver instead.
 	// Nil denies everything.
 	Decide func(authz.Scope) authz.Decision
+	// Confined marks a caller who belongs to one of the hub's customers
+	// (authz.Tenancy, Task 20522). The organisation's sources are the hub
+	// operator's: such a caller is not told they exist, and reaches one only
+	// where it is bound to a project they may read.
+	Confined bool
 }
 
 func (p Principal) allows(perm authz.Permission, scope authz.Scope) bool {

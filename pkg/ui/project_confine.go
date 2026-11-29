@@ -269,6 +269,12 @@ func checkDispatchConfinement(workDir string) error {
 	if strings.TrimSpace(workDir) == "" {
 		return nil
 	}
+	// And the customer that owns it is one that may run (Task 20522): every
+	// dispatch path asks this function, so a suspended customer's projects
+	// start nothing by any of them.
+	if err := checkCustomerAdmitsRun(workDir); err != nil {
+		return err
+	}
 	cp, _ := controlPlaneSource()
 	if strings.TrimSpace(cp) == "" {
 		return nil // no hub in this process: nothing registered to protect

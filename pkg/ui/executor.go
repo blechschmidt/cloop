@@ -467,6 +467,12 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 	if err := checkFeatureExecutor(workDir, ex); err != nil {
 		return nil, executor.Handle{}, err
 	}
+	// A customer's executor runs that customer's projects alone (Task 20522),
+	// whatever placed the run there: a binding, the registry default, a
+	// failover or a pool's runner.
+	if err := checkCustomerExecutor(workDir, ex); err != nil {
+		return nil, executor.Handle{}, err
+	}
 	// Before anything is minted or acquired: a refused run leaves no run id, no
 	// lease row and no egress session behind.
 	withhold, err := clear.settle(ex, workDir)
@@ -1072,6 +1078,10 @@ func runWorkloadEnvFor(ctx context.Context, workDir string, argv []string, envFo
 		return nil, fmt.Errorf("no executor available for %s: %w", workDir, err)
 	}
 	if err := checkFeatureExecutor(workDir, ex); err != nil {
+		return nil, err
+	}
+	// And the customer boundary, as startWorkloadAs applies it (Task 20522).
+	if err := checkCustomerExecutor(workDir, ex); err != nil {
 		return nil, err
 	}
 	withhold, err := clear.settle(ex, workDir)

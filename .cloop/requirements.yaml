@@ -920,3 +920,56 @@ requirements:
     tests:
       - name: links, navigation, Back and Forward, task details and the way back from a sign-in
         command: go test ./pkg/ui -run '^(TestDashboard_Addresses|TestDashboard_UnauthorizedPicksTheRightSignIn)$'
+  - id: R-42
+    title: On a hub with customers, a person who belongs to one customer shall reach nothing another customer owns.
+    status: approved
+    priority: must
+    tags: [security, tenancy, customers]
+    details: |-
+      A hub with no customers behaves as it did before customers existed. Once
+      it has one, a person who belongs to a customer (by name, through the
+      identity-provider group or the SCIM group it follows) reaches only what
+      that customer owns: every project, executor and pool route answers
+      another customer's resource, and the hub operator's own, with a 404
+      before its handler runs, whatever the person's role and however the
+      resource was shared with them; the project, executor, pool and team
+      lists, grants, knowledge sources and hub-wide pushes are narrowed alike;
+      and the person holds no hub-wide authority beyond working inside the
+      customer. A person in no customer reaches only what no customer owns,
+      and the hub's administrators reach everything. No binding, team share or
+      readers-list entry joins two customers, and an assignment that would
+      leave one is refused. Only the hub's administrators keep customers. The
+      rule is one predicate, and a gate lists every project, pool and executor
+      lookup in the dashboard with how it holds. Promised in
+      docs/security/model.md, "Customers".
+    tests:
+      - name: the predicate, and the ceiling on a customer's people
+        command: go test ./pkg/authz -run '^(TestCustomerAllows|TestCustomerCeiling)$'
+      - name: who belongs to a customer, and what it owns
+        command: go test ./pkg/customer -run '^(TestNoCustomersNoBoundary|TestMembershipByNameGroupAndDirectory|TestOwnershipAndAssign)$'
+      - name: no pairing joins two customers
+        command: go test ./pkg/statedb -run '^(TestPairingsNeverJoinTwoCustomers|TestAssignCustomerRefusals|TestCustomersMigrationIsAdditive)$'
+      - name: every project, pool and executor route, the hub-wide ceiling and shares
+        command: go test ./pkg/ui -run '^(TestCustomerBoundaryHidesAnotherCustomersProjectOnEveryProjectRoute|TestCustomerBoundaryHidesAnotherCustomersPoolOnEveryPoolRoute|TestCustomerBoundaryHidesAnotherCustomersExecutorOnEveryExecutorRoute|TestCustomerBoundaryCapsHubWideAuthority|TestCustomerBoundaryRefusesPairingsAcrossCustomers|TestNoCustomersNoBoundaryOverHTTP)$'
+        timeout: 20m
+      - name: one definition, and every lookup classified
+        command: go test ./tests/arch -run '^(TestEveryProjectPoolAndExecutorLookupIsClassified|TestTheCustomerBoundaryHasOneDefinition|TestTheCustomerBoundaryIsAskedWhereItMustBe)$'
+  - id: R-43
+    title: Until a suspended customer is resumed, its projects shall start no run and its people reach none of what it owns.
+    status: approved
+    priority: must
+    tags: [security, tenancy, customers]
+    details: |-
+      Suspending a customer refuses every new run of its projects, by any path
+      that dispatches one: a person's Start, an automatic resume, a failover, a
+      pool's queue, a requirements check or a dashboard model call. Its people
+      lose sight of its projects at once, and their open dashboard streams and
+      sandbox terminals into them are closed. Resuming lets them back in. A
+      closed customer is never reopened, and nothing new is assigned to it.
+      Promised in docs/security/model.md, "Customers".
+    tests:
+      - name: what each status lets a customer's people do
+        command: go test ./pkg/customer -run '^TestTenancyAndStatuses$'
+      - name: a suspension over HTTP, a dispatch it refuses and the sockets it closes
+        command: go test ./pkg/ui -run '^(TestSuspendingACustomerShutsItsPeopleOutAndRefusesRuns|TestSuspendingACustomerClosesItsPeoplesLiveSockets)$'
+        timeout: 20m

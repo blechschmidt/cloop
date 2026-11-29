@@ -93,6 +93,10 @@ func (d *DB) AddProjectReader(row ProjectReaderRow, audit ReaderAudit) (ProjectR
 			row = existing
 			return nil, nil
 		}
+		// Never between two customers' projects (Task 20522, customers.go).
+		if err := requireReaderWithinCustomerTx(tx, row.ProjectPath, row.ReaderPath); err != nil {
+			return nil, err
+		}
 		id, err := newProjectReaderID()
 		if err != nil {
 			return nil, err

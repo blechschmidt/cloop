@@ -37,6 +37,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/clijson"
 	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/cost"
+	"github.com/blechschmidt/cloop/pkg/customer"
 	"github.com/blechschmidt/cloop/pkg/decompose"
 	"github.com/blechschmidt/cloop/pkg/diskusage"
 	"github.com/blechschmidt/cloop/pkg/epic"
@@ -938,6 +939,11 @@ type Server struct {
 	// membership store; nil means no team exists, and only Everyone does.
 	teams teamStoreState
 
+	// customers holds the customer store and its database handle (Task
+	// 20522): the tenants above people, teams, projects and executor pools.
+	// Nil means the hub has no customers, and no customer boundary.
+	customers customerStoreState
+
 	// pools is the executor pool machinery (Task 20482): the pool store, the
 	// controllers' feeds' wake-ups, and the dispatcher's kick channel. See
 	// executor_pools.go.
@@ -1608,6 +1614,9 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.watchMemberships(watcherCtx)
 	// And the teams, for the same reason (Task 20478).
 	go s.watchTeams(watcherCtx)
+	// And the customers (Task 20522): a suspension made where no bus reaches
+	// still closes its people's streams within seconds.
+	go s.watchCustomers(watcherCtx)
 	// Every member removes the Claude homes of identities the control plane
 	// denies from its own tree, now and hourly — its tree is its own, so not
 	// a leader duty (Task 20422). See claude_sweep.go.
@@ -1845,6 +1854,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// And the project memberships, read from the same path.
 	s.closeMemberStore()
 	s.closeTeamStore()
+	s.closeCustomerStore()
 	// And the executor pools' handle, which the agent endpoint and the
 	// controllers' feeds read through until the listener stopped.
 	s.closePools()
@@ -2552,8 +2562,14 @@ func (s *Server) deliverToProject(workDir string, msg wsMessage) {
 	}
 }
 
-// deliverToAll sends msg to every WebSocket client of this member.
+// deliverToAll sends msg to every WebSocket client of this member — on a hub
+// with customers, to each as far as the customer boundary lets it hear of what
+// msg names (Task 20522, customerMessageFor).
 func (s *Server) deliverToAll(msg wsMessage) {
+	if s.customersExist() {
+		s.deliverToAllWithinBoundary(msg)
+		return
+	}
 	s.hubMu.Lock()
 	defer s.hubMu.Unlock()
 	for _, clients := range s.hubClients {
@@ -3962,6 +3978,10 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	// directory the hub will not bind is refused whatever the caller holds,
 	// and no credential granted afterwards would change that.
 	if s.refuseUnconfined(w, s.resolveWorkDir(r)) {
+		return
+	}
+	// A suspended or closed customer's project starts no run (Task 20522).
+	if s.refuseHeldCustomer(w, s.resolveWorkDir(r)) {
 		return
 	}
 	if !s.admitExecutorAudienceForProject(w, r, s.resolveWorkDir(r)) {
@@ -7588,6 +7608,10 @@ func (s *Server) handleProjectRun(w http.ResponseWriter, r *http.Request) {
 	if s.refuseUnconfined(w, entry.Path) {
 		return
 	}
+	// A suspended or closed customer's project starts no run (Task 20522).
+	if s.refuseHeldCustomer(w, entry.Path) {
+		return
+	}
 	if !s.admitExecutorAudienceForProject(w, r, entry.Path) {
 		return
 	}
@@ -7764,6 +7788,10 @@ func (s *Server) handleProjectNew(w http.ResponseWriter, r *http.Request) {
 		// default executor with no credentials, which is what every existing
 		// client sends.
 		projectAccessRequest
+		// Customer is the customer the project is for, by id or slug (Task
+		// 20522). Somebody inside exactly one customer need not say: their
+		// projects are their customer's. Empty otherwise means none.
+		Customer string `json:"customer"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -7828,7 +7856,29 @@ func (s *Server) handleProjectNew(w http.ResponseWriter, r *http.Request) {
 		// must not be one the bind route would have refused. The run-time
 		// gate would refuse the first run anyway; this refuses before there
 		// is a project to clean up.
+		// Across the customer boundary an executor is not there (Task 20522):
+		// answered before its access list, whose refusal would say it is.
+		if id := strings.TrimSpace(access.ExecutorID); id != "" && !s.callerReachesExecutor(r, id) {
+			jsonErr(w, fmt.Sprintf("executor %q is not available on this control plane: %v", id,
+				fmt.Errorf("%w: %q", executor.ErrExecutorNotFound, id)), http.StatusBadRequest)
+			return
+		}
 		if id := strings.TrimSpace(access.ExecutorID); id != "" && !s.admitExecutorAudience(w, r, id) {
+			return
+		}
+	}
+
+	// Which customer the project is for (Task 20522), decided before anything
+	// exists, and an executor named for it must be one that customer may use.
+	newCustomer, ok := s.customerForNewProject(w, r, req.Customer)
+	if !ok {
+		return
+	}
+	if id := strings.TrimSpace(access.ExecutorID); id != "" && s.customersExist() {
+		ec := s.executorCustomer(id)
+		if ec != "" && newCustomer != "" && ec != newCustomer {
+			writeCustomerBoundary(w, &statedb.CustomerBoundaryError{Pairings: []statedb.CustomerPairing{{
+				Kind: "binding", Project: req.Dir, Other: id, ProjectCustomer: newCustomer, OtherCustomer: ec}}})
 			return
 		}
 	}
@@ -7967,6 +8017,28 @@ func (s *Server) handleProjectNew(w http.ResponseWriter, r *http.Request) {
 	// request stays — deleting a developer's tree to tidy up a failed API call
 	// is worse than anything it would clean up after — and one this request
 	// made goes with its claim (the deferred cleanup above).
+	// The project's customer, recorded before its executor is bound so the
+	// binding is checked against it (Task 20522). A row a removed project left
+	// at this path is overwritten, so nobody inherits a customer by reusing a
+	// directory; a creation that does not finish forgets it again.
+	if store := s.customerStore(); store.Any() {
+		if _, err := store.Assign(customer.ResourceProject, abs, newCustomer, s.auditActor(r),
+			s.customerAudit(r, auditaction.ActionCustomerAssign, map[string]any{"reason": "created for the customer"})); err != nil {
+			releaseProject()
+			writeCustomerError(w, err)
+			return
+		}
+		defer func() {
+			if !created {
+				if db, err := s.controlPlaneDB(); err == nil {
+					_ = db.ForgetProjectCustomer(abs)
+					db.Close()
+				}
+				store.Invalidate()
+			}
+		}()
+	}
+
 	rollbackAccess := func() {}
 	if access.requested() {
 		rollback, accessErr := s.applyProjectAccess(r, accessBrokers, abs, access)
@@ -8257,6 +8329,11 @@ func (s *Server) handleProjectDelete(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, "failed to update registry: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// And its customer (Task 20522), after the registry: a project created
+	// here next starts owned by whoever creates it, not by a customer it never
+	// belonged to. A failure leaves a row naming no registered project, which
+	// the next creation at this path overwrites.
+	s.forgetProjectCustomer(entry.Path)
 	// Its open streams go with it (Task 20366): rooms are keyed by path, so a
 	// socket left in this one would be sent whatever is registered here next.
 	s.closeProjectStreams(entry.Path, "this project was removed from the hub")

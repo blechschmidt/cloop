@@ -187,7 +187,8 @@ func (s *Server) knowledgeStreamPrincipal(c streamCredential) (knowledge.Princip
 	if who != nil {
 		identity = secretbroker.NormalizeOwner(who.OwnerKey())
 	}
-	return knowledge.Principal{Identity: identity, Decide: s.recipientGrant(user, tok).decide}, true
+	g := s.recipientGrant(user, tok)
+	return knowledge.Principal{Identity: identity, Decide: g.decide, Confined: g.tenancy().Confined}, true
 }
 
 // knowledgePush is a knowledge_source message: the source as its recipient

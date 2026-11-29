@@ -12,6 +12,32 @@ schema and the hub's HTTP API may change in any release.
 
 ### Security
 
+- **Customer accounts: a tenant above people, teams, projects, executors and
+  executor pools.** A hub one provider runs for several organisations had no
+  line between them: a person given a role hub-wide, or a project shared with
+  `everyone`, reached every organisation's work. A hub can now keep customers
+  (`cloop customer create|list|show|suspend|resume|close|assign|member`,
+  `/api/customers`), each with a slug, a name, a billing contact and a status,
+  and own projects, executors, pools and teams. With none, nothing changes.
+  With one, access is denied by default across them, decided by one predicate,
+  `authz.CustomerAllows`: a person who belongs to customer A never reads,
+  lists, shares with, binds to or moves into anything customer B owns, nor
+  anything the operator keeps for itself, whatever their role or what was
+  shared with them. Every project, executor and pool route answers another
+  customer's resource with a 404 before its handler runs; lists, grants,
+  knowledge sources and hub-wide pushes are narrowed alike; and a customer's
+  people hold no hub-wide authority beyond working inside it, administer none
+  of the executor fleet and hand out none of the organisation's shared
+  credentials. No binding, team share or readers-list entry joins two
+  customers, and a customer's executor or pool runs that customer's projects
+  alone, checked again on the executor every dispatch resolves to. Membership
+  comes from a named row, an identity-provider group or a SCIM group. Only hub
+  administrators keep customers. Suspending one stops its projects' runs and
+  closes its people's streams and terminals into it; closing is for good.
+  Every change is in the audit trail (`customer.*`). Migration 0106 is
+  additive; builds from before it enforce no boundary, so upgrade every hub
+  member before the first customer (Task 20522).
+
 - **The OpenTelemetry SDK is updated from v1.45.0 to v1.47.0.** In v1.45.0 a
   span attribute made of U+FFFD runes passed the attribute value length limit
   (GO-2026-6974), and cloop's tracing calls that code when tracing is enabled

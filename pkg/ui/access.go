@@ -270,7 +270,12 @@ func (s *Server) subjectIsHubAdmin(sub *authz.Subject) bool {
 	if !s.authzActive() {
 		return false
 	}
-	return s.Authz.Resolve(sub, authz.GlobalScope).Role == authz.RoleAdmin
+	if s.Authz.Resolve(sub, authz.GlobalScope).Role != authz.RoleAdmin {
+		return false
+	}
+	// A person who belongs to a customer administers nothing of the hub,
+	// whatever a mapping gives them (Task 20522): they are held inside it.
+	return !s.subjectConfined(sub)
 }
 
 // identityIsHubAdmin is subjectIsHubAdmin for an identity.
@@ -295,6 +300,9 @@ type projectViewer struct {
 	// pinned: the policy names projects, so a binding may admit this viewer
 	// to one they were not shared.
 	pinned bool
+	// tenancy is where the viewer stands at the customer boundary (Task
+	// 20522): decided before owners, shares and teams, and no share crosses it.
+	tenancy authz.Tenancy
 }
 
 // viewerFor builds user's projectViewer.
@@ -303,7 +311,7 @@ func (s *Server) viewerFor(user *oidcauth.Identity) projectViewer {
 		return projectViewer{all: true}
 	}
 	sub := subjectFromIdentity(user)
-	v := projectViewer{subject: sub, key: subjectMemberKey(sub)}
+	v := projectViewer{subject: sub, key: subjectMemberKey(sub), tenancy: s.subjectTenancy(sub)}
 	if s.subjectIsHubAdmin(sub) {
 		v.admin = true
 		return v
@@ -316,7 +324,16 @@ func (s *Server) viewerFor(user *oidcauth.Identity) projectViewer {
 // viewerSees reports whether v may see entry. names maps a project's path to
 // its registry name, for a binding that names the project; nil looks it up.
 func (s *Server) viewerSees(v projectViewer, entry multiui.ProjectEntry, names map[string]string) bool {
-	if v.all || v.admin || entry.Owner == "" {
+	if v.all || v.admin {
+		return true
+	}
+	// The customer boundary first (Task 20522): another customer's project —
+	// or, for somebody inside a customer, the hub operator's own — is not
+	// there, whatever it was shared with or a mapping names.
+	if !authz.CustomerAllows(v.tenancy, s.projectCustomer(entry.Path)) {
+		return false
+	}
+	if entry.Owner == "" {
 		// An unowned project is the operator's: visible to everyone, and the
 		// role policy decides what each may do there (narrowToReadable then
 		// drops the ones a caller cannot read).

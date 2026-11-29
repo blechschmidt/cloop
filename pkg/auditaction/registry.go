@@ -3228,6 +3228,101 @@ var registry = []Entry{
 		Note:      "Removes the person's named membership only: somebody on the team through its identity-provider or SCIM group stays on it until the group changes.",
 	},
 
+	// ── customer ───────────────────────────────────────────────────────────
+	// Customer accounts (Task 20522): the tenant above people, teams, projects
+	// and executor pools on a hub a service provider runs for several
+	// organisations. Only the hub's administrators write them. Each row is
+	// committed in the same transaction as the change it records. entity_id is
+	// the customer's id, "<customer>|<identity>" for a member, and
+	// "<kind>|<resource>" for an assignment.
+	{
+		Action:    ActionCustomerCreate,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator creates a customer account.",
+		Payload:   customerPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`via` is \"api\" or \"cli\". `idp_group` and `scim_group` name the groups whose members belong to the customer " +
+			"without being added by name. The first customer turns the customer boundary on for the whole hub.",
+	},
+	{
+		Action:    ActionCustomerUpdate,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator renames a customer, changes its billing contact, or changes the groups it follows.",
+		Payload:   customerPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "`previous` holds the fields as they were. Relinking a group changes who belongs to the customer.",
+	},
+	{
+		Action:    ActionCustomerSuspend,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator suspends a customer.",
+		Payload:   customerPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "From this row on the customer's projects start no new run, and its people's open streams and sandbox " +
+			"terminals into what it owns are closed. `reason` is the administrator's.",
+	},
+	{
+		Action:    ActionCustomerResume,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator resumes a suspended customer.",
+		Payload:   customerPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+	},
+	{
+		Action:    ActionCustomerClose,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator closes a customer.",
+		Payload:   customerPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "A closed customer is never reopened. What it owns stays its own, out of everybody's reach but the hub " +
+			"administrators', until they assign it elsewhere.",
+	},
+	{
+		Action:    ActionCustomerMemberAdd,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator adds a person to a customer by name, or changes their role on it.",
+		Payload:   customerPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "`role` is customer.admin or customer.member; `previous_role` is set when a role changed.",
+	},
+	{
+		Action:    ActionCustomerMemberRemove,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator takes a person off a customer.",
+		Payload:   customerPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "Removes the named membership only: somebody in the customer through its identity-provider or SCIM group stays in it " +
+			"until the group changes. Offboarding a person leaves their customer memberships in place, so that taking " +
+			"their access away never also releases them from their customer's boundary.",
+	},
+	{
+		Action:    ActionCustomerAssign,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A project, executor, executor pool or team is moved to a customer or off one, or a project is created for one.",
+		Payload:   customerPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`kind` is project, executor, pool or team; `resource` the project's hub path, the executor's or pool's id, " +
+			"or the team's slug; `customer` and `previous_customer` the owner after and before, empty for none. " +
+			"An assignment that would leave a project paired with another customer's executor, pool, team or project is " +
+			"refused and writes no row.",
+	},
+
 	// ── audit ──────────────────────────────────────────────────────────────
 	// The trail's record of itself. A row that could not be appended leaves
 	// no trace in a hash chain — the next append links to the last one that
@@ -3434,4 +3529,8 @@ var (
 	projectMovePayload = []string{"move", "project", "project_path", "source", "target", "phase", "abandon_source",
 		"failed_phase", "error", "delivery", "captured_bytes"}
 	teamPayload = []string{"team", "name", "idp_group", "scim_group", "previous", "identity", "members", "shares", "via", "reason", "os_user"}
+
+	// customerPayload is what every customer row carries.
+	customerPayload = []string{"customer", "slug", "name", "status", "billing_contact", "idp_group", "scim_group", "previous",
+		"identity", "role", "previous_role", "kind", "resource", "previous_customer", "via", "reason", "os_user"}
 )

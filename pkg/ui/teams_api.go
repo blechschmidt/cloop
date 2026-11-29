@@ -30,6 +30,7 @@ import (
 
 	"github.com/blechschmidt/cloop/pkg/apierror"
 	"github.com/blechschmidt/cloop/pkg/auditaction"
+	"github.com/blechschmidt/cloop/pkg/authz"
 	"github.com/blechschmidt/cloop/pkg/hubteam"
 	"github.com/blechschmidt/cloop/pkg/jsonbody"
 	"github.com/blechschmidt/cloop/pkg/logger"
@@ -87,9 +88,13 @@ func (s *Server) handleTeams(w http.ResponseWriter, r *http.Request) {
 	}
 	shares := map[string][]teamProjectView{}
 	names := projectNamesByPath(s.allProjectEntries())
+	// Across the customer boundary (Task 20522), neither another customer's
+	// teams nor its projects are named — which matters on a hub without a
+	// role policy, where everyone in no customer holds user.manage.
+	tenancy := s.requestTenancy(r)
 	for _, m := range s.memberStore().All() {
 		slug, isTeam := teamShareSlug(m)
-		if !isTeam {
+		if !isTeam || !authz.CustomerAllows(tenancy, s.projectCustomer(m.ProjectPath)) {
 			continue
 		}
 		name := names[m.ProjectPath]
@@ -102,6 +107,9 @@ func (s *Server) handleTeams(w http.ResponseWriter, r *http.Request) {
 	everyone := hubteam.BuiltinTeam()
 	resp.Teams = append(resp.Teams, teamView{Team: everyone, Builtin: true, Projects: nonNilProjects(shares[everyone.Slug])})
 	for _, t := range store.All() {
+		if !authz.CustomerAllows(tenancy, s.teamCustomer(t.Slug)) {
+			continue
+		}
 		resp.Teams = append(resp.Teams, teamView{Team: t, Projects: nonNilProjects(shares[t.Slug])})
 	}
 	jsonOK(w, resp)
@@ -301,7 +309,8 @@ func (s *Server) teamAt(w http.ResponseWriter, r *http.Request, store *hubteam.S
 		return hubteam.Team{}, false
 	}
 	t, ok := store.Get(slug)
-	if !ok {
+	// Another customer's team is not there (Task 20522).
+	if !ok || !authz.CustomerAllows(s.requestTenancy(r), s.teamCustomer(slug)) {
 		apierror.WriteError(w, apierror.New(apierror.CodeNotFound, "there is no team "+slug+" on this hub"))
 		return hubteam.Team{}, false
 	}

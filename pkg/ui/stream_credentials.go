@@ -617,7 +617,10 @@ func (s *Server) evictEndedCredentialStreams(match func(streamCredential) bool) 
 // reach it as it reaches a dashboard stream.
 type attachStream struct {
 	cred streamCredential
-	kick chan streamEnd
+	// workDir is the project the terminal is attached in, for the re-check a
+	// customer change makes of every open terminal (Task 20522).
+	workDir string
+	kick    chan streamEnd
 }
 
 // attachStreamSet is the hub's open terminals.
@@ -626,8 +629,8 @@ type attachStreamSet struct {
 	m  map[*attachStream]struct{}
 }
 
-func (s *Server) registerAttachStream(cred streamCredential) *attachStream {
-	t := &attachStream{cred: cred, kick: make(chan streamEnd, 1)}
+func (s *Server) registerAttachStream(cred streamCredential, workDir string) *attachStream {
+	t := &attachStream{cred: cred, workDir: workDir, kick: make(chan streamEnd, 1)}
 	s.attachStreams.mu.Lock()
 	if s.attachStreams.m == nil {
 		s.attachStreams.m = make(map[*attachStream]struct{})

@@ -347,7 +347,7 @@ func (s *Server) pumpAttachSession(open attachOpen, ws *websocket.Conn, conn exe
 	// Registered so that a revocation this hub hears of reaches the terminal
 	// at once, as it reaches a dashboard stream (Task 20398) — and checked
 	// once more now that it can be found, for one heard while it opened.
-	stream := s.registerAttachStream(open.cred)
+	stream := s.registerAttachStream(open.cred, open.workDir)
 	defer s.unregisterAttachStream(stream)
 	if end, gone := s.credentialEnded(open.cred); gone {
 		return closeAttachEnded(ctx, ws, end)

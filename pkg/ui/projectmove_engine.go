@@ -1523,13 +1523,17 @@ func (s *Server) handleProjectMoveStart(w http.ResponseWriter, r *http.Request) 
 		jsonErr(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// The target's access list, as for a bind. Across the customer boundary
+	// a target does not exist (Task 20522): its access list is not asked —
+	// its refusal would say it does — and the preflight reports it as one
+	// that does not (moveEnv.Executor, moveEnv.Pool).
 	switch {
 	case target.ExecutorID != "":
-		if !s.admitExecutorAudience(w, r, target.ExecutorID) {
+		if s.callerReachesExecutor(r, target.ExecutorID) && !s.admitExecutorAudience(w, r, target.ExecutorID) {
 			return
 		}
 	case target.PoolID != "":
-		if !s.admitPoolAudience(w, r, target.PoolID) {
+		if s.callerReachesExecutor(r, "pool:"+target.PoolID) && !s.admitPoolAudience(w, r, target.PoolID) {
 			return
 		}
 	}

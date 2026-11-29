@@ -699,6 +699,11 @@ func (s *Server) onBusInvalidate(ev hubcluster.Event) {
 		// 20478): reload now; the reload closes the streams of anybody who
 		// lost a project the team gave them.
 		s.onBusTeamsInvalidate()
+	case invalidateCustomers:
+		// A customer changed on another member, or by `cloop customer` (Task
+		// 20522): reload now; the reload closes the streams and terminals of
+		// anybody it shut out.
+		s.onBusCustomersInvalidate()
 	case invalidateRunMoved:
 		var p struct {
 			Project string `json:"project"`

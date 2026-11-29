@@ -122,6 +122,9 @@ func (s *Server) poolStoreFor(w http.ResponseWriter) (*executorpool.Store, bool)
 
 // writePoolErr renders a pool store error.
 func writePoolErr(w http.ResponseWriter, err error) {
+	if writeCustomerBoundary(w, err) {
+		return
+	}
 	var capErr *statedb.PoolAtCapacityError
 	switch {
 	case errors.Is(err, executorpool.ErrInvalidSpec):
@@ -154,7 +157,12 @@ func (s *Server) handleExecutorPoolsList(w http.ResponseWriter, r *http.Request)
 	}
 	access := s.poolAccessFor(store)
 	out := make([]poolView, 0, len(pools))
+	tenancy := s.requestTenancy(r)
 	for _, p := range pools {
+		// Another customer's pool is not listed (Task 20522).
+		if !authz.CustomerAllows(tenancy, s.poolCustomer(p.ID)) {
+			continue
+		}
 		v := s.newPoolView(store, p, true)
 		if snap, _, err := store.Snapshot(p, access); err == nil {
 			v.Snapshot = &snap
@@ -401,6 +409,10 @@ func (s *Server) bindProjectToPool(w http.ResponseWriter, r *http.Request, db *s
 		return
 	}
 	pool, err := store.Get(poolID)
+	if err == nil && !authz.CustomerAllows(s.requestTenancy(r), s.poolCustomer(pool.ID)) {
+		// Across the customer boundary (Task 20522): no such pool.
+		err = fmt.Errorf("%w: %s", executorpool.ErrNotFound, poolID)
+	}
 	if err != nil {
 		writePoolErr(w, err)
 		return

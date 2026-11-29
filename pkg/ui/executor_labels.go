@@ -598,7 +598,17 @@ func (s *Server) annotateLabelMatches(r *http.Request, db *statedb.DB, grants []
 			f := loadLabelFleet(db)
 			fleet = &f
 		}
-		grants[i].LabelMatches = fleet.matches(sub)
+		m := fleet.matches(sub)
+		// Only the executors the caller reaches across the customer boundary
+		// are named (Task 20522).
+		reached := m.Executors[:0:0]
+		for _, e := range m.Executors {
+			if s.callerReachesExecutor(r, e.ID) {
+				reached = append(reached, e)
+			}
+		}
+		m.Executors = reached
+		grants[i].LabelMatches = m
 	}
 }
 
@@ -632,6 +642,15 @@ func (s *Server) handleGrantSubjectMatches(w http.ResponseWriter, r *http.Reques
 		} else {
 			defer db.Close()
 			view.Matches = loadLabelFleet(db).matches(sub)
+			// Only the executors the caller reaches across the customer
+			// boundary are named (Task 20522).
+			reached := view.Matches.Executors[:0:0]
+			for _, e := range view.Matches.Executors {
+				if s.callerReachesExecutor(r, e.ID) {
+					reached = append(reached, e)
+				}
+			}
+			view.Matches.Executors = reached
 		}
 	}
 	jsonOK(w, view)

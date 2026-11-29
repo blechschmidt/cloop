@@ -319,17 +319,27 @@ func (d *DB) BindProjectExecutor(projectPath, executorID, boundBy string) error 
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	tx, err := d.conn.Begin()
+	if err != nil {
+		return fmt.Errorf("statedb: bind project executor: %w", classifyDriverErr(err))
+	}
+	defer tx.Rollback() //nolint:errcheck
 
 	var exists int
-	err := d.conn.QueryRow(`SELECT 1 FROM executors WHERE id = ?`, executorID).Scan(&exists)
+	err = tx.QueryRow(`SELECT 1 FROM executors WHERE id = ?`, executorID).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: %q", ErrExecutorNotFound, executorID)
 	}
 	if err != nil {
 		return fmt.Errorf("statedb: bind project executor: %w", classifyDriverErr(err))
 	}
+	// Never across two customers (Task 20522, customers.go): checked in the
+	// transaction that binds, so an assignment racing it cannot leave one.
+	if err := requireBindingWithinCustomerTx(tx, projectPath, executorID); err != nil {
+		return err
+	}
 
-	_, err = d.conn.Exec(
+	_, err = tx.Exec(
 		`INSERT INTO project_executors(project_path, executor_id, bound_at, bound_by)
 		 VALUES(?,?,?,?)
 		 ON CONFLICT(project_path) DO UPDATE SET
@@ -339,6 +349,10 @@ func (d *DB) BindProjectExecutor(projectPath, executorID, boundBy string) error 
 		projectPath, executorID, time.Now().UTC().Format(time.RFC3339Nano), boundBy)
 	if err != nil {
 		return fmt.Errorf("statedb: bind project %q to executor %q: %w",
+			projectPath, executorID, classifyDriverErr(err))
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("statedb: bind project %q to executor %q: commit: %w",
 			projectPath, executorID, classifyDriverErr(err))
 	}
 	return nil

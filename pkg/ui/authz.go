@@ -94,7 +94,7 @@ func (s *Server) authzActiveFor(r *http.Request) bool {
 // true of the identity it was shared with, so the gate has to reach decide()
 // and let it apply the granted role. authzActiveFor keeps its narrower meaning.
 func (s *Server) authzGateFor(r *http.Request) bool {
-	return s.authzActiveFor(r) || s.runtimeBindingsExist() || s.membersExist()
+	return s.authzActiveFor(r) || s.runtimeBindingsExist() || s.membersExist() || s.customersExist()
 }
 
 // runtimeBindingsExist reports whether an operator has written any runtime role
@@ -160,14 +160,61 @@ type grant struct {
 
 	mu    sync.Mutex
 	cache map[authz.Scope]authz.Decision
+
+	// tenancy is where the caller stands at the customer boundary (Task
+	// 20522, customers.go), worked out once per grant.
+	tenancyOnce sync.Once
+	ten         authz.Tenancy
 }
 
-// decide returns the caller's decision for scope, memoized.
+// tenancy is where the caller stands at the customer boundary: a token acts
+// for its owner, a token nobody owns and every bypass for the operator, and a
+// grant with neither a subject nor a bypass — a session that stopped
+// resolving — for nobody, who reaches nothing.
+func (g *grant) tenancy() authz.Tenancy {
+	if g == nil || g.server == nil {
+		return authz.Tenancy{Active: true, Confined: true}
+	}
+	g.tenancyOnce.Do(func() {
+		s := g.server
+		switch {
+		case !s.customersExist():
+			g.ten = authz.Tenancy{}
+		case g.token != nil && g.token.Owner != nil:
+			g.ten = s.subjectTenancy(subjectFromOwner(g.token.Owner))
+		case g.token != nil:
+			// A token nobody owns is a service credential the operator had
+			// minted — or, on a hub without a role policy, anyone in no
+			// customer could. It stands where they do: with what no customer
+			// owns. Reaching every customer takes a person who administers
+			// the hub, or the static token.
+			g.ten = authz.Tenancy{Active: true}
+		case g.subject != nil:
+			g.ten = s.subjectTenancy(g.subject)
+		case g.bypass != "":
+			g.ten = authz.Tenancy{Active: true, HubWide: true}
+		default:
+			g.ten = authz.Tenancy{Active: true, Confined: true}
+		}
+	})
+	return g.ten
+}
+
+// decide returns the caller's decision for scope: what the role policy,
+// project access and the caller's credential give them there, within the
+// customer boundary (Task 20522) — nothing on another customer's project or
+// executor, and for somebody inside a customer no hub-wide authority beyond
+// authz.CustomerCeiling.
 func (g *grant) decide(scope authz.Scope) authz.Decision {
 	if g == nil {
 		// Fail closed: a missing grant must never read as "allowed".
 		return authz.Deny(authz.SourceUnauthenticated, "", scope)
 	}
+	return g.server.customerBound(g.tenancy(), scope, g.decideAccess(scope))
+}
+
+// decideAccess is decide without the customer boundary, memoized.
+func (g *grant) decideAccess(scope authz.Scope) authz.Decision {
 	if g.token != nil {
 		// Checked before bypass so that presenting a PAT to a hub with OIDC
 		// disabled resolves to the token's own roles rather than to the
@@ -306,10 +353,16 @@ func (s *Server) newGrant(r *http.Request) *grant {
 		//
 		// Memberships need the subject for the same reason (Task 20366):
 		// decide() looks one up before taking the bypass. Same cost profile —
-		// a cached slice length.
-		if s.Authz.HasRuntimeBindings() || s.membersExist() {
+		// a cached slice length. So does the customer boundary (Task 20522):
+		// who the caller is decides which customer they are held in.
+		if s.Authz.HasRuntimeBindings() || s.membersExist() || s.customersExist() {
 			if id := s.sessionIdentity(r); id != nil {
 				g.subject = subjectFromIdentity(id)
+			} else if s.customersExist() && presentsSessionCredential(r) && !admittedByStaticToken(r) {
+				// A session that stopped resolving is nobody — not the
+				// operator the bypass would otherwise stand for, who reaches
+				// every customer (Task 20522).
+				return &grant{server: s}
 			}
 		}
 		return g

@@ -435,6 +435,13 @@ func poolRunFault(err error) bool {
 	if _, ok := asHarnessRefusal(err); ok {
 		return true
 	}
+	// The project's customer is suspended or closed, or the runner is not
+	// its customer's (Task 20522): no runner would start it either.
+	var held *customerHoldError
+	var crossing *customerExecutorError
+	if errors.As(err, &held) || errors.As(err, &crossing) {
+		return true
+	}
 	if _, ok := errStarterUnavailable(err); ok {
 		return true
 	}

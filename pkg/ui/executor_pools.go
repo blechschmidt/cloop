@@ -252,6 +252,11 @@ func (s *Server) identityMayReadProject(key, workDir string) (bool, error) {
 	}
 	sub := subjectFromIdentity(user)
 	scope := s.workDirScope(workDir)
+	// Never across the customer boundary (Task 20522): an owned pool's
+	// runners are its owner's machines.
+	if !authz.CustomerAllows(s.subjectTenancy(sub), s.projectCustomer(workDir)) {
+		return false, nil
+	}
 	if s.authzActive() {
 		return s.subjectAuthority(sub, scope).Allows(authz.PermProjectRead), nil
 	}

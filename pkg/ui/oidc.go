@@ -549,8 +549,11 @@ func (s *Server) visibleProjectEntries(r *http.Request) []multiui.ProjectEntry {
 		return entries
 	}
 	// A caller with no project.read hub-wide sees the projects they can read
-	// and no others (narrowToReadable, members.go).
-	return s.narrowToReadable(s.grantFor(r), s.filterEntriesForIdentity(s.recipientIdentity(r), entries))
+	// and no others (narrowToReadable, members.go) — and, on a hub with
+	// customers, none across the boundary, whatever credential they hold
+	// (Task 20522).
+	return s.reachableEntries(s.requestTenancy(r),
+		s.narrowToReadable(s.grantFor(r), s.filterEntriesForIdentity(s.recipientIdentity(r), entries)))
 }
 
 // filterEntriesForToken narrows entries to a token's ProjectScope. A nil token
@@ -677,6 +680,9 @@ func (s *Server) filterStatusesForRecipient(user *oidcauth.Identity, tok *apitok
 	// recipient is pushed has the indices their requests resolve against.
 	if s.oidcEnabled() {
 		if narrowed, changed := s.narrowStatusesToReadable(s.recipientGrant(user, tok), entries, statuses); changed {
+			statuses, stats = narrowed, multiui.Aggregate(narrowed)
+		}
+		if narrowed, changed := s.reachableStatuses(s.recipientTenancy(user, tok), statuses); changed {
 			statuses, stats = narrowed, multiui.Aggregate(narrowed)
 		}
 	}

@@ -266,6 +266,10 @@ func (s *Server) handleProjectMemberAdd(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	// Only within the project's customer (Task 20522).
+	if s.refuseShareAcrossCustomers(w, r, entry.Path, key) {
+		return
+	}
 	if msg := s.membershipWouldAddNothing(entry, key); msg != "" {
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict, msg))
 		return
@@ -795,6 +799,9 @@ func writeMemberError(w http.ResponseWriter, code apierror.Code, err error) {
 // the failure for an operator; nothing about the table's contents leaks
 // through it.
 func (s *Server) writeMemberStoreError(w http.ResponseWriter, err error) {
+	if writeCustomerBoundary(w, err) {
+		return
+	}
 	var refused *memberRefusal
 	if errors.As(err, &refused) {
 		refused.write(w)

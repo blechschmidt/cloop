@@ -56,7 +56,8 @@ type Route struct {
 	Public bool
 
 	// Scope names what the permission is evaluated against ("global",
-	// "project", "project-index", "executor", "project-list", "stream").
+	// "project", "project-index", "executor", "project-list", "stream",
+	// "pool").
 	// Empty when not applicable.
 	Scope string
 
@@ -297,7 +298,8 @@ func responses(rt Route) map[string]any {
 		// A project the caller cannot see is reported as absent rather
 		// than forbidden, so the 404 is part of the access-control
 		// contract and not only a routing outcome.
-		if rt.Scope == "project" || rt.Scope == "project-index" || rt.Scope == "executor" || rt.Scope == "stream" {
+		if rt.Scope == "project" || rt.Scope == "project-index" || rt.Scope == "executor" || rt.Scope == "stream" ||
+			rt.Scope == "pool" {
 			out["404"] = map[string]any{"description": "The resource does not exist, or is not visible to this caller"}
 		}
 	}

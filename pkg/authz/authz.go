@@ -784,6 +784,13 @@ const (
 	// token (Task 20472): read access to the knowledge of the one project the
 	// run belongs to, resolved by FromRoles, and nothing anywhere else.
 	SourceRunSession Source = "run_session"
+
+	// SourceCustomer means the customer boundary decided (Task 20522): the
+	// resource belongs to a customer the caller does not act in — another
+	// customer, one that is suspended or closed, or, for somebody inside a
+	// customer, the hub operator's own. A denial under it is never about the
+	// caller's role, and no share or mapping changes it.
+	SourceCustomer Source = "customer"
 )
 
 // Decision is the resolved authority of one subject over one scope.
@@ -1144,6 +1151,103 @@ type Resolver struct {
 // anyway (DeniedBy).
 func Enforced(sso bool, r *Resolver) bool {
 	return sso && r != nil && r.configured
+}
+
+// Tenancy is where a caller stands at the customer boundary (Task 20522): the
+// line a hub draws above its people, teams, projects and executors once it
+// serves more than one customer. pkg/ui works one out per caller from the
+// hub's customers (pkg/customer); CustomerAllows and CustomerCeiling are what
+// read it, and nothing else may decide the boundary.
+type Tenancy struct {
+	// Active is whether the hub has any customer at all. A hub with none has
+	// no boundary, and CustomerAllows says yes to everything.
+	Active bool
+	// HubWide marks a caller the boundary does not hold: one of the hub's own
+	// administrators who belongs to no customer, a person named in
+	// oidc.admin_emails, and every caller that is no person — a hub without
+	// single sign-on, its static token, a service token nobody owns.
+	HubWide bool
+	// Confined marks a caller who belongs to at least one customer, in any
+	// status. They reach that customer's resources and nothing outside it —
+	// not another customer's, and not the hub operator's own — whatever role
+	// a mapping gives them, and hold no hub-wide authority beyond
+	// CustomerCeiling.
+	Confined bool
+	// Customers are the customers a confined caller acts in: the active ones
+	// among those they belong to. A suspended or closed customer's people
+	// reach none of what it owns.
+	Customers map[string]bool
+}
+
+// CustomerAllows reports whether a caller standing at t may reach a resource
+// owned by customer owner — "" for a resource no customer owns. It is the one
+// definition of the customer boundary: every project, pool, executor and team
+// lookup that answers a request, every share, binding, move and readers-list
+// entry, and every event push asks it (tests/arch classifies each lookup).
+//
+// The rule is deny by default across customers. On a hub with customers a
+// resource is reached by the people of the customer that owns it and by the
+// hub's administrators, and by nobody else: a person who belongs to customer A
+// never reaches anything customer B owns, however it was shared with them or
+// whatever role they hold, and nothing the hub's operator keeps for itself —
+// the resources no customer owns. Those stay with the people who belong to no
+// customer, where the role policy and project access decide as they did before
+// customers existed.
+func CustomerAllows(t Tenancy, owner string) bool {
+	switch {
+	case !t.Active, t.HubWide:
+		return true
+	case t.Confined:
+		return owner != "" && t.Customers[owner]
+	}
+	return owner == ""
+}
+
+// customerCeiling is the most a confined caller holds anywhere no one
+// resource is in question — the global scope. It is what working inside a
+// customer takes: listing and creating its projects, starting and stopping
+// their runs, reading the executors it may use and keeping personal secrets.
+// Everything that administers the hub itself is outside it: the hub's
+// configuration and audit trail, its people, sessions and tokens, the
+// organisation's secrets and knowledge sources, and the executor fleet.
+var customerCeiling = []Permission{
+	PermProjectRead, PermProjectWrite, PermRunStart, PermRunStop, PermTaskMutate,
+	PermExecutorRead, PermViewPrefs, PermSecretOwn,
+}
+
+// CustomerCeiling caps d, a confined caller's decision at the global scope or
+// on an executor, at what working inside a customer takes (customerCeiling).
+// A role mapping that makes a customer's person an admin hub-wide therefore
+// administers nothing of the hub, nor of the executor fleet — not even a
+// device their customer owns, whose labels and sandbox decide which of the
+// operator's credentials reach it: the fleet is the hub administrators' to
+// keep.
+func CustomerCeiling(d Decision) Decision {
+	perms := make(map[Permission]struct{}, len(customerCeiling))
+	for _, p := range customerCeiling {
+		perms[p] = struct{}{}
+	}
+	return Intersect(d, Decision{Role: RoleMaintainer, perms: perms})
+}
+
+// customerProjectWithheld are what a confined caller never holds on a
+// project, even their own customer's: handing out the organisation's shared
+// credentials. A GitHub App, the hub's Claude login and every other shared
+// secret are the operator's, and a person inside a customer spends their own
+// (secret.own) and nobody else's.
+var customerProjectWithheld = []Permission{PermSecretGrant, PermSecretRevoke, PermSecretRequest}
+
+// CustomerProjectCeiling caps d, a confined caller's decision on one of their
+// customer's projects, at everything but customerProjectWithheld.
+func CustomerProjectCeiling(d Decision) Decision {
+	perms := make(map[Permission]struct{}, len(AllPermissions))
+	for _, p := range AllPermissions {
+		perms[p] = struct{}{}
+	}
+	for _, p := range customerProjectWithheld {
+		delete(perms, p)
+	}
+	return Intersect(d, Decision{Role: RoleAdmin, perms: perms})
 }
 
 // New validates cfg and returns a Resolver.

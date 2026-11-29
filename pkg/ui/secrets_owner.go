@@ -113,16 +113,32 @@ func (s *Server) visibleSecrets(r *http.Request, in []secretbroker.Secret) []sec
 // visibleGrants is visibleSecrets for grant rows, which carry the owner
 // denormalised for exactly this purpose.
 func (s *Server) visibleGrants(r *http.Request, in []secretbroker.Grant) []secretbroker.Grant {
-	if s.holdsSharedSecretRead(r) {
-		return in
-	}
+	shared := s.holdsSharedSecretRead(r)
 	out := in[:0:0]
 	for _, g := range in {
-		if g.Personal() {
+		// A grant to another customer's project or executor is not named,
+		// whoever's secret it is (Task 20522).
+		if (shared || g.Personal()) && s.callerReachesGrantSubject(r, g.Subject) {
 			out = append(out, g)
 		}
 	}
 	return out
+}
+
+// callerReachesGrantSubject reports whether r's caller reaches the project or
+// executor a grant names across the customer boundary. A subject that names no
+// one resource — a wildcard, a label selector, any — is the operator's to
+// write and anybody's to see who may see the grant at all.
+func (s *Server) callerReachesGrantSubject(r *http.Request, sub secretbroker.Subject) bool {
+	switch {
+	case sub.Value == "*":
+		return true
+	case sub.Type == secretbroker.SubjectProject:
+		return s.callerReachesProject(r, sub.Value)
+	case sub.Type == secretbroker.SubjectExecutor:
+		return s.callerReachesExecutor(r, sub.Value)
+	}
+	return true
 }
 
 // denySharedSecret writes the 403 for an operator reaching past their own

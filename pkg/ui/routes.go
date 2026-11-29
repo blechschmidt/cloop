@@ -65,6 +65,13 @@ const (
 	// asks for ?scope=global — the projects landing page — in which case the
 	// stream carries no project and is authorized like scopeProjectList.
 	scopeStream
+
+	// scopePool is for the routes about one executor pool, named by the {id}
+	// path segment. The role policy decides them in the global scope, as it
+	// does every pool route — pools are administered hub-wide — and the
+	// customer boundary checks the pool (Task 20522): another customer's pool
+	// is answered as one that does not exist.
+	scopePool
 )
 
 // isGlobalStream reports whether a realtime stream asked for no project.
@@ -411,6 +418,12 @@ func (s *Server) gate(rs routeSpec) http.HandlerFunc {
 			// against a broader scope — see projectScopeFromIdx.
 			apierror.WriteError(w, apierror.New(apierror.CodeNotFound,
 				"the requested resource does not exist"))
+			return
+		}
+		// An executor or a pool across the customer boundary does not exist
+		// for this caller, whatever their role (Task 20522): answered before
+		// the permission is asked, so a 403 never says it does.
+		if !s.customerGate(w, r, rs, perm) {
 			return
 		}
 		g, ok := s.authorize(w, r, perm, scope)
@@ -1355,17 +1368,17 @@ func (s *Server) routeTable() []routeSpec {
 		// executor.manage on every route, a recent sign-in on the writes.
 		{Pattern: "GET /api/executor-pools", Handler: s.handleExecutorPoolsList, Perm: execMgmt, Scope: scopeGlobal},
 		{Pattern: "POST /api/executor-pools", Handler: s.handleExecutorPoolCreate, Perm: execMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "GET /api/executor-pools/{id}", Handler: s.handleExecutorPoolDetail, Perm: execMgmt, Scope: scopeGlobal},
-		{Pattern: "PUT /api/executor-pools/{id}", Handler: s.handleExecutorPoolUpdate, Perm: execMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "POST /api/executor-pools/{id}/revoke", Handler: s.handleExecutorPoolRevoke, Perm: execMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "POST /api/executor-pools/{id}/credentials", Handler: s.handleExecutorPoolCredentialMint, Perm: execMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "DELETE /api/executor-pools/{id}/credentials/{cid}", Handler: s.handleExecutorPoolCredentialRevoke, Perm: execMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "GET /api/executor-pools/{id}/audience", Handler: s.handleExecutorPoolAudience, Perm: execMgmt, Scope: scopeGlobal},
-		{Pattern: "POST /api/executor-pools/{id}/audience", Handler: s.handleExecutorPoolAudience, Perm: execMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "DELETE /api/executor-pools/{id}/audience", Handler: s.handleExecutorPoolAudience, Perm: execMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
+		{Pattern: "GET /api/executor-pools/{id}", Handler: s.handleExecutorPoolDetail, Perm: execMgmt, Scope: scopePool},
+		{Pattern: "PUT /api/executor-pools/{id}", Handler: s.handleExecutorPoolUpdate, Perm: execMgmt, Scope: scopePool, Sudo: sudoWrites},
+		{Pattern: "POST /api/executor-pools/{id}/revoke", Handler: s.handleExecutorPoolRevoke, Perm: execMgmt, Scope: scopePool, Sudo: sudoWrites},
+		{Pattern: "POST /api/executor-pools/{id}/credentials", Handler: s.handleExecutorPoolCredentialMint, Perm: execMgmt, Scope: scopePool, Sudo: sudoWrites},
+		{Pattern: "DELETE /api/executor-pools/{id}/credentials/{cid}", Handler: s.handleExecutorPoolCredentialRevoke, Perm: execMgmt, Scope: scopePool, Sudo: sudoWrites},
+		{Pattern: "GET /api/executor-pools/{id}/audience", Handler: s.handleExecutorPoolAudience, Perm: execMgmt, Scope: scopePool},
+		{Pattern: "POST /api/executor-pools/{id}/audience", Handler: s.handleExecutorPoolAudience, Perm: execMgmt, Scope: scopePool, Sudo: sudoWrites},
+		{Pattern: "DELETE /api/executor-pools/{id}/audience", Handler: s.handleExecutorPoolAudience, Perm: execMgmt, Scope: scopePool, Sudo: sudoWrites},
 		// Holding a pool and releasing it (Task 20486).
-		{Pattern: "POST /api/executor-pools/{id}/cordon", Handler: s.handleExecutorPoolCordon, Perm: execMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "POST /api/executor-pools/{id}/uncordon", Handler: s.handleExecutorPoolUncordon, Perm: execMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
+		{Pattern: "POST /api/executor-pools/{id}/cordon", Handler: s.handleExecutorPoolCordon, Perm: execMgmt, Scope: scopePool, Sudo: sudoWrites},
+		{Pattern: "POST /api/executor-pools/{id}/uncordon", Handler: s.handleExecutorPoolUncordon, Perm: execMgmt, Scope: scopePool, Sudo: sudoWrites},
 		// The executor controller's chart, which `helm install` fetches by
 		// URL with no credential (Task 20486): a file of this build that holds
 		// nothing of anyone's. servedBeforeAuth carries it past the hub's auth.
@@ -1590,6 +1603,8 @@ func (s *Server) routeTable() []routeSpec {
 	table = append(table, s.executorUpgradeRoutes()...)
 	table = append(table, s.forwarderRoutes()...)
 	table = append(table, s.knowledgeRoutes()...)
+	// Customer accounts (Task 20522): customers_api.go.
+	table = append(table, s.customerRoutes()...)
 	// The run-scoped knowledge search (Task 20472): public to the gate, the
 	// handlers authenticating a run's knowledge session token.
 	table = append(table, s.knowledgeRunRoutes()...)

@@ -295,6 +295,8 @@ func (s *Server) knowledgePrincipal(r *http.Request, g *grant) knowledge.Princip
 		Identity: secretbroker.NormalizeOwner(s.recipientIdentity(r).OwnerKey()),
 		Actor:    s.auditActor(r),
 		Decide:   g.decide,
+		// The organisation's sources are not a customer's (Task 20522).
+		Confined: g.tenancy().Confined,
 	}
 }
 

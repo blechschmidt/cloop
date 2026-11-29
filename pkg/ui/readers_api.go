@@ -540,6 +540,9 @@ func writeReadersInputError(w http.ResponseWriter, err error) {
 // writeReadersStoreError reports a failed read or write of the lists: a
 // refused pair as the caller's mistake, anything else as the hub's.
 func (s *Server) writeReadersStoreError(w http.ResponseWriter, err error) {
+	if writeCustomerBoundary(w, err) {
+		return
+	}
 	if errors.Is(err, projectreaders.ErrInvalidPath) || errors.Is(err, projectreaders.ErrSelf) ||
 		errors.Is(err, projectreaders.ErrFeature) {
 		writeReadersInputError(w, err)
