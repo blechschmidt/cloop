@@ -93,7 +93,7 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-387 endpoints, by the permission each one requires:
+389 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
@@ -110,7 +110,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `run.stop` | 3 |
 | `sandbox.attach` | 2 |
 | `secret.grant` | 15 |
-| `secret.own` | 22 |
+| `secret.own` | 24 |
 | `secret.request` | 5 |
 | `secret.revoke` | 3 |
 | `session.admin` | 2 |
@@ -401,6 +401,8 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | DELETE | `/api/secrets/{id}` | `secret.own` | global |
 | GET | `/api/secrets/{id}/authorize` | `secret.own` | global |
 | POST | `/api/secrets/{id}/renew` | `secret.own` | global |
+| POST | `/api/secrets/{id}/shares` | `secret.own` | global |
+| DELETE | `/api/secrets/{id}/shares/{identity}` | `secret.own` | global |
 | POST | `/api/session/logout-all` | `public` | global |
 | GET | `/api/sessions` | `session.admin` | global |
 | DELETE | `/api/sessions/{id}` | `session.admin` | global |

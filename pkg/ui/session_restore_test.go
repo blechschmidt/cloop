@@ -339,7 +339,7 @@ type dispatched struct {
 // its workload, and reads back the session credentials the workload holds.
 func (r *restoreRig) dispatch() dispatched {
 	t := r.t
-	sl := acquireSecretLease(r.dir, r.dir, r.ex, "run_restore", nil)
+	sl := acquireSecretLease(r.dir, r.dir, r.ex, "run_restore", nil, "")
 	if sl == nil {
 		t.Fatal("no lease was issued")
 	}
@@ -1130,7 +1130,7 @@ func TestTakenOverLeaseRenewsItsAppTokenFile(t *testing.T) {
 	if _, err := state.Init(project, "file token project", 0); err != nil {
 		t.Fatal(err)
 	}
-	sl := acquireSecretLease(rh.dir, project, ex, "run_file", nil)
+	sl := acquireSecretLease(rh.dir, project, ex, "run_file", nil, "")
 	if sl == nil || sl.delivery == nil {
 		t.Fatal("no delivered lease was issued")
 	}

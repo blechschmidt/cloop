@@ -405,7 +405,7 @@ func (e *moveEnv) Grants(_ context.Context, p projectmove.Project, source, targe
 	}
 	var reqSrc, reqTgt *secretbroker.Requester
 	if source != nil {
-		r, err := leaseRequester(db, p.Path, source, "", nil)
+		r, err := leaseRequester(db, p.Path, source, "", nil, "")
 		if err != nil {
 			return nil, err
 		}
@@ -413,7 +413,7 @@ func (e *moveEnv) Grants(_ context.Context, p projectmove.Project, source, targe
 	}
 	var poolLabels map[string]string
 	if target != nil {
-		r, err := leaseRequester(db, p.Path, target, "", nil)
+		r, err := leaseRequester(db, p.Path, target, "", nil, "")
 		if err != nil {
 			return nil, err
 		}
@@ -423,7 +423,10 @@ func (e *moveEnv) Grants(_ context.Context, p projectmove.Project, source, targe
 		}
 	}
 	// On a hub with single sign-on a personal grant counts only for its
-	// owner's runs (Requester.Withhold); anyone else's is not theirs to see.
+	// owner's runs (Requester.Withhold), and those of the people its owner
+	// shared it with; anyone else's is not theirs to see. Its owner sees it,
+	// and so does the person a share let make it (Task 20533), as the grant
+	// list shows it to them.
 	caller := ""
 	if e.s.oidcEnabled() {
 		caller = secretbroker.NormalizeOwner(e.s.recipientIdentity(e.r).OwnerKey())
@@ -433,7 +436,7 @@ func (e *moveEnv) Grants(_ context.Context, p projectmove.Project, source, targe
 		if !g.Active(e.now) {
 			continue
 		}
-		if g.Personal() && e.s.oidcEnabled() && secretbroker.NormalizeOwner(g.Owner) != caller {
+		if g.Personal() && e.s.oidcEnabled() && !g.VisibleTo(secretbroker.Viewer{Identity: caller}) {
 			continue
 		}
 		rs := reqSrc != nil && g.Subject.Matches(*reqSrc)

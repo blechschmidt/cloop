@@ -2,6 +2,7 @@ package secretbrokertest
 
 import (
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -19,6 +20,9 @@ type Store struct {
 	requests   map[string]secretbroker.AccessRequest
 	uses       []secretbroker.RequestUse
 	tombstones map[string]secretbroker.Tombstone
+	// shares keeps the shares of personal secrets (Task 20533), by secret id
+	// and then identity.
+	shares map[string]map[string]secretbroker.Share
 }
 
 // NewStore returns an empty store.
@@ -29,7 +33,19 @@ func NewStore() *Store {
 		meta:       map[string]string{},
 		requests:   map[string]secretbroker.AccessRequest{},
 		tombstones: map[string]secretbroker.Tombstone{},
+		shares:     map[string]map[string]secretbroker.Share{},
 	}
+}
+
+// withShares fills sec.SharedWith, as a ShareStore must on every read. Called
+// with s.mu held.
+func (s *Store) withShares(sec secretbroker.Secret) secretbroker.Secret {
+	sec.SharedWith = nil
+	for who := range s.shares[sec.ID] {
+		sec.SharedWith = append(sec.SharedWith, who)
+	}
+	sort.Strings(sec.SharedWith)
+	return sec
 }
 
 func (s *Store) PutSecret(sec secretbroker.Secret) error {
@@ -46,7 +62,7 @@ func (s *Store) GetSecret(id string) (secretbroker.Secret, error) {
 	if !ok {
 		return secretbroker.Secret{}, fmt.Errorf("%w: %s", secretbroker.ErrSecretNotFound, id)
 	}
-	return sec, nil
+	return s.withShares(sec), nil
 }
 
 func (s *Store) ListSecrets() ([]secretbroker.Secret, error) {
@@ -54,7 +70,7 @@ func (s *Store) ListSecrets() ([]secretbroker.Secret, error) {
 	defer s.mu.Unlock()
 	out := make([]secretbroker.Secret, 0, len(s.secrets))
 	for _, sec := range s.secrets {
-		out = append(out, sec)
+		out = append(out, s.withShares(sec))
 	}
 	return out, nil
 }
@@ -66,7 +82,75 @@ func (s *Store) DeleteSecret(id string) error {
 		return fmt.Errorf("%w: %s", secretbroker.ErrSecretNotFound, id)
 	}
 	delete(s.secrets, id)
+	delete(s.shares, id)
 	return nil
+}
+
+var _ secretbroker.ShareStore = (*Store)(nil)
+
+// PutSecretShare records a share; a share already there is kept.
+func (s *Store) PutSecretShare(sh secretbroker.Share) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.secrets[sh.SecretID]; !ok {
+		return false, fmt.Errorf("%w: %s", secretbroker.ErrSecretNotFound, sh.SecretID)
+	}
+	if s.shares[sh.SecretID] == nil {
+		s.shares[sh.SecretID] = map[string]secretbroker.Share{}
+	}
+	if _, ok := s.shares[sh.SecretID][sh.Identity]; ok {
+		return false, nil
+	}
+	s.shares[sh.SecretID][sh.Identity] = sh
+	return true, nil
+}
+
+// DeleteSecretShare removes a share.
+func (s *Store) DeleteSecretShare(secretID, identity string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.shares[secretID][identity]; !ok {
+		return false, nil
+	}
+	delete(s.shares[secretID], identity)
+	return true, nil
+}
+
+// ListSecretShares lists the shares of one secret, or of every secret.
+func (s *Store) ListSecretShares(secretID string) ([]secretbroker.Share, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []secretbroker.Share
+	for id, byWho := range s.shares {
+		if secretID != "" && id != secretID {
+			continue
+		}
+		for _, sh := range byWho {
+			out = append(out, sh)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SecretID != out[j].SecretID {
+			return out[i].SecretID < out[j].SecretID
+		}
+		return out[i].Identity < out[j].Identity
+	})
+	return out, nil
+}
+
+// ListSharesWith lists every share with one person.
+func (s *Store) ListSharesWith(identity string) ([]secretbroker.Share, error) {
+	all, err := s.ListSecretShares("")
+	if err != nil {
+		return nil, err
+	}
+	var out []secretbroker.Share
+	for _, sh := range all {
+		if sh.Identity == identity {
+			out = append(out, sh)
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) PutGrant(g secretbroker.Grant) error {
@@ -149,6 +233,7 @@ func (s *Store) DeleteSecretTombstoned(id string, t secretbroker.Tombstone) erro
 		return fmt.Errorf("%w: %s", secretbroker.ErrSecretNotFound, id)
 	}
 	delete(s.secrets, id)
+	delete(s.shares, id)
 	t.SecretID = id
 	s.tombstones[id] = t
 	return nil

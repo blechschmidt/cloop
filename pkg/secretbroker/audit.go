@@ -95,6 +95,13 @@ const (
 	ActionUnguardedAck      Action = "secret.unguarded_ack"
 	ActionUnguardedWithdraw Action = "secret.unguarded_withdraw"
 
+	// ActionShare and ActionUnshare record a personal secret's owner sharing
+	// it with one person, and the share ending — stopped by the owner, given
+	// back by the person, or removed when the person is offboarded (Task
+	// 20533). The person is the row's subject ("person:<identity>").
+	ActionShare   Action = "secret.share"
+	ActionUnshare Action = "secret.unshare"
+
 	ActionRequestOpen     Action = "secret.request"
 	ActionRequestApprove  Action = "secret.request_approve"
 	ActionRequestDeny     Action = "secret.request_deny"

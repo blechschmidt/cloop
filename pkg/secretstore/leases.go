@@ -28,6 +28,7 @@ type leaseDoc struct {
 	GitHubProxied bool              `json:"github_proxied,omitempty"`
 	KubeInProcess bool              `json:"kube_in_process,omitempty"`
 	Withhold      map[string]string `json:"withhold,omitempty"`
+	ActsFor       string            `json:"acts_for,omitempty"`
 	Actor         string            `json:"actor,omitempty"`
 	Kinds         []string          `json:"kinds,omitempty"`
 	GrantIDs      []string          `json:"grant_ids,omitempty"`
@@ -47,6 +48,7 @@ func (s *Store) PutLease(r secretbroker.LeaseRecord) error {
 		GitHubProxied: r.Requester.GitHubProxied,
 		KubeInProcess: r.Requester.KubeInProcess,
 		Withhold:      r.Requester.Withhold,
+		ActsFor:       r.Requester.ActsFor,
 		Actor:         r.Actor,
 		Kinds:         kinds,
 		GrantIDs:      r.GrantIDs,
@@ -127,6 +129,39 @@ func (s *Store) SetLeaseGrants(id, holder string, grantIDs []string) (bool, erro
 	return s.db.RewriteSecretLeaseRecord(id, holder, string(raw))
 }
 
+// Compile-time proof that the adapter keeps what a lease withholds (Task
+// 20533).
+var _ secretbroker.LeaseWithholdStore = (*Store)(nil)
+
+// SetLeaseWithhold rewrites the grants a record's lease withholds if holder
+// holds it: a grant taken back from the live lease stays withheld from the
+// process that takes it over.
+func (s *Store) SetLeaseWithhold(id, holder string, withhold map[string]string) (bool, error) {
+	row, err := s.db.GetSecretLease(id)
+	if err != nil {
+		return false, translateErr(err)
+	}
+	if row.Holder != holder {
+		return false, nil
+	}
+	var doc leaseDoc
+	if err := json.Unmarshal([]byte(row.Record), &doc); err != nil {
+		return false, fmt.Errorf("secretstore: decode lease %s: %w", id, err)
+	}
+	doc.Withhold = nil
+	if len(withhold) > 0 {
+		doc.Withhold = make(map[string]string, len(withhold))
+		for k, v := range withhold {
+			doc.Withhold[k] = v
+		}
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return false, fmt.Errorf("secretstore: encode lease %s: %w", id, err)
+	}
+	return s.db.RewriteSecretLeaseRecord(id, holder, string(raw))
+}
+
 // Compile-time proof that the adapter keeps a relabeled lease's labels (Task
 // 20432).
 var _ secretbroker.LeaseLabelStore = (*Store)(nil)
@@ -199,6 +234,7 @@ func leaseFromRow(row statedb.SecretLeaseRow) (secretbroker.LeaseRecord, error) 
 			GitHubProxied: doc.GitHubProxied,
 			KubeInProcess: doc.KubeInProcess,
 			Withhold:      doc.Withhold,
+			ActsFor:       doc.ActsFor,
 		})
 	return secretbroker.LeaseRecord{
 		ID:        row.LeaseID,

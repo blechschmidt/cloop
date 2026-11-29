@@ -123,7 +123,7 @@ func (f *labelFixture) grantEnv(t *testing.T, name, subject string) secretbroker
 // carries: none when it was issued nothing.
 func (f *labelFixture) leaseFor(t *testing.T, ex executor.Executor) (*secretLease, []string) {
 	t.Helper()
-	sl := acquireSecretLease(f.dir, f.dir, ex, "run_"+ex.ID(), nil)
+	sl := acquireSecretLease(f.dir, f.dir, ex, "run_"+ex.ID(), nil, "")
 	if sl == nil {
 		return nil, nil
 	}

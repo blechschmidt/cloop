@@ -777,8 +777,12 @@ func (sl *secretLease) Close() {
 //
 // withhold is what the dispatch's harness preflight decided this run must not
 // be handed — another user's personal Claude credential (Task 20379). Nil for
-// a dispatch that settled none.
-func acquireSecretLease(controlPlaneDir, workDir string, ex executor.Executor, runID string, withhold map[string]string) *secretLease {
+// a dispatch that settled none. actsFor is whom the run acts for, recorded on
+// the lease so that a share ending can find the runs it must take a credential
+// back from (Task 20533); "" for a run acting for no one, or on a hub where
+// credentials do not follow the person.
+func acquireSecretLease(controlPlaneDir, workDir string, ex executor.Executor, runID string, withhold map[string]string,
+	actsFor string) *secretLease {
 	executorID := ""
 	if ex != nil {
 		executorID = ex.ID()
@@ -801,7 +805,7 @@ func acquireSecretLease(controlPlaneDir, workDir string, ex executor.Executor, r
 	// is a grant to its work, wherever in the project that work happens.
 	// leaseRequester is shared with the harness preflight, which has to
 	// predict this lease exactly.
-	requester, err := leaseRequester(db, workDir, ex, runID, withhold)
+	requester, err := leaseRequester(db, workDir, ex, runID, withhold, actsFor)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ui: lease secrets for %s: %v\n", workDir, err)
 		closeDB()
@@ -818,6 +822,12 @@ func acquireSecretLease(controlPlaneDir, workDir string, ex executor.Executor, r
 	// name, and so is one the broker could not deliver (Task 20413); say so
 	// where the people running the project will look.
 	journalRefusedCredentials(workDir, runID, lease.Refused)
+	// Checked once more as it is issued, before anything is materialised: a
+	// personal Claude credential that stopped counting for the person this
+	// run acts for since its preflight is not handed to it (Task 20533).
+	if actsFor != "" {
+		lease.Materials = dropUncountedHarness(ctx, broker, db, lease, actsFor)
+	}
 	if lease.Empty() {
 		broker.Release(lease.ID)
 		closeDB()
@@ -907,6 +917,49 @@ func acquireSecretLease(controlPlaneDir, workDir string, ex executor.Executor, r
 	// was never held.
 	liveLeases.add(sl)
 	return sl
+}
+
+// dropUncountedHarness takes out of a lease just issued for a run acting for
+// actsFor, before any of it is materialised, every personal harness credential
+// that does not count for that run (harnessWho.countsGrant), and returns the
+// materials left (Task 20533). The preflight decided what to withhold before
+// the lease was issued: a share that ended, or an owner denied on the hub, in
+// between would otherwise leave this run holding a credential that no longer
+// counts for it. A grant dropped here is withheld from the lease from then on.
+// A grant it cannot read is left as the preflight decided.
+func dropUncountedHarness(ctx context.Context, broker *secretbroker.Broker, db *statedb.DB, lease *secretbroker.Lease,
+	actsFor string) []secretbroker.Material {
+	who := harnessWho{identity: secretbroker.NormalizeOwner(actsFor), personal: true}
+	standing := ownerStandingIn(db)
+	kept := lease.Materials[:0:0]
+	for _, m := range lease.Materials {
+		if m.Kind == secretbroker.KindEnv && envCarriesHarnessKey(m.Env) {
+			if g, err := broker.LookupGrant(m.GrantID); err == nil && g.Personal() {
+				sec, _ := broker.DescribeSecret(g.SecretID)
+				if !who.countsGrant(g, sec, standing) {
+					reason := fmt.Sprintf("%s, a personal credential of %s, does not count for a run acting for %s",
+						m.SecretName, g.Owner, who.identity)
+					if _, derr := broker.DropLeaseGrant(ctx, lease.ID, g.ID, reason); derr != nil {
+						fmt.Fprintf(os.Stderr, "ui: withhold grant %s from lease %s: %v\n", g.ID, lease.ID, derr)
+					}
+					continue
+				}
+			}
+		}
+		kept = append(kept, m)
+	}
+	return kept
+}
+
+// envCarriesHarnessKey reports whether an env material delivers a variable a
+// harness authenticates with.
+func envCarriesHarnessKey(env map[string]string) bool {
+	for k := range env {
+		if isHarnessKey(k) {
+			return true
+		}
+	}
+	return false
 }
 
 // openUIBroker builds a broker over the control plane's database.

@@ -217,10 +217,12 @@
       el('hcIntro').textContent = d.per_person
         ? 'This project runs on the hub’s own host' + (ex.id ? ' (' + ex.id + ')' : '') + '. On this hub with single ' +
           'sign-on, each person’s runs there sign in to ' + w.service + ' with a credential granted to ' + target +
-          ' that counts for them — never with the hub’s own. A personal credential is used only for runs you start.'
+          ' that counts for them — never with the hub’s own. A personal credential is used only for runs its owner ' +
+          'starts, and for the runs of a person it is shared with where they granted it.'
         : (ex.id ? 'This project runs on ' + ex.id + ' (' + ex.kind + '), a sandbox' : 'This project’s sandbox') +
           ' that gets no ' + w.login + ' of its own — only what is granted to ' + target + '.' +
-          (d.personal ? ' A personal credential is used only for runs you start.' : '');
+          (d.personal ? ' A personal credential is used only for runs its owner starts, and for the runs of a person ' +
+            'it is shared with where they granted it.' : '');
 
       // The cause alone: the refusal's remediation points at this dialog.
       const why = refusal ? refusal.error : (d.state !== 'ok' ? d.reason : '');
@@ -245,7 +247,11 @@
       const sel = el('hcSecret');
       sel.innerHTML = cands.length
         ? '<option value="">Choose a secret…</option>' + cands.map(function (c) {
-            const label = c.name + ' · ' + c.keys.join(', ') + ' · ' + (c.personal ? 'personal' : 'shared') +
+            // A colleague's credential shared with the caller (Task 20533)
+            // says whose plan it is: granted here, their runs spend it.
+            const whose = c.shared_with_me ? 'shared with you by ' + (c.owner || 'its owner')
+              : (c.personal ? 'personal' : 'shared');
+            const label = c.name + ' · ' + c.keys.join(', ') + ' · ' + whose +
               (c.granted ? ' · granted' : '') + (c.complete ? '' : ' · incomplete');
             return '<option value="' + h.esc(c.id) + '"' + (c.complete ? '' : ' disabled') + '>' + h.esc(label) + '</option>';
           }).join('')
@@ -255,7 +261,8 @@
       el('hcPasteGroup').style.display = d.can_paste ? '' : 'none';
       el('hcToken').placeholder = w.placeholder;
       el('hcPasteHint').textContent = w.paste + ' ' +
-        (d.personal ? 'Stored as a personal secret only you can grant.' : 'Stored as a secret on this hub.') +
+        (d.personal ? 'Stored as a personal secret only you can grant, unless you share it from the Secrets page.'
+          : 'Stored as a secret on this hub.') +
         ' It is never shown again.';
       el('hcTTL').innerHTML = ttlOptions(d);
       el('hcGrant').disabled = !!d.broker_unavailable;

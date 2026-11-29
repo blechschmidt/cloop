@@ -77,6 +77,9 @@ type harnessCandidateView struct {
 	Owner    string `json:"owner,omitempty"`
 	Personal bool   `json:"personal"`
 	Mine     bool   `json:"mine"`
+	// SharedWithMe says its owner shared it with the caller (Task 20533):
+	// granted from here, it counts for the caller's runs and its owner's.
+	SharedWithMe bool `json:"shared_with_me,omitempty"`
 	// Keys are the harness keys the secret holds, by name.
 	Keys []string `json:"keys"`
 	// Complete says the secret alone satisfies the provider: it holds every
@@ -295,7 +298,12 @@ func (s *Server) harnessCandidates(bs *brokerSet, ex executor.Executor, viewer s
 	if grants, gerr := b.ListGrants(secretbroker.GrantFilter{ActiveOnly: true}); gerr == nil && rerr == nil {
 		requester := secretbroker.NewRequester(rec, secretbroker.RequestScope{ProjectID: target})
 		for _, g := range grants {
-			if g.Subject.Matches(requester) {
+			// And one that counts for the caller: a grant of a credential
+			// shared with them counts for their runs only if they made it
+			// (Task 20533), so its owner's own grant here is not "granted"
+			// as far as the caller's runs are concerned.
+			if g.Subject.Matches(requester) && (!rep.personalFollows() || !g.Personal() ||
+				g.VisibleTo(secretbroker.Viewer{Identity: viewer.Identity})) {
 				granted[g.SecretID] = true
 			}
 		}
@@ -314,7 +322,8 @@ func (s *Server) harnessCandidates(bs *brokerSet, ex executor.Executor, viewer s
 		}
 		c := harnessCandidateView{
 			ID: sec.ID, Name: sec.Name, Owner: sec.Owner, Personal: sec.Personal(),
-			Mine: sec.OwnedBy(viewer.Identity), Granted: granted[sec.ID], Keys: []string{},
+			Mine: sec.OwnedBy(viewer.Identity), SharedWithMe: sec.SharedWithIdentity(viewer.Identity),
+			Granted: granted[sec.ID], Keys: []string{},
 		}
 		seen := map[string]bool{}
 		for _, set := range harnessGrantableSets(rep.Provider) {
@@ -595,6 +604,13 @@ func (s *Server) supersedeHarnessGrants(ctx context.Context, r *http.Request, bs
 			continue
 		}
 		if secretbroker.NormalizeOwner(g.Owner) != secretbroker.NormalizeOwner(grant.Owner) {
+			continue
+		}
+		// And made by the same hand (Task 20533): a person a credential is
+		// shared with replaces the grants they made of it, never its owner's
+		// own — which would leave the project's credential standing on a share
+		// its owner may end — nor another colleague's.
+		if secretbroker.NormalizeOwner(g.Delegate) != secretbroker.NormalizeOwner(grant.Delegate) {
 			continue
 		}
 		if g.ExpiresAt.IsZero() || (!grant.ExpiresAt.IsZero() && !g.ExpiresAt.Before(grant.ExpiresAt)) {

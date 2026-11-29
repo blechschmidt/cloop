@@ -332,6 +332,7 @@ type Report struct {
 	// What became of the stored credentials (Task 20400). Under a legal hold
 	// SecretsKept replaces SecretsDeleted, and each Claude copy reports Kept.
 	GrantsRevoked     []PersonalGrantRef  `json:"grants_revoked,omitempty"`
+	SharesRemoved     []ShareRef          `json:"shares_removed,omitempty"`
 	SecretsDeleted    []PersonalSecretRef `json:"secrets_deleted,omitempty"`
 	SecretsKept       []PersonalSecretRef `json:"secrets_kept,omitempty"`
 	RequestsWithdrawn []GrantRequestRef   `json:"requests_withdrawn,omitempty"`

@@ -45,6 +45,8 @@ var sudoExempt = map[string]string{
 	"DELETE /api/ci/sessions/{id}":          "ends a pipeline's relay session; the rules that admit one ask",
 	"DELETE /api/forwarders/bindings/{bid}": "withdraws a device from a project's runs; binding one asks",
 	"POST /api/grant-requests/{id}/deny":    "refuses an access request; approving one asks",
+	// Task 20533: the owner stopping a share, or its person giving it back.
+	"DELETE /api/secrets/{id}/shares/{identity}": "stops sharing a credential and revokes what the share allowed; sharing it asks",
 
 	// The terminal's own read: the task details modal asks it whenever it
 	// opens, and it says whether opening the terminal would ask, so the

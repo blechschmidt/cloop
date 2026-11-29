@@ -179,7 +179,7 @@ func newTakeoverHub(t *testing.T, executorID string) *takeoverHub {
 // workload, with the keepalive left to the test.
 func (h *takeoverHub) dispatch(t *testing.T, ex executor.Executor, handleID string) *secretLease {
 	t.Helper()
-	sl := acquireSecretLease(h.dir, h.dir, ex, "run_takeover", nil)
+	sl := acquireSecretLease(h.dir, h.dir, ex, "run_takeover", nil, "")
 	if sl == nil {
 		t.Fatal("no lease was issued")
 	}

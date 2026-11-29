@@ -2553,8 +2553,9 @@ shared, which is what every secret created before owners existed is.
 
 | Act | Shared secret | Personal secret |
 | --- | --- | --- |
-| See that it exists | `secret.grant` | its owner, or `user.manage` |
-| Grant it to an executor | `secret.grant` | **its owner only** |
+| See that it exists | `secret.grant` | its owner, the people its owner shared it with, or `user.manage` |
+| Grant it to an executor | `secret.grant` | **its owner, and the people its owner shared it with** |
+| Share it with a person | (not applicable) | **its owner only** |
 | Delete it | `secret.revoke` | its owner, or `user.manage` |
 | Appear in `GET /api/secrets/catalog` | everyone with `secret.request` | its owner only |
 
@@ -2593,6 +2594,60 @@ routes are declared at `secret.own` and narrowed inside their handlers
 A lease is live fleet state (which executor holds which credential right now)
 and has no owner to scope it by.
 
+### Sharing a Claude credential
+
+The owner of a personal Claude credential can share it with named people
+(`POST /api/secrets/{id}/shares`), so that one person's Claude plan can run
+their colleagues' work without becoming a shared secret every maintainer can
+see and grant. A share is a row in `broker_secret_shares`, and the broker reads
+it with the secret, so every check below is the broker's own:
+
+- **Only the owner shares**, and stops sharing. An admin can see and delete a
+  colleague's personal secret but can't share it, and the person it is shared
+  with can't pass it on (`ErrNotOwner`). They can give it back.
+- **Only a Claude credential.** The broker shares only `env` secrets
+  (`Kind.Shareable`); the hub narrows that to an `env` secret whose every key is
+  `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `CLOOP_ANTHROPIC_API_KEY`
+  (`pkg/ui/secret_shares.go`). A share never carries cloud keys, a GitHub token
+  or a kubeconfig along with it, nor a gateway's base URL, which the person it
+  is shared with can't see and which would receive their runs' code. A share
+  row on any other kind is ignored.
+- **People, not teams.** Team membership is decided by administrators and by
+  identity-provider groups, so a share with a team would let somebody other
+  than the owner decide who spends the owner's plan. A team key is refused.
+- **What a share gives.** Its person sees the secret exists, never its value.
+  They can grant it to one project or executor at a time, as its owner can, and
+  the grant records them as its `delegate`. The preflight counts the credential
+  for their runs only through the grants they made themselves, and only while
+  its owner is in good standing (not denied hub-wide, not deactivated at the
+  identity provider). A grant the owner makes counts for the owner alone, so a
+  share never changes what a colleague's runs authenticate with, or where their
+  model traffic goes, without the colleague choosing it. Every other person's
+  lease still withholds it, and each lease is checked again as it is issued,
+  before anything is materialised. Each lease records whom its run acts for
+  (`secretbroker.Requester.ActsFor`).
+- **What a share doesn't give.** They can't delete the secret, share it, renew
+  it, or have a knowledge source sign in with it: a personal source signs in
+  only with its owner's own secrets, so a shared token is never sent to a site
+  the owner didn't choose.
+- **When a share ends**, by the owner or by its person giving it back, every
+  grant that person made of it is revoked with cause `unshared`, which takes it
+  back from the workloads holding it like any revocation. A grant made through
+  a share is checked again once it is stored, so one racing the share's end is
+  revoked too. The hub also finds that person's live leases that still hold it
+  through a grant revocation doesn't reach, such as one superseded by a grant of
+  another secret, records the revocation and takes it back from each. A lease
+  it was taken from withholds the grant from then on, so a renewal doesn't
+  deliver it again. Offboarding removes every share with the departing person
+  and every share of their own secrets, under a legal hold too.
+
+The token is in the environment of every run that counts it. A run can read its
+own environment, so a person a token is shared with can copy it while the share
+stands, and stopping the share cannot take a copy back. The share dialog says
+so. Behind the
+[model relay](claude-code-identity.md#behind-the-model-relay-the-credential-stays-on-the-hub)
+the token never enters a sandbox.
+
 ### Offboarding: what a departed identity keeps
 
 `cloop hub user offboard` and **Secrets → Offboard a user** end everything a
@@ -2614,6 +2669,10 @@ undoes the earlier steps:
    the grant itself (`broker_grants.revoked_cause`). This includes grants to
    projects other people own. The plan lists each one with its subject, so the
    operator sees which shared project loses which credential before approving.
+   Every share of a colleague's Claude credential with them is removed, and the
+   grants they made of one are revoked with cause `unshared`. Every share of
+   their own credentials is removed too. Both happen under a legal hold as well:
+   a share is authority to spend a credential, not evidence.
 2. **Their personal secrets are destroyed** through
    `Broker.DeleteSecretBecause`. In one transaction, the sealed payload and the
    wrapped data key are overwritten with zeroes of the same length before the
@@ -5286,6 +5345,19 @@ credential away from another user (see [Personal secrets](#personal-secrets)).
 | An operator can't mint into the shared namespace | `TestOperatorCannotMintASharedSecret` |
 | The request catalogue never names another user's personal secret, not even to an admin | `TestSecretCatalogHidesOtherUsersPersonalSecrets` |
 | The six routes lowered to `secret.own` are the six intended, and lease routes stayed above them | `TestSecretsRoutesNarrowOperatorsToTheirOwn` |
+| Only the owner shares a personal secret, only an `env` one, and never with themselves, nobody or a team; every attempt is an audit row | `TestOnlyTheOwnerSharesAPersonalEnvSecret` |
+| A shared secret is visible to and spendable by its owner and the people it is shared with, never deletable by them, and still never spendable by an admin | `TestASharedSecretIsVisibleAndSpendableByItsPersonOnly` |
+| A share row on a kind that can't be shared counts for nothing | `TestAStrayShareOfAKindThatCannotBeSharedCountsForNothing` |
+| A grant made through a share names the person who made it, who may see it, and nobody it isn't shared with can make one | `TestAGrantMadeThroughAShareNamesItsMaker` |
+| A share that ends revokes the grants its person made, and nothing else; the person may give a share back and end no other | `TestStoppingAShareRevokesTheGrantsItsPersonMadeAndNothingElse`, `TestAPersonMayGiveAShareBackAndEndNoOtherOne` |
+| A shared credential never signs in a knowledge source of the person it is shared with | `TestASharedCredentialCannotSignInAKnowledgeSource` |
+| A grant taken back from a live lease stays out of its renewal | `TestAGrantTakenBackFromALeaseStaysOutOfItsRenewal` |
+| A grant made through a share that ends as it is written does not survive | `TestAGrantRacingTheEndOfItsShareDoesNotSurvive` |
+| Offboarding a person ends the shares of their own secrets, legal hold or not | `TestOffboardingTheOwnerEndsTheSharesOfTheirSecrets`, `TestOffboardingDropsTheCredentialsSharedWithThePerson` |
+| A lease is checked again as it is issued, and a personal credential that does not count for its run's person is not materialised (in `pkg/ui`) | `TestALeaseWithdrawsAPersonalCredentialThatDoesNotCountForItsRun` |
+| Over HTTP: only a Claude-only personal secret can be shared, each person's list says what is theirs and what was shared with them, a person spends a share from the Claude credential dialog and loses it when it ends (in `pkg/ui`) | `TestSharingAClaudeCredentialFromTheSecretsPage` |
+| The preflight counts a shared credential for a person it is shared with only through the grants they made, never while its owner is denied, never for anyone else, and not after the share ends (in `pkg/ui`) | `TestASharedClaudeCredentialCountsForItsPeopleOnly` |
+| A share that ends takes the credential back from its person's running leases, a superseded grant's included, leaves the owner's runs alone, and is on record (in `pkg/ui`) | `TestStoppingAShareTakesTheCredentialBackFromThePersonsRunningLeases` |
 
 ### Label subjects — the package suites
 

@@ -139,8 +139,22 @@ type secretView struct {
 	Personal bool `json:"personal,omitempty"`
 	// Mine marks a row the *requesting* user owns. Distinct from Personal,
 	// which is true for a colleague's secret an admin is looking at: only Mine
-	// means the viewer may grant it.
+	// means the viewer may grant it — or SharedWithMe.
 	Mine bool `json:"mine,omitempty"`
+
+	// SharedWithMe marks a colleague's personal secret its owner shared with
+	// the caller (Task 20533): theirs to grant to the projects they manage and
+	// to give back, never to delete or share on.
+	SharedWithMe bool `json:"shared_with_me,omitempty"`
+	// SharedWith lists whom the owner shared it with. Sent to its owner and to
+	// an admin looking at it, never to a person it is shared with: who else
+	// holds a share is the owner's business.
+	SharedWith []secretShareView `json:"shared_with,omitempty"`
+	// Shareable says the caller may share it: theirs, personal, and a Claude
+	// credential alone, on a hub with single sign-on. ShareBlocked says why
+	// not, for the caller's own personal secrets.
+	Shareable    bool   `json:"shareable,omitempty"`
+	ShareBlocked string `json:"share_blocked,omitempty"`
 }
 
 // grantView is one row of GET /api/grants, covering both brokers.
@@ -174,6 +188,11 @@ type grantView struct {
 	CreatedAt time.Time  `json:"created_at"`
 	CreatedBy string     `json:"created_by,omitempty"`
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	// Owner is the person whose credential the grant spends, for a grant
+	// over a personal secret, and Delegate the person its owner shared it
+	// with who made the grant (Task 20533) — empty for one the owner made.
+	Owner    string `json:"owner,omitempty"`
+	Delegate string `json:"delegate,omitempty"`
 
 	// Status is active|expired|revoked, and RemainingSeconds counts down to
 	// ExpiresAt for an active grant (0 otherwise).
@@ -349,6 +368,12 @@ type secretsListResponse struct {
 	// itself, which `cloop remote kube share` asks before it installs the
 	// self-renewal Role (Task 20416).
 	KubeGuard kubeGuardView `json:"kube_guard"`
+	// Identity is the caller as personal secrets know them — what a share
+	// they give back names — and Sharing says this hub lets an owner share a
+	// Claude credential (Task 20533): single sign-on, and a store that keeps
+	// shares.
+	Identity string `json:"identity,omitempty"`
+	Sharing  bool   `json:"sharing,omitempty"`
 }
 
 type grantsListResponse struct {
@@ -526,6 +551,8 @@ func (s *Server) handleSecretsList(w http.ResponseWriter, r *http.Request) {
 	// drops other people's personal secrets; visibleSecrets drops the shared
 	// inventory from a caller who holds secret.own but not secret.grant.
 	viewer := s.secretViewer(r)
+	resp.Identity = viewer.Identity
+	resp.Sharing = s.oidcEnabled() && viewer.Identity != "" && bs.secret.KeepsShares()
 	secrets, err := bs.secret.ListSecretsFor(viewer)
 	if err != nil {
 		s.log().Error(logger.EventAuthz, 0, "secrets: list",
@@ -549,8 +576,9 @@ func (s *Server) handleSecretsList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	shares := secretSharesByID(bs.secret, secrets, viewer)
 	for _, sec := range secrets {
-		resp.Secrets = append(resp.Secrets, secretView{
+		v := secretView{
 			ID:           sec.ID,
 			Name:         sec.Name,
 			Kind:         string(sec.Kind),
@@ -563,7 +591,28 @@ func (s *Server) handleSecretsList(w http.ResponseWriter, r *http.Request) {
 			Owner:        sec.Owner,
 			Personal:     sec.Personal(),
 			Mine:         sec.OwnedBy(viewer.Identity),
-		})
+			SharedWithMe: sec.SharedWithIdentity(viewer.Identity),
+			SharedWith:   shares[sec.ID],
+		}
+		if v.SharedWithMe && !v.Mine && !viewer.Admin {
+			// Its metadata is its owner's notes — a pasted token's records the
+			// owner's project it was pasted for — and not part of what a share
+			// gives (Task 20533).
+			v.Metadata = nil
+		}
+		if v.Mine && sec.Personal() {
+			// Whether it could be shared is read from its variable names, for
+			// the caller's own env secrets only — a handful, and names alone.
+			var keys []string
+			if sec.Kind == secretbroker.KindEnv {
+				keys, _ = bs.secret.EnvKeyNamesFor(sec.ID, viewer)
+			}
+			v.Shareable, v.ShareBlocked = s.secretShareability(sec, viewer, keys)
+			if !bs.secret.KeepsShares() {
+				v.Shareable, v.ShareBlocked = false, "this hub's secret store keeps no shares"
+			}
+		}
+		resp.Secrets = append(resp.Secrets, v)
 	}
 	jsonOK(w, resp)
 }
@@ -973,6 +1022,8 @@ func secretGrantView(g secretbroker.Grant, sec secretbroker.Secret, now time.Tim
 		Status:            status,
 		Active:            active,
 		RemainingSeconds:  remaining,
+		Owner:             g.Owner,
+		Delegate:          g.Delegate,
 	}
 	// Only for kubeconfig. KubeReadOnly answers true for every other kind too —
 	// they carry no verbs, so the read-only set is trivially what they resolve
@@ -1980,8 +2031,13 @@ func writeBrokerError(w http.ResponseWriter, err error, action string) {
 	case errors.Is(err, secretbroker.ErrNotOwner),
 		errors.Is(err, secretbroker.ErrPersonalWildcard):
 		apierror.WriteError(w, apierror.New(apierror.CodeForbidden, err.Error()))
-	case errors.Is(err, secretbroker.ErrOwnerRequired):
+	case errors.Is(err, secretbroker.ErrOwnerRequired),
+		errors.Is(err, secretbroker.ErrInvalidShare):
 		apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, err.Error()))
+	case errors.Is(err, secretbroker.ErrNotShareable):
+		apierror.WriteError(w, apierror.New(apierror.CodeConflict, err.Error()))
+	case errors.Is(err, secretbroker.ErrSharingUnsupported):
+		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, err.Error()))
 	case errors.Is(err, secretbroker.ErrNoKey),
 		errors.Is(err, secretbroker.ErrUnguardedAckUnsupported):
 		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, err.Error()))

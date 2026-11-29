@@ -209,7 +209,7 @@ account.
 | Dispatched runs | `startWorkloadAs`: `/api/run`, project run and new-project autorun; and, acting for the run's recorded starter, the automatic resume after a usage cap, the cluster member a resume is handed to, and a failover's replacement (see [resumed and failed-over runs](#resumed-and-failed-over-runs)) |
 | Provider-invoking subcommands | `runCloopSubcommandFor`: the Tasks tab's **brainstorm** (`cloop suggest`), the assistant chat (`cloop do`), the **Split** preview (`cloop task decompose --dry-run --json`), dictation's **Revise** (`cloop task revise`), the **blocker analysis** (`cloop task ai-blocker --json`) and the **plan assistant** (`cloop plan chat`), all of which spend tokens on the caller's behalf |
 | Inline replays | `inlineClaudeEnv`: the provider-call and task replays call the provider in the hub's own process, so the caller's directory and cleared ambient tokens go into that call's environment (`provider.Options.Env`). claudecode's retry after a 401 does not swap the hub's own refreshed token into such a call |
-| A sandboxed run's personal Claude credential | `harnessClearance`: counted for, and leased to, only runs its owner starts (see [isolating executors](#isolating-executors-do-not-get-a-directory)) |
+| A sandboxed run's personal Claude credential | `harnessClearance`: counted for, and leased to, only runs its owner starts, and runs of a person its owner shared it with through the grants that person made (see [isolating executors](#isolating-executors-do-not-get-a-directory)) |
 
 As a result, one user's expired token no longer raises a "re-authenticate"
 banner on everyone else's dashboard, and one user's successful login no longer
@@ -332,6 +332,19 @@ project's tree, which the sandbox can write (see
 or service-token run acts for no one, so only a shared credential satisfies it.
 If a deployment needs per-user billing end to end, each user grants their own
 credential. If it needs a team account, a maintainer grants a shared one.
+
+The owner can also share a personal Claude credential with named people from
+the Secrets page. The preflight then counts it for a person it is shared with,
+but only through the grants that person made of it themselves, and only while
+its owner is in good standing on the hub. A grant the owner makes still counts
+for the owner alone, so a share never changes what a colleague's runs use
+without the colleague granting it. Every other person's lease still withholds
+it, and a lease is checked again as it is issued. Each lease records whom its
+run acts for (`secretbroker.Requester.ActsFor`), so when the owner stops
+sharing, the hub revokes the grants that person made, finds that person's
+running leases and takes the credential back from them, and a lease it was
+taken from withholds it on renewal. See [sharing your Claude credential](../guides/secrets.md#sharing-your-claude-credential-with-colleagues)
+and [personal secrets](model.md#sharing-a-claude-credential).
 
 Note the direction of `IsolatesFromHost`: a driver that declares no isolation
 level is treated as not isolated, so it does receive the directory. A workload

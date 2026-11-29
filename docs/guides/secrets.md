@@ -1228,7 +1228,8 @@ let the other members run on your subscription: their runs don't count it, and
 only its owner's leases get it (not a run on the host, a pull request, or a
 reproduction's test suite). Each other lease records a `secret.lease` denial
 naming the grant and the reason. A member who needs a credential grants their
-own, or a maintainer grants a shared secret. An automatic resume acts for
+own, a maintainer grants a shared secret, or you share yours with them (see
+below). An automatic resume acts for
 whoever started the run it resumes, as the hub recorded at dispatch. Other kinds
 of personal secret are unaffected and reach the project's runs whoever starts
 them.
@@ -1244,6 +1245,78 @@ $ printf '{"CLAUDE_CODE_OAUTH_TOKEN":"%s"}' "$CLAUDE_TOKEN" | cloop secret mint 
 $ unset CLAUDE_TOKEN
 $ cloop secret grant claude-code --to project:/srv/app --env-keys CLAUDE_CODE_OAUTH_TOKEN --ttl 720h
 ```
+
+### Sharing your Claude credential with colleagues
+
+On a hub with single sign-on you can let named colleagues use your personal
+Claude credential. On the Secrets page, press **Share** on the secret that
+holds your Claude token, type the email address the person signs in to the hub
+with (or `sub:<subject>` if your identity provider releases no email), and press
+**Share** in the dialog.
+
+From then on, the person you shared it with:
+
+- sees the secret in their own Secrets list, marked as shared by you. They never
+  see its value.
+- can grant it to the projects they manage, from a project's Claude credential
+  card or the grant form. The grant records them as the person who made it, and
+  they can revoke it.
+- has it counted for their runs where they granted it themselves. A grant you
+  make of it still counts only for your own runs, so sharing never changes what
+  a colleague's runs use until they choose it. Everyone else's runs still go
+  without it.
+
+They can't delete it, share it on, or use it to sign in a knowledge source.
+Their runs spend your Claude plan's usage. The hub never shows them the token,
+but a run can read the environment it is given, so share it only with people
+you would trust with the token itself. With the
+[model relay](#with-the-model-relay-on-the-claude-credential-stays-on-the-hub)
+on, the token stays on the hub and their runs only get a relay session. While
+you are denied on the hub or deactivated at your identity provider, nobody you
+shared it with can use it.
+
+You can share a personal `env` secret that holds a Claude credential and nothing
+else: `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `CLOOP_ANTHROPIC_API_KEY`.
+A token you pasted into a project's Claude credential card is stored that way. A
+secret holding anything else can't be shared, and the dialog says which key is
+in the way. That includes the cloud keys beside `CLAUDE_CODE_USE_BEDROCK`, and a
+gateway's `ANTHROPIC_AUTH_TOKEN` with `ANTHROPIC_BASE_URL`: the person you share
+it with can't see the URL, and their runs would send their code to it. You share
+with people, one at a time. A team's members are chosen by the hub's
+administrators, so the hub doesn't let you share your plan with a team.
+
+To stop sharing, open the same dialog and press **Stop sharing** next to the
+person. They can also give a share back themselves with **Give back** on their
+Secrets page. Either way:
+
+- the grants they made of it are revoked, and a project they granted it to is
+  told why on its next run;
+- it is taken back from their running tasks. A container or Pod holding it in
+  its environment is stopped. A process on a host or a device keeps its copy
+  until it exits;
+- their next run goes without it.
+
+Offboarding a person removes every share with them, revokes the grants they made
+of shared credentials, and ends the shares of their own credentials, under a
+legal hold too. Deleting the secret removes its shares.
+
+The same through the API, where `sec_…` is the secret's id:
+
+```console
+$ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d '{"with":"bob@example.com"}' https://hub.example/api/secrets/sec_…/shares
+$ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" \
+    https://hub.example/api/secrets/sec_…/shares/bob@example.com
+```
+
+`GET /api/secrets` lists whom each of your secrets is shared with
+(`shared_with`), marks a secret someone shared with you (`shared_with_me`), and
+says whether you can share a secret (`shareable`, or `share_blocked` with the
+reason). Sharing needs `secret.own` and a recent sign-in, and only the secret's
+owner can do it. Stopping a share needs `secret.own` and no fresh sign-in, so
+you can stop one at once. Both are recorded in the audit trail as
+[`secret.share`](../reference/audit-events.md#secret) and
+[`secret.unshare`](../reference/audit-events.md#secret) rows.
 
 ### With the model relay on, the Claude credential stays on the hub
 
@@ -2444,6 +2517,14 @@ a maintainer, or one of your own. Under a legal hold the secret is kept, but its
 grants are still revoked (the refusal then says the credential was *withdrawn*
 when its owner was offboarded), and only its departed owner could grant it
 again. See the [runbook](../operations/runbook.md#somebody-leaves).
+
+When the person leaving is someone a colleague shared a Claude credential with,
+the share is removed and the grants they made of it are revoked. A project they
+granted it to is told that the credential is no longer shared with them on its
+next run. Its owner can share it again with whoever takes over the work, or the
+project can be granted another credential. When the person leaving shared a
+credential of their own, nobody can use it after they go, kept under a legal
+hold or not.
 
 ---
 

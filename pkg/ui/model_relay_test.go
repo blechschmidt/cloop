@@ -203,7 +203,7 @@ func (r *relayRig) grant(subject string, payload map[string]string) secretbroker
 // and returns the lease and the spec the workload would be handed.
 func (r *relayRig) leaseFor(ex executor.Executor, runID string) (*secretLease, executor.Spec, string) {
 	r.t.Helper()
-	sl := acquireSecretLease(r.dir, r.dir, ex, runID, nil)
+	sl := acquireSecretLease(r.dir, r.dir, ex, runID, nil, "")
 	if sl == nil {
 		r.t.Fatal("no lease was issued")
 	}
@@ -521,7 +521,7 @@ func TestModelRelayLeavesAnUnprovenCredentialAsBefore(t *testing.T) {
 	ex := newTakeoverExecutor("edge-apikey")
 	key := fakeAnthropicToken("api03", "relaykey")
 	r.grant("executor:"+ex.ID(), map[string]string{envAnthropicAPIKey: key})
-	sl := acquireSecretLease(r.dir, r.dir, ex, "run_apikey", nil)
+	sl := acquireSecretLease(r.dir, r.dir, ex, "run_apikey", nil, "")
 	stopKeepaliveForTest(sl)
 	t.Cleanup(sl.Close)
 	spec, err := applyLease(executor.Spec{Argv: []string{"cloop", "run"}}, ex, sl)
@@ -554,7 +554,7 @@ func TestModelRelayRefusesWhenItCannotServe(t *testing.T) {
 	r := newRelayRig(t, nil)
 	ex := newTakeoverExecutor("edge-down")
 	r.grant("executor:"+ex.ID(), map[string]string{envClaudeOAuthToken: r.token})
-	sl := acquireSecretLease(r.dir, r.dir, ex, "run_down", nil)
+	sl := acquireSecretLease(r.dir, r.dir, ex, "run_down", nil, "")
 	stopKeepaliveForTest(sl)
 	t.Cleanup(sl.Close)
 	spec, err := applyLease(executor.Spec{Argv: []string{"cloop", "run"}}, ex, sl)
@@ -809,7 +809,7 @@ func TestModelRelayBrokenSectionRefusesRatherThanDelivers(t *testing.T) {
 	r := newRelayRig(t, nil)
 	ex := newTakeoverExecutor("edge-broken")
 	r.grant("executor:"+ex.ID(), map[string]string{envClaudeOAuthToken: r.token})
-	sl := acquireSecretLease(r.dir, r.dir, ex, "run_broken", nil)
+	sl := acquireSecretLease(r.dir, r.dir, ex, "run_broken", nil, "")
 	stopKeepaliveForTest(sl)
 	t.Cleanup(sl.Close)
 	spec, err := applyLease(executor.Spec{Argv: []string{"cloop", "run"}}, ex, sl)

@@ -324,7 +324,10 @@ func printOffboardReport(rep offboard.Report, announced bool) {
 		return fmt.Sprintf("%d %s", n, verb)
 	}
 	creds := rep.Credentials
-	row("personal grants", len(creds.Grants), doneAs(len(rep.GrantsRevoked), "revoked"))
+	// The grants they made of colleagues' shared credentials are revoked with
+	// their own (Task 20533), and counted with them.
+	row("personal grants", len(creds.Grants)+len(creds.SharedGrants), doneAs(len(rep.GrantsRevoked), "revoked"))
+	row("shares", len(creds.Shares)+len(creds.OwnShares), doneAs(len(rep.SharesRemoved), "removed"))
 	switch {
 	case creds.Keep && rep.DryRun:
 		row("personal secrets", len(creds.Secrets), "kept (legal hold)")

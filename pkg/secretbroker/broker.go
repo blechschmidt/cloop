@@ -618,6 +618,13 @@ func (b *Broker) Grant(ctx context.Context, req GrantRequest) (Grant, error) {
 	if err := checkSpendable(s, req.Viewer); err != nil {
 		return Grant{}, b.denyErr(ev, err)
 	}
+	// Somebody else's personal secret is spendable only through a share
+	// (Task 20533), and the grant names who made it on that authority: they
+	// may see and revoke it, and it goes when the share does.
+	delegate := ""
+	if s.Personal() && !s.OwnedBy(req.Viewer.Identity) {
+		delegate = NormalizeOwner(req.Viewer.Identity)
+	}
 	// A personal credential granted to "every project" or "every executor" is
 	// no longer personal: the next run by anyone redeems it. Refused rather
 	// than silently narrowed, because narrowing would guess which project the
@@ -642,6 +649,7 @@ func (b *Broker) Grant(ctx context.Context, req GrantRequest) (Grant, error) {
 		CreatedAt:   now,
 		CreatedBy:   req.Actor,
 		Owner:       s.Owner,
+		Delegate:    delegate,
 	}
 	if !req.NoExpiry {
 		ttl := req.TTL
@@ -656,6 +664,20 @@ func (b *Broker) Grant(ctx context.Context, req GrantRequest) (Grant, error) {
 	}
 	if err := b.store.PutGrant(g); err != nil {
 		return Grant{}, b.denyf(ev, ErrInvalidGrant, "store grant: %v", err)
+	}
+	// A grant made through a share is checked again once it is stored (Task
+	// 20533): a share that ended between the check above and this write has
+	// already listed the grants to revoke, without this one. Read now, the
+	// share's end is seen and the grant goes with it; ended any later, its
+	// revocation finds the grant stored.
+	if delegate != "" {
+		if cur, gerr := b.store.GetSecret(s.ID); gerr != nil || !cur.SharedWithIdentity(delegate) {
+			if _, _, rerr := b.RevokeGrant(ctx, RevokeGrantRequest{GrantID: g.ID, Actor: req.Actor,
+				Cause: RevokedUnshared, Reason: s.Name + " stopped being shared with " + delegate + " as it was granted"}); rerr != nil {
+				return Grant{}, b.denyf(ev, ErrInvalidGrant, "withdraw grant %s, whose share ended as it was made: %v", g.ID, rerr)
+			}
+			return Grant{}, b.denyf(ev, ErrSecretNotFound, "%s", SafeRef(req.SecretRef))
+		}
 	}
 
 	ev.GrantID = g.ID
@@ -884,6 +906,14 @@ func (b *Broker) LeaseFor(ctx context.Context, r Requester, actor string) (*Leas
 					continue
 				}
 			}
+			if tell && g.RevokedCause == RevokedUnshared {
+				// Granted here by somebody its owner no longer shares it with.
+				if s, serr := b.store.GetSecret(g.SecretID); serr == nil {
+					refuse(ev, g, sentinel, reason+": "+unsharedDescription(s, g), s.Name, s.Kind, s.Owner,
+						time.Time{}, true)
+					continue
+				}
+			}
 			_ = b.denyf(ev, sentinel, "%s", reason)
 			continue
 		}
@@ -939,6 +969,7 @@ func (b *Broker) LeaseFor(ctx context.Context, r Requester, actor string) (*Leas
 		ExecutorID: r.ExecutorID,
 		ProjectID:  r.ProjectID,
 		RunID:      r.RunID,
+		ActsFor:    r.ActsFor,
 		IssuedAt:   now,
 		ExpiresAt:  b.leaseDeadline(now, earliest),
 		Materials:  materials,

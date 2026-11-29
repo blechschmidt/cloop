@@ -614,7 +614,7 @@ func captureScanSecrets(project string, scope captureScope) ([]gitproxy.ScanSecr
 	}
 	// The executor as the hub records it: its labels decide which label
 	// grants reach it.
-	req, err := leaseRequester(bs.db, project, scope.executor, "", nil)
+	req, err := leaseRequester(bs.db, project, scope.executor, "", nil, "")
 	if err != nil {
 		return nil, 0, err
 	}

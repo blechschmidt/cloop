@@ -190,9 +190,12 @@ func (b *Broker) sourceSecret(ref, owner string) (Secret, string, bool, error) {
 	case owner != "" && !sec.Personal():
 		return Secret{}, "", false, fmt.Errorf("%w: %s is a shared secret, and a personal source signs in only "+
 			"with its owner's own secrets", ErrNotOwner, sec.Name)
-	case owner != "" && !sec.SpendableBy(Viewer{Identity: owner}):
+	case owner != "" && !sec.OwnedBy(owner):
 		// Named as not found: someone else's personal secret is not one this
-		// owner may learn exists.
+		// owner may learn exists. Owned, not merely spendable: a credential
+		// shared with the owner (Task 20533) is shared for their runs, and a
+		// source would send it to whichever site the source names — a site
+		// its sharer never chose to trust with it.
 		return Secret{}, "", false, fmt.Errorf("%w: %q", ErrSecretNotFound, name)
 	}
 	if sec.Kind != KindEnv {

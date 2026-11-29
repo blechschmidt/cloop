@@ -324,7 +324,7 @@ func TestADeadMembersUnrecordedDispatchIsReaped(t *testing.T) {
 	}
 	prevHolder := leaseHolderID
 	leaseHolderID = func() string { return victim.node.ID() }
-	lease := acquireSecretLease(r.dir, r.dir, r.node, runID, nil)
+	lease := acquireSecretLease(r.dir, r.dir, r.node, runID, nil, "")
 	leaseHolderID = prevHolder
 	if lease == nil {
 		t.Fatal("no lease was issued")

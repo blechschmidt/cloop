@@ -51,6 +51,14 @@ type memStore struct {
 	// reads as a busy database would.
 	revocations   map[[2]string]LeaseRevocation
 	revocationErr error
+
+	// shares back the ShareStore half (share_test.go, Task 20533), keyed by
+	// secret id and then identity.
+	shares map[string]map[string]Share
+	// beforePutGrant, when set, runs once as the next PutGrant begins, before
+	// it stores its grant: where a test puts a share ending while a grant
+	// made through it is on its way to the store.
+	beforePutGrant func()
 }
 
 func newMemStore() *memStore {
@@ -65,7 +73,18 @@ func newMemStore() *memStore {
 
 		tombstones:  make(map[string]Tombstone),
 		revocations: make(map[[2]string]LeaseRevocation),
+		shares:      make(map[string]map[string]Share),
 	}
+}
+
+// withShares fills s.SharedWith from the shares the store keeps, as a
+// ShareStore must on every read. Called with m.mu held.
+func (m *memStore) withShares(s Secret) Secret {
+	s.SharedWith = nil
+	for who := range m.shares[s.ID] {
+		s.SharedWith = append(s.SharedWith, who)
+	}
+	return s
 }
 
 func (m *memStore) PutSecret(s Secret) error {
@@ -82,7 +101,7 @@ func (m *memStore) GetSecret(id string) (Secret, error) {
 	if !ok {
 		return Secret{}, wrapf(ErrSecretNotFound, "%s", id)
 	}
-	return s, nil
+	return m.withShares(s), nil
 }
 
 func (m *memStore) ListSecrets() ([]Secret, error) {
@@ -90,7 +109,7 @@ func (m *memStore) ListSecrets() ([]Secret, error) {
 	defer m.mu.Unlock()
 	out := make([]Secret, 0, len(m.secrets))
 	for _, s := range m.secrets {
-		out = append(out, s)
+		out = append(out, m.withShares(s))
 	}
 	return out, nil
 }
@@ -102,10 +121,18 @@ func (m *memStore) DeleteSecret(id string) error {
 		return wrapf(ErrSecretNotFound, "%s", id)
 	}
 	delete(m.secrets, id)
+	delete(m.shares, id)
 	return nil
 }
 
 func (m *memStore) PutGrant(g Grant) error {
+	m.mu.Lock()
+	before := m.beforePutGrant
+	m.beforePutGrant = nil
+	m.mu.Unlock()
+	if before != nil {
+		before()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.putGrantErr != nil {

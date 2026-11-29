@@ -531,7 +531,7 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 	// would pull the credential files out from under a process that has not
 	// read them yet, so cleanup is deferred to a watcher that waits for the
 	// handle to reach a terminal state.
-	lease := acquireSecretLease(controlPlaneDir(), workDir, ex, runID, withhold)
+	lease := acquireSecretLease(controlPlaneDir(), workDir, ex, runID, withhold, clear.actsFor())
 	spec, err := applyLease(base, ex, lease)
 	if err != nil {
 		lease.Close()
@@ -1090,7 +1090,7 @@ func runWorkloadEnvFor(ctx context.Context, workDir string, argv []string, envFo
 	// task.dispatch will reference it: these are helper subcommands
 	// (`cloop suggest`, `cloop do`), not task executions.
 	runID := artifact.NewRunID()
-	lease := acquireSecretLease(controlPlaneDir(), workDir, ex, runID, withhold)
+	lease := acquireSecretLease(controlPlaneDir(), workDir, ex, runID, withhold, clear.actsFor())
 	defer lease.Close()
 
 	base := uiSpec(workDir, argv, labels)

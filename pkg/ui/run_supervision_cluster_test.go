@@ -80,7 +80,7 @@ func TestADeadMembersHostLeaseDirectoryIsWipedBeforeItsRecordGoes(t *testing.T) 
 	// The victim materialises the run's lease on this host.
 	asProcess(t, victim)
 	h.holder = victim.ID()
-	sl := acquireSecretLease(h.dir, h.dir, ex, "run_host", nil)
+	sl := acquireSecretLease(h.dir, h.dir, ex, "run_host", nil, "")
 	if sl == nil || sl.dir == "" {
 		t.Fatalf("no host lease directory was materialised: %+v", sl)
 	}

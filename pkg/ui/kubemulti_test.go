@@ -113,7 +113,7 @@ func TestTwoKubeconfigGrantsThroughTheMonitorSurviveAdoption(t *testing.T) {
 	r := newRestoreRig(t)
 	second := grantKubeTwice(t, r)
 
-	sl := acquireSecretLease(r.dir, r.dir, r.ex, "run_two_kube", nil)
+	sl := acquireSecretLease(r.dir, r.dir, r.ex, "run_two_kube", nil, "")
 	if sl == nil {
 		t.Fatal("no lease was issued")
 	}
@@ -171,7 +171,7 @@ func TestTwoKubeconfigGrantsThroughTheMonitorSurviveAdoption(t *testing.T) {
 func TestTakingOneKubeconfigGrantBackLeavesTheDocument(t *testing.T) {
 	r := newRestoreRig(t)
 	second := grantKubeTwice(t, r)
-	sl := acquireSecretLease(r.dir, r.dir, r.ex, "run_two_kube", nil)
+	sl := acquireSecretLease(r.dir, r.dir, r.ex, "run_two_kube", nil, "")
 	if sl == nil {
 		t.Fatal("no lease was issued")
 	}
@@ -244,7 +244,7 @@ users:
 	closeDB()
 
 	for _, run := range []string{"run_first", "run_second"} {
-		sl := acquireSecretLease(r.dir, r.dir, r.ex, run, nil)
+		sl := acquireSecretLease(r.dir, r.dir, r.ex, run, nil, "")
 		if sl == nil {
 			t.Fatalf("%s: no lease was issued; the refusal must not cost the project its other grants", run)
 		}

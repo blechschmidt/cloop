@@ -153,6 +153,17 @@
       html += list('Grants over them — revoked; a project listed here loses the credential',
         (creds.grants || []).map(g => '<code>' + h.esc(g.secret_name || g.secret_id) + '</code> &rarr; <code>' +
           h.esc(g.subject) + '</code>'));
+      // Colleagues' Claude credentials shared with them (Task 20533): the share
+      // goes, and every grant they made of one, legal hold or not.
+      html += list('Credentials colleagues shared with them — given back',
+        (creds.shares || []).map(x => '<code>' + h.esc(x.secret_name || x.secret_id) + '</code> of ' +
+          h.esc(x.owner || 'a colleague')));
+      html += list('Their credentials shared with colleagues — no longer shared',
+        (creds.own_shares || []).map(x => '<code>' + h.esc(x.secret_name || x.secret_id) + '</code> with ' +
+          h.esc(x.identity || 'a colleague')));
+      html += list('Grants they made of a shared credential — revoked',
+        (creds.shared_grants || []).map(g => '<code>' + h.esc(g.secret_name || g.secret_id) + '</code> &rarr; <code>' +
+          h.esc(g.subject) + '</code>'));
       html += list('Pending grant requests — withdrawn',
         (creds.requests || []).map(r => '<code>' + h.esc(r.secret_name || '') + '</code> for <code>' +
           h.esc(r.subject) + '</code>'));
@@ -221,6 +232,7 @@
         ['Project memberships removed', n('memberships_revoked')],
         ['Team memberships removed', n('team_memberships_revoked')],
         ['Grants over personal secrets revoked', n('grants_revoked')],
+        ['Shared credentials given back', n('shares_removed')],
         keep ? ['Personal secrets kept (legal hold)', n('secrets_kept')]
              : ['Personal secrets destroyed', n('secrets_deleted')],
         ['Pending grant requests withdrawn', n('requests_withdrawn')],

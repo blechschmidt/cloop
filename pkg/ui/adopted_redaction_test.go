@@ -270,7 +270,7 @@ func TestAnAdoptedRunIsHeldToEveryCredentialItWasGiven(t *testing.T) {
 
 	// A run the new process dispatches is covered by what it handed out: its
 	// exact values, registered at dispatch, and no token hashes to search for.
-	after := acquireSecretLease(r.dir, r.dir, r.ex, "run_after", nil)
+	after := acquireSecretLease(r.dir, r.dir, r.ex, "run_after", nil, "")
 	if after == nil {
 		t.Fatal("no lease was issued after the restart")
 	}

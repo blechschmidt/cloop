@@ -211,7 +211,7 @@ func (r *reproduceRunner) run(ctx context.Context, rs runSpec) (*taskreplay.RunO
 		return nil, err
 	}
 	runID := artifact.NewRunID()
-	lease := acquireSecretLease(controlPlaneDir(), rs.ProjectDir, ex, runID, withhold)
+	lease := acquireSecretLease(controlPlaneDir(), rs.ProjectDir, ex, runID, withhold, harnessClear.actsFor())
 	defer lease.Close()
 
 	base := uiSpec(rs.ProjectDir, rs.Argv, map[string]string{

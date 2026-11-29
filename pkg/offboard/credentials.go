@@ -77,6 +77,21 @@ type PersonalGrantRef struct {
 	SecretName string    `json:"secret_name,omitempty"`
 	Subject    string    `json:"subject"`
 	ExpiresAt  time.Time `json:"expires_at,omitempty"`
+	// Owner names the colleague whose shared credential the identity granted,
+	// for a grant listed in Credentials.SharedGrants (Task 20533).
+	Owner string `json:"owner,omitempty"`
+}
+
+// ShareRef is one colleague's personal secret shared with the identity (Task
+// 20533). Offboarding removes the share — it is authority, not evidence, so a
+// legal hold keeps none — and revokes every grant the identity made of it.
+type ShareRef struct {
+	SecretID   string `json:"secret_id"`
+	SecretName string `json:"secret_name,omitempty"`
+	// Owner is the colleague who shared it.
+	Owner string `json:"owner,omitempty"`
+	// Identity is the spelling of the departing person the share names.
+	Identity string `json:"identity"`
 }
 
 // GrantRequestRef is one self-service grant request the identity filed that is
@@ -149,6 +164,15 @@ type Credentials struct {
 	Secrets  []PersonalSecretRef `json:"secrets"`
 	Grants   []PersonalGrantRef  `json:"grants"`
 	Requests []GrantRequestRef   `json:"requests"`
+	// Shares are colleagues' credentials shared with the identity, and
+	// SharedGrants the grants it made of them (Task 20533): both go, under a
+	// legal hold too. OwnShares are the shares of the identity's own secrets
+	// with colleagues, which go too — under a hold as well, where the secrets
+	// themselves are kept: a held credential is evidence, not one for
+	// colleagues to go on spending.
+	Shares       []ShareRef         `json:"shares"`
+	SharedGrants []PersonalGrantRef `json:"shared_grants"`
+	OwnShares    []ShareRef         `json:"own_shares"`
 	// Claude lists every copy of a Claude login found for the identity,
 	// on every hub process the run could reach.
 	Claude []ClaudeHomeRef `json:"claude"`
@@ -170,6 +194,7 @@ type Credentials struct {
 // Empty reports whether there is nothing stored to destroy or keep.
 func (c Credentials) Empty() bool {
 	return len(c.Secrets) == 0 && len(c.Grants) == 0 && len(c.Requests) == 0 &&
+		len(c.Shares) == 0 && len(c.SharedGrants) == 0 && len(c.OwnShares) == 0 &&
 		len(c.Claude) == 0 && len(c.ClaudeUnreached) == 0
 }
 
@@ -207,6 +232,17 @@ type Secrets interface {
 	// WithdrawRequest withdraws one pending request on behalf of its departed
 	// requester, reporting false when it had already been decided.
 	WithdrawRequest(id, actor, reason string) (bool, error)
+	// SharedWith reports the colleagues' personal secrets shared with any of
+	// these owner keys, and every standing grant they made of one (Task
+	// 20533).
+	SharedWith(ownerKeys []string) ([]ShareRef, []PersonalGrantRef, error)
+	// SharesOf reports the shares of the personal secrets these owner keys
+	// own.
+	SharesOf(ownerKeys []string) ([]ShareRef, error)
+	// DropShares removes every share with these owner keys and every share
+	// of a secret they own, and revokes every grant they made of a shared
+	// secret, reporting what it removed and revoked.
+	DropShares(ownerKeys []string, actor, reason string) ([]ShareRef, []PersonalGrantRef, error)
 }
 
 // ClaudeHomes is the Claude Code login surface. A run with none skips it and
@@ -321,6 +357,134 @@ func (s brokerSecrets) Pending(requesters []string) ([]GrantRequestRef, error) {
 		})
 	}
 	return out, nil
+}
+
+func (s brokerSecrets) SharedWith(ownerKeys []string) ([]ShareRef, []PersonalGrantRef, error) {
+	want := normalizedKeys(ownerKeys)
+	if len(want) == 0 {
+		return nil, nil, nil
+	}
+	all, err := s.b.ListSecrets()
+	if err != nil {
+		return nil, nil, fmt.Errorf("list secrets: %w", err)
+	}
+	names := map[string]secretbroker.Secret{}
+	var shares []ShareRef
+	for _, sec := range all {
+		names[sec.ID] = sec
+		for _, who := range sec.SharedWith {
+			if n := secretbroker.NormalizeOwner(who); want[n] && sec.SharedWithIdentity(n) {
+				shares = append(shares, ShareRef{SecretID: sec.ID, SecretName: sec.Name, Owner: sec.Owner, Identity: n})
+			}
+		}
+	}
+	grants, err := s.b.ListGrants(secretbroker.GrantFilter{})
+	if err != nil {
+		return shares, nil, fmt.Errorf("list grants: %w", err)
+	}
+	now := time.Now()
+	var made []PersonalGrantRef
+	for _, g := range grants {
+		if !g.Standing(now) || !want[secretbroker.NormalizeOwner(g.Delegate)] {
+			continue
+		}
+		made = append(made, PersonalGrantRef{
+			ID: g.ID, SecretID: g.SecretID, SecretName: names[g.SecretID].Name,
+			Subject: g.Subject.String(), ExpiresAt: g.ExpiresAt, Owner: g.Owner,
+		})
+	}
+	sort.Slice(shares, func(i, j int) bool {
+		if shares[i].SecretID != shares[j].SecretID {
+			return shares[i].SecretID < shares[j].SecretID
+		}
+		return shares[i].Identity < shares[j].Identity
+	})
+	sort.Slice(made, func(i, j int) bool { return made[i].ID < made[j].ID })
+	return shares, made, nil
+}
+
+func (s brokerSecrets) SharesOf(ownerKeys []string) ([]ShareRef, error) {
+	want := normalizedKeys(ownerKeys)
+	if len(want) == 0 {
+		return nil, nil
+	}
+	all, err := s.b.ListSecrets()
+	if err != nil {
+		return nil, fmt.Errorf("list secrets: %w", err)
+	}
+	var out []ShareRef
+	for _, sec := range all {
+		if !sec.Personal() || !want[secretbroker.NormalizeOwner(sec.Owner)] {
+			continue
+		}
+		for _, who := range sec.SharedWith {
+			if n := secretbroker.NormalizeOwner(who); sec.SharedWithIdentity(n) {
+				out = append(out, ShareRef{SecretID: sec.ID, SecretName: sec.Name, Owner: sec.Owner, Identity: n})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SecretID != out[j].SecretID {
+			return out[i].SecretID < out[j].SecretID
+		}
+		return out[i].Identity < out[j].Identity
+	})
+	return out, nil
+}
+
+func (s brokerSecrets) DropShares(ownerKeys []string, actor, reason string) ([]ShareRef, []PersonalGrantRef, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), brokerCallTimeout)
+	defer cancel()
+	names := map[string]secretbroker.Secret{}
+	if all, err := s.b.ListSecrets(); err == nil {
+		for _, sec := range all {
+			names[sec.ID] = sec
+		}
+	}
+	var (
+		shares []ShareRef
+		grants []PersonalGrantRef
+		errs   []error
+	)
+	keys := make([]string, 0, len(ownerKeys))
+	for k := range normalizedKeys(ownerKeys) {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		dropped, err := s.b.DropSharesWith(ctx, key, actor, reason)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		for _, sh := range dropped.Shares {
+			shares = append(shares, ShareRef{SecretID: sh.SecretID, SecretName: names[sh.SecretID].Name,
+				Owner: names[sh.SecretID].Owner, Identity: sh.Identity})
+		}
+		for _, rev := range dropped.Revoked {
+			grants = append(grants, PersonalGrantRef{ID: rev.GrantID, SecretID: rev.SecretID,
+				SecretName: rev.SecretName, Subject: rev.Subject.String(), Owner: names[rev.SecretID].Owner})
+		}
+		own, err := s.b.DropSharesOf(ctx, key, actor, reason)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		for _, sh := range own {
+			shares = append(shares, ShareRef{SecretID: sh.SecretID, SecretName: names[sh.SecretID].Name,
+				Owner: names[sh.SecretID].Owner, Identity: sh.Identity})
+		}
+	}
+	return shares, grants, errors.Join(errs...)
+}
+
+// normalizedKeys is the set of owner keys, normalised as owners are stored.
+func normalizedKeys(ownerKeys []string) map[string]bool {
+	want := map[string]bool{}
+	for _, k := range ownerKeys {
+		if n := secretbroker.NormalizeOwner(k); n != "" {
+			want[n] = true
+		}
+	}
+	return want
 }
 
 func (s brokerSecrets) RevokeGrant(id, actor, reason string) error {
@@ -636,6 +800,19 @@ func severStoredCredentials(o Options, plan Plan, rep *Report) {
 		}
 		rep.GrantsRevoked = append(rep.GrantsRevoked, g)
 	}
+	// The colleagues' credentials shared with them go too, with every grant
+	// they made of one, and so do the shares of their own credentials (Task
+	// 20533) — under a hold as well, for the reason their grants do: a share
+	// is authority to spend a credential, and evidence of nothing the trail
+	// does not already hold.
+	if len(creds.Shares) > 0 || len(creds.SharedGrants) > 0 || len(creds.OwnShares) > 0 {
+		shares, grants, err := o.Secrets.DropShares(plan.Target.OwnerKeys(), o.Actor, "offboarded: "+o.Reason)
+		if err != nil {
+			fail("share", "remove the credentials shared with them: %v", err)
+		}
+		rep.SharesRemoved = append(rep.SharesRemoved, shares...)
+		rep.GrantsRevoked = append(rep.GrantsRevoked, grants...)
+	}
 	if o.KeepCredentials {
 		rep.SecretsKept = append(rep.SecretsKept, creds.Secrets...)
 	} else {
@@ -838,6 +1015,7 @@ func planCredentials(o Options, t Target, tokens []apitoken.Token, warnings *[]s
 		// an empty finding from a field that was never filled.
 		Secrets: []PersonalSecretRef{}, Grants: []PersonalGrantRef{},
 		Requests: []GrantRequestRef{}, Claude: []ClaudeHomeRef{},
+		Shares: []ShareRef{}, SharedGrants: []PersonalGrantRef{}, OwnShares: []ShareRef{},
 	}
 	keys := t.OwnerKeys()
 
@@ -852,6 +1030,20 @@ func planCredentials(o Options, t Target, tokens []apitoken.Token, warnings *[]s
 		}
 		c.Secrets = append(c.Secrets, secrets...)
 		c.Grants = append(c.Grants, grants...)
+
+		shares, made, err := o.Secrets.SharedWith(keys)
+		if err != nil {
+			c.SecretsError = joinErr(c.SecretsError, err.Error())
+			*warnings = append(*warnings, "could not enumerate the credentials shared with them: "+err.Error())
+		}
+		c.Shares = append(c.Shares, shares...)
+		c.SharedGrants = append(c.SharedGrants, made...)
+		own, err := o.Secrets.SharesOf(keys)
+		if err != nil {
+			c.SecretsError = joinErr(c.SecretsError, err.Error())
+			*warnings = append(*warnings, "could not enumerate whom their credentials are shared with: "+err.Error())
+		}
+		c.OwnShares = append(c.OwnShares, own...)
 
 		reqs, err := o.Secrets.Pending(requesterSpellings(t, tokens))
 		switch {
@@ -900,4 +1092,12 @@ func requesterSpellings(t Target, tokens []apitoken.Token) []string {
 		}
 	}
 	return out
+}
+
+// joinErr appends b to a, which may be empty, as one line.
+func joinErr(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
 }

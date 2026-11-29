@@ -1388,6 +1388,29 @@ var registry = []Entry{
 		Read:      authz.PermAuditRead,
 	},
 	{
+		Action:    ActionSecretShare,
+		Home:      HomeControlPlane,
+		Entity:    "secret",
+		Trigger:   "The owner of a personal secret holding a Claude credential shares it with one person, who may then grant it to the projects they manage and whose runs it counts for — or the attempt is refused.",
+		Payload:   secretPayload,
+		Stability: StabilityStable,
+		Read:      authz.PermAuditRead,
+		Note: "`subject` names the person (`person:<identity>`), and `actor` the owner, who alone may share it. " +
+			"`reason` says whether the share is new.",
+	},
+	{
+		Action:    ActionSecretUnshare,
+		Home:      HomeControlPlane,
+		Entity:    "secret",
+		Trigger:   "A share of a personal secret ends: its owner stops it, the person gives it back, or the person is offboarded.",
+		Payload:   secretPayload,
+		Stability: StabilityStable,
+		Read:      authz.PermAuditRead,
+		Note: "Every grant the person made of the secret is revoked with it, each with its own `secret.revoke` row " +
+			"(cause `unshared`); `reason` counts them. The credential is also taken back from that person's " +
+			"running leases, recorded as `lease.revoke_sent` rows.",
+	},
+	{
 		Action:    ActionSecretLeaseSweep,
 		Home:      HomeControlPlane,
 		Entity:    "secret",

@@ -911,6 +911,19 @@ const OPENERS = {
     open: async () => { await onSecrets('openGrantModal'); },
     ready: visible('#grantSubject'),
   },
+  // Sharing a Claude credential (Task 20533). The sweep's hub has no single
+  // sign-on, so none of its secrets can be shared and no row offers Share: the
+  // dialog is opened over the fixture's secret as its panel would, and lays out
+  // the reason it cannot be shared beside the fixture's long name.
+  'share-overlay': {
+    open: async () => {
+      await openTab('secrets');
+      await waitFor(`!!document.querySelector('[data-sec-audit]')`, 'a stored secret');
+      await cdp.eval(`window.panelAct('secrets', 'openShareModal',
+        document.querySelector('[data-sec-audit]').getAttribute('data-sec-audit'))`);
+    },
+    ready: visible('#shareBlocked'),
+  },
   'token-overlay': {
     // Minted, so the dialog shows the one-time plaintext token.
     open: async () => {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,6 +137,9 @@ type harnessExec struct {
 	// driver does. A dispatch needs it here to start without fetching a source
 	// tree; the preflight reads it to judge which provider the sandbox runs.
 	shares bool
+	// running keeps every workload it started running, so a test can look at
+	// the lease a dispatch leaves live; otherwise each has exited at once.
+	running atomic.Bool
 
 	mu    sync.Mutex
 	specs []executor.Spec
@@ -158,11 +162,24 @@ func (e *harnessExec) Start(_ context.Context, spec executor.Spec) (executor.Han
 	return executor.Handle{ID: fmt.Sprintf("%s-%d", e.id, len(e.specs)), ExecutorID: e.id, StartedAt: time.Now()}, nil
 }
 func (e *harnessExec) Status(_ context.Context, id string) (executor.Status, error) {
+	if e.running.Load() {
+		return executor.Status{HandleID: id, ExecutorID: e.id, State: executor.StateRunning}, nil
+	}
 	return executor.Status{HandleID: id, ExecutorID: e.id, State: executor.StateExited}, nil
 }
-func (e *harnessExec) Stream(context.Context, string) (<-chan executor.LogLine, error) {
+func (e *harnessExec) Stream(ctx context.Context, _ string) (<-chan executor.LogLine, error) {
 	ch := make(chan executor.LogLine)
-	close(ch)
+	if !e.running.Load() {
+		close(ch)
+		return ch, nil
+	}
+	// Open for as long as the workload runs, as a real driver's stream is.
+	go func() {
+		defer close(ch)
+		for e.running.Load() && ctx.Err() == nil {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
 	return ch, nil
 }
 func (e *harnessExec) Signal(context.Context, string, executor.Signal) error { return nil }

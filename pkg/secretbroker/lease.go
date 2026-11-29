@@ -194,6 +194,10 @@ type Lease struct {
 	// release row that could not name its run would break the join at exactly
 	// the point an auditor is checking that a credential stopped being held.
 	RunID string `json:"run_id,omitempty"`
+	// ActsFor is whom the run the lease is for acts for (Requester.ActsFor,
+	// Task 20533): what a share that ends finds this process's live leases
+	// by, on a hub that records none.
+	ActsFor string `json:"acts_for,omitempty"`
 	// Materials carries the credentials. json:"-" on the sensitive fields
 	// of Material keeps a marshalled Lease audit-safe.
 	Materials []Material `json:"materials"`

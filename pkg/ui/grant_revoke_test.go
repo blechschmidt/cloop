@@ -133,7 +133,7 @@ func newGrantRevokeFixture(t *testing.T, srv func(dir string) *Server) *grantRev
 	t.Cleanup(func() { executor.DefaultRegistry.Unregister(f.execID) })
 
 	f.srv = srv(f.dir)
-	f.sl = acquireSecretLease(f.dir, f.project, f.ex, "run_grant_revoke", nil)
+	f.sl = acquireSecretLease(f.dir, f.project, f.ex, "run_grant_revoke", nil, "")
 	if f.sl == nil || f.sl.delivery == nil {
 		t.Fatal("no delivered lease was issued")
 	}
@@ -657,7 +657,7 @@ func TestOneJanitorPassTakesALapsedLeaseFromContainersAndPods(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { executor.DefaultRegistry.Unregister(ctr.ID()) })
-	ctrLease := acquireSecretLease(dir, dir, ctr, "run_janitor_ctr", nil)
+	ctrLease := acquireSecretLease(dir, dir, ctr, "run_janitor_ctr", nil, "")
 	if ctrLease == nil || ctrLease.delivery == nil {
 		t.Fatal("no lease was delivered to the container")
 	}
@@ -701,7 +701,7 @@ func TestOneJanitorPassTakesALapsedLeaseFromContainersAndPods(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { executor.DefaultRegistry.Unregister(pods.ID()) })
-	podLease := acquireSecretLease(dir, dir, pods, "run_janitor_k8s", nil)
+	podLease := acquireSecretLease(dir, dir, pods, "run_janitor_k8s", nil, "")
 	if podLease == nil {
 		t.Fatal("no lease was delivered to the Pod")
 	}

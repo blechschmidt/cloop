@@ -59,26 +59,95 @@ func (s *Store) PutSecret(sec secretbroker.Secret) error {
 }
 
 // GetSecret returns one secret by ID, translating the storage sentinel into
-// the broker's so callers can use a single errors.Is target.
+// the broker's so callers can use a single errors.Is target. A personal
+// secret's shares come with it (secretbroker.ShareStore).
 func (s *Store) GetSecret(id string) (secretbroker.Secret, error) {
 	row, err := s.db.GetBrokerSecret(id)
 	if err != nil {
 		return secretbroker.Secret{}, translateErr(err)
 	}
-	return toSecret(row), nil
+	sec := toSecret(row)
+	if sec.Personal() {
+		shares, err := s.db.ListBrokerSecretShares(sec.ID)
+		if err != nil {
+			return secretbroker.Secret{}, translateErr(err)
+		}
+		for _, sh := range shares {
+			sec.SharedWith = append(sec.SharedWith, sh.Identity)
+		}
+	}
+	return sec, nil
 }
 
-// ListSecrets returns every stored secret.
+// ListSecrets returns every stored secret, each with its shares.
 func (s *Store) ListSecrets() ([]secretbroker.Secret, error) {
 	rows, err := s.db.ListBrokerSecrets()
 	if err != nil {
 		return nil, translateErr(err)
 	}
+	// One read of every share rather than one per secret.
+	shares, err := s.db.ListBrokerSecretShares("")
+	if err != nil {
+		return nil, translateErr(err)
+	}
+	sharedWith := map[string][]string{}
+	for _, sh := range shares {
+		sharedWith[sh.SecretID] = append(sharedWith[sh.SecretID], sh.Identity)
+	}
 	out := make([]secretbroker.Secret, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, toSecret(row))
+		sec := toSecret(row)
+		if sec.Personal() {
+			sec.SharedWith = sharedWith[sec.ID]
+		}
+		out = append(out, sec)
 	}
 	return out, nil
+}
+
+// Compile-time proof that the adapter keeps shares (Task 20533).
+var _ secretbroker.ShareStore = (*Store)(nil)
+
+// PutSecretShare records a share.
+func (s *Store) PutSecretShare(sh secretbroker.Share) (bool, error) {
+	added, err := s.db.PutBrokerSecretShare(statedb.BrokerSecretShareRow{
+		SecretID: sh.SecretID, Identity: sh.Identity, SharedBy: sh.SharedBy, SharedAt: formatTime(sh.SharedAt),
+	})
+	return added, translateErr(err)
+}
+
+// DeleteSecretShare removes a share.
+func (s *Store) DeleteSecretShare(secretID, identity string) (bool, error) {
+	removed, err := s.db.DeleteBrokerSecretShare(secretID, identity)
+	return removed, translateErr(err)
+}
+
+// ListSecretShares lists the shares of one secret, or of all of them.
+func (s *Store) ListSecretShares(secretID string) ([]secretbroker.Share, error) {
+	rows, err := s.db.ListBrokerSecretShares(secretID)
+	if err != nil {
+		return nil, translateErr(err)
+	}
+	return toShares(rows), nil
+}
+
+// ListSharesWith lists every share with one person.
+func (s *Store) ListSharesWith(identity string) ([]secretbroker.Share, error) {
+	rows, err := s.db.ListBrokerSecretSharesWith(identity)
+	if err != nil {
+		return nil, translateErr(err)
+	}
+	return toShares(rows), nil
+}
+
+func toShares(rows []statedb.BrokerSecretShareRow) []secretbroker.Share {
+	out := make([]secretbroker.Share, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, secretbroker.Share{
+			SecretID: row.SecretID, Identity: row.Identity, SharedBy: row.SharedBy, SharedAt: parseTime(row.SharedAt),
+		})
+	}
+	return out
 }
 
 // DeleteSecret removes a secret.
@@ -153,6 +222,8 @@ func (s *Store) PutGrant(g secretbroker.Grant) error {
 		UnguardedAckAt:     formatTime(g.UnguardedAck.At),
 		UnguardedAckBy:     g.UnguardedAck.By,
 		UnguardedAckReason: g.UnguardedAck.Reason,
+		// Set on insert only, as who made a grant never changes.
+		Delegate: g.Delegate,
 	})
 }
 
@@ -287,6 +358,7 @@ func toGrant(row statedb.BrokerGrantRow) (secretbroker.Grant, error) {
 		UnguardedAck: secretbroker.UnguardedAck{
 			At: parseTime(row.UnguardedAckAt), By: row.UnguardedAckBy, Reason: row.UnguardedAckReason,
 		},
+		Delegate: row.Delegate,
 	}, nil
 }
 

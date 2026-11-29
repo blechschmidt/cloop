@@ -346,6 +346,30 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **You can share your Claude credential with named colleagues from the
+  Secrets page.** On a hub with single sign-on, a personal Claude credential
+  granted to a project counted only for the runs its owner started, so one
+  person's Claude plan could not run a colleague's work unless it became a
+  shared secret that every maintainer can see and grant. Now the owner of a
+  personal `env` secret that holds a Claude token or Anthropic API key and
+  nothing else presses **Share** and names a person by the email they sign in
+  with. That person sees the secret in their own Secrets list, marked as shared
+  with them, never its value. They can grant it to the projects they manage
+  from the Claude credential card or the grant form, and their runs use it
+  where they granted it. A grant the owner makes still counts for the owner
+  alone, so sharing never changes what a colleague's runs use until the
+  colleague grants it, and nobody's runs use it while its owner is denied on
+  the hub. The person cannot delete it, share it on, or sign a knowledge source
+  in with it. **Stop sharing** (or the person's own **Give back**) revokes the
+  grants they made of it and takes it back from their running tasks, and a
+  lease it was taken from withholds it on renewal. Offboarding removes every
+  share with the departing person and every share of their own credentials,
+  under a legal hold too. Shares are kept in a new table (migration 0105,
+  additive), each grant records the person a share let make it, and each lease
+  records whom its run acts for. The routes are `POST /api/secrets/{id}/shares`
+  and `DELETE /api/secrets/{id}/shares/{identity}`, audited as `secret.share`
+  and `secret.unshare` (Task 20533).
+
 - **Files a run attaches on a remote executor now reach the hub whole.** A run
   on an edge device, in a Kubernetes Pod, on a pool runner or as a
   containerised feature used to bring its attachments back only inside its

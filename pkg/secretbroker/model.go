@@ -134,6 +134,15 @@ func Kinds() []Kind {
 	}
 }
 
+// Shareable reports whether a personal secret of kind k may be shared with
+// other people (Task 20533). Only env: a share lets its person grant the secret
+// and have their runs count it, which is what a Claude credential needs, and
+// none of the other kinds was designed for — a shared repository token pushes
+// as its owner, a shared kubeconfig acts as them in a cluster. Which env
+// secrets may be shared is narrowed further by the hub, which knows which
+// variables are a harness credential.
+func (k Kind) Shareable() bool { return k == KindEnv }
+
 // Valid reports whether k is a known kind.
 func (k Kind) Valid() bool {
 	switch k {
@@ -202,11 +211,38 @@ type Secret struct {
 	// rule, and the two have opposite handling: metadata is for humans to
 	// read, Owner is for this package to obey.
 	Owner string `json:"owner,omitempty"`
+	// SharedWith are the people the owner shared this personal secret with
+	// (Task 20533), normalised as Owner is. Not a column of the secret's row:
+	// a store that keeps shares (ShareStore) fills it on every read, and
+	// PutSecret never writes it — shares change only through ShareSecret and
+	// UnshareSecret. It counts only on a personal secret of a Shareable kind
+	// (SharedWithIdentity), whatever a store returns.
+	SharedWith []string `json:"shared_with,omitempty"`
 }
 
 // Personal reports whether the secret belongs to one person rather than to the
 // organisation.
 func (s Secret) Personal() bool { return strings.TrimSpace(s.Owner) != "" }
+
+// SharedWithIdentity reports whether the owner of this personal secret shared
+// it with identity (Task 20533). False for the owner themselves, for a shared
+// secret — the organisation's, which has no owner to share it — and for a kind
+// that cannot be shared.
+func (s Secret) SharedWithIdentity(identity string) bool {
+	if !s.Personal() || !s.Kind.Shareable() {
+		return false
+	}
+	want := NormalizeOwner(identity)
+	if want == "" || want == NormalizeOwner(s.Owner) {
+		return false
+	}
+	for _, who := range s.SharedWith {
+		if NormalizeOwner(who) == want {
+			return true
+		}
+	}
+	return false
+}
 
 // OwnedBy reports whether identity owns this secret.
 //
@@ -277,12 +313,14 @@ func PrivilegedViewer(identity string) Viewer {
 	return Viewer{Identity: identity, Admin: true}
 }
 
-// VisibleTo reports whether v may see that this secret exists.
+// VisibleTo reports whether v may see that this secret exists: a shared
+// secret, anyone; a personal one, its owner, the people its owner shared it
+// with (Task 20533), and an admin.
 func (s Secret) VisibleTo(v Viewer) bool {
 	if !s.Personal() {
 		return true
 	}
-	return v.Admin || s.OwnedBy(v.Identity)
+	return v.Admin || s.OwnedBy(v.Identity) || s.SharedWithIdentity(v.Identity)
 }
 
 // SpendableBy reports whether v may grant this secret to an executor — the act
@@ -291,12 +329,14 @@ func (s Secret) VisibleTo(v Viewer) bool {
 // Strictly narrower than VisibleTo, and the one place where Admin buys nothing.
 // An admin may see a colleague's personal secret and may delete it; handing it
 // to a workload is neither of those, and allowing it would make ownership
-// advisory.
+// advisory. The one way to spend somebody else's personal secret is to have
+// been given it: its owner shared it with you (Task 20533), which is the
+// owner's decision and nobody else's.
 func (s Secret) SpendableBy(v Viewer) bool {
 	if !s.Personal() {
 		return true
 	}
-	return s.OwnedBy(v.Identity)
+	return s.OwnedBy(v.Identity) || s.SharedWithIdentity(v.Identity)
 }
 
 // DeletableBy reports whether v may destroy this secret.
@@ -602,8 +642,16 @@ type Requester struct {
 	//
 	// It only ever narrows. Like RunID it plays no part in Subject.Matches, so
 	// no grant can be reached through it, and Renew re-evaluates under the same
-	// map, so a withheld grant stays withheld for the life of the lease.
+	// map, so a withheld grant stays withheld for the life of the lease. A
+	// grant taken back from a live lease is added to it (DropLeaseGrant), so a
+	// renewal does not deliver it again.
 	Withhold map[string]string
+	// ActsFor is the person the run this lease is for acts for, normalised as
+	// a secret's Owner is, on a hub where personal credentials follow the
+	// person (Task 20533): "" elsewhere, and for a run acting for no one. It
+	// is what finds the live leases a stopped share must take a credential
+	// back from. Like RunID it is recorded and never matched against.
+	ActsFor string
 }
 
 // Wildcard reports whether this subject selects an open-ended set of
@@ -722,6 +770,12 @@ type Grant struct {
 	// though it claims something only the monitor enforces (Task 20420). Zero
 	// unless recorded; see Broker.AcknowledgeUnguarded.
 	UnguardedAck UnguardedAck `json:"unguarded_ack,omitzero"`
+	// Delegate is the person a share let create this grant of somebody
+	// else's personal secret (Task 20533), normalised as Owner is; empty for a
+	// grant made by the secret's owner, or by a maintainer over a shared
+	// secret. It is what lets them see and revoke the grants they made, and
+	// what stopping the share revokes. Set by Grant, never changed after.
+	Delegate string `json:"delegate,omitempty"`
 }
 
 // UnguardedAck is the acknowledgement on a kubeconfig grant that lets it be
@@ -755,7 +809,12 @@ func (g Grant) VisibleTo(v Viewer) bool {
 	// normaliser rather than reimplemented — a grant that disagrees with its
 	// secret about who owns it is the bug this shares code to avoid.
 	want := NormalizeOwner(v.Identity)
-	return want != "" && NormalizeOwner(g.Owner) == want
+	if want == "" {
+		return false
+	}
+	// And the person a share let make it (Task 20533): theirs to see and to
+	// revoke, as the grants they make of their own secrets are.
+	return NormalizeOwner(g.Owner) == want || NormalizeOwner(g.Delegate) == want
 }
 
 // Active reports whether the grant may be used at time now.

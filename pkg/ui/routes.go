@@ -1237,6 +1237,13 @@ func (s *Server) routeTable() []routeSpec {
 		// cluster with the caller's own credentials (Task 20420). Narrowed in
 		// the handler by the predicates the DELETE and the renewal apply.
 		{Pattern: "GET /api/secrets/{id}/authorize", Handler: s.handleSecretAuthorize, Perm: secOwn, Scope: scopeGlobal},
+		// Sharing a personal Claude credential with named people (Task 20533).
+		// Narrowed in the handler and in the broker to the secret's owner, and,
+		// to give a share back, to the person it names; see secret_shares.go.
+		// Sharing asks for a recent sign-in; stopping a share takes access
+		// away, and is exempt for the reason a revocation is.
+		{Pattern: "POST /api/secrets/{id}/shares", Handler: s.handleSecretShare, Perm: secOwn, Scope: scopeGlobal, Sudo: sudoWrites},
+		{Pattern: "DELETE /api/secrets/{id}/shares/{identity}", Handler: s.handleSecretUnshare, Perm: secOwn, Scope: scopeGlobal},
 		{Pattern: "GET /api/grants", Handler: s.handleGrantsList, Perm: secOwn, Scope: scopeGlobal},
 		// Which executors a subject reaches now, for the grant dialog (Task
 		// 20432). Names executors only to a caller who may list them.

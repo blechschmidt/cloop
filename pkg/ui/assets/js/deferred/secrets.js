@@ -39,6 +39,11 @@
       kinds: [],
       broker: null,
       ticker: null,
+      // Who the caller is to personal secrets, and whether this hub lets an
+      // owner share a Claude credential (Task 20533).
+      identity: '',
+      sharing: false,
+      shareID: null,
     };
 
     function loadSecretsPanel() {
@@ -88,6 +93,8 @@
         secState.secrets = Array.isArray(d.secrets) ? d.secrets : [];
         secState.kinds   = Array.isArray(d.kinds) ? d.kinds : [];
         secState.broker  = d.broker || null;
+        secState.identity = d.identity || '';
+        secState.sharing  = !!d.sharing;
         _secRenderBroker();
         _secRenderSecrets();
         return d;
@@ -188,11 +195,30 @@
     // reading the table: "Mine" is yours to grant and delete, a named owner is a
     // colleague's that an admin can see but not spend, and no badge at all is the
     // organisation's shared credential.
+    //
+    // A fourth since Task 20533: a colleague's Claude credential they shared with
+    // you, which you may grant to your projects and give back, never delete.
     function _secOwnerBadge(s) {
       if (!s || !s.personal) return '';
-      if (s.mine) return ' <span class="sec-chip sec-own-mine" title="Only you can see, grant or delete this.">Mine</span>';
+      const shared = Array.isArray(s.shared_with) ? s.shared_with : [];
+      const sharedChip = shared.length
+        ? ' <span class="sec-chip" title="' + esc('Shared with ' + shared.map(x => x.identity).join(', ') +
+            '. They can grant it to the projects they manage, and their runs use it.') + '">shared with ' +
+            shared.length + '</span>'
+        : '';
+      if (s.mine) {
+        return ' <span class="sec-chip sec-own-mine" title="' + (shared.length
+          ? 'Yours. Only you can delete it or change whom it is shared with.'
+          : 'Only you can see, grant or delete this.') + '">Mine</span>' + sharedChip;
+      }
+      if (s.shared_with_me) {
+        return ' <span class="sec-chip sec-own-other" title="' + esc((s.owner || 'Its owner') +
+          ' shared this Claude credential with you. Grant it to the projects you manage, and your runs there ' +
+          'use it. You never see its value, and only its owner can delete it.') + '">shared by ' +
+          esc(s.owner || 'another user') + '</span>';
+      }
       return ' <span class="sec-chip sec-own-other" title="Belongs to another user. You can see it because you administer users, but you cannot grant it.">' +
-        esc(s.owner || 'another user') + '</span>';
+        esc(s.owner || 'another user') + '</span>' + sharedChip;
     }
 
     function _secRenderSecrets() {
@@ -233,15 +259,31 @@
             // data-global-perm, because TestFrontendPermissionAttributesAreValid
             // reads these attributes statically to catch a misspelled permission —
             // and a gate whose value it cannot read is a gate that never denies.
-            (s.mine
-              ? '<button class="btn" data-global-perm="secret.own" data-sec-delete="' + esc(s.id) + '">Delete</button>'
-              : '<button class="btn" data-global-perm="secret.revoke" data-sec-delete="' + esc(s.id) + '">Delete</button>') +
+            //
+            // Sharing (Task 20533): the owner's Share button on a Claude credential,
+            // and on a colleague's credential shared with you a Give back button
+            // in place of Delete, which only its owner may do.
+            (s.mine && (s.shareable || (s.shared_with || []).length)
+              ? '<button class="btn" data-global-perm="secret.own" data-sec-share="' + esc(s.id) + '">Share</button>'
+              : '') +
+            (s.shared_with_me
+              ? '<button class="btn" data-global-perm="secret.own" data-sec-giveback="' + esc(s.id) +
+                '" title="Take it off your list. The grants you made of it are revoked.">Give back</button>'
+              : (s.mine
+                ? '<button class="btn" data-global-perm="secret.own" data-sec-delete="' + esc(s.id) + '">Delete</button>'
+                : '<button class="btn" data-global-perm="secret.revoke" data-sec-delete="' + esc(s.id) + '">Delete</button>')) +
           '</div></td>' +
         '</tr>'
       ).join('');
 
       body.querySelectorAll('[data-sec-delete]').forEach(btn => {
         btn.addEventListener('click', () => deleteSecret(btn.getAttribute('data-sec-delete')));
+      });
+      body.querySelectorAll('[data-sec-share]').forEach(btn => {
+        btn.addEventListener('click', () => openShareModal(btn.getAttribute('data-sec-share')));
+      });
+      body.querySelectorAll('[data-sec-giveback]').forEach(btn => {
+        btn.addEventListener('click', () => giveBackShare(btn.getAttribute('data-sec-giveback')));
       });
       body.querySelectorAll('[data-sec-audit]').forEach(btn => {
         btn.addEventListener('click', () => secretsAuditFor('secret', btn.getAttribute('data-sec-audit')));
@@ -387,6 +429,14 @@
         names + '</div>';
     }
 
+    // _secDelegateNote names who made a grant of a colleague's shared credential
+    // (Task 20533): it stands only while the share does.
+    function _secDelegateNote(g) {
+      if (!g || !g.delegate) return '';
+      return '<div class="sec-hint">granted by ' + esc(g.delegate) + ', with whom ' + esc(g.owner || 'its owner') +
+        ' shared it; revoked if the share ends</div>';
+    }
+
     function _secRenderGrants() {
       const body  = document.getElementById('secGrantsBody');
       const table = document.getElementById('secGrantsTable');
@@ -421,7 +471,7 @@
           '<td>' + resource + '</td>' +
           '<td class="audit-entity">' + esc(g.subject || '') +
             (g.scope ? ' <span class="sec-chip">' + esc(g.scope) + '</span>' : '') +
-            _secLabelMatches(g.label_matches) + '</td>' +
+            _secLabelMatches(g.label_matches) + _secDelegateNote(g) + '</td>' +
           '<td class="sec-hide-sm">' + _secConstraintCell(g) + '</td>' +
           '<td><span class="sec-status ' + esc(g.status || '') + '">' + esc(g.status || '') + '</span></td>' +
           '<td class="' + _secTTLClass(g.active ? remaining : 0) + '">' +
@@ -613,6 +663,122 @@
         toast('Secret deleted', 'ok');
         loadSecrets(); loadGrants();
       }).catch(err => toast('Delete failed: ' + ((err && err.message) || String(err)), 'err'));
+    }
+
+    // ── sharing a Claude credential (Task 20533) ──
+    //
+    // The owner of a personal secret that holds a Claude credential and nothing
+    // else shares it with named people, who may then grant it to the projects
+    // they manage and whose runs use it. The dialog lists whom it is shared with
+    // and stops a share; the server decides what can be shared and says why not.
+
+    function _shareSecret() {
+      return secState.secrets.filter(x => x.id === secState.shareID)[0] || null;
+    }
+
+    function _shareError(msg) {
+      const el = document.getElementById('shareError');
+      if (!el) return;
+      el.textContent = msg || '';
+      el.style.display = msg ? '' : 'none';
+    }
+
+    function _shareRender() {
+      const sec = _shareSecret();
+      const title = document.getElementById('shareTitle');
+      if (title) title.textContent = 'Share ' + ((sec && sec.name) || 'a Claude credential');
+      const can = !!(sec && sec.shareable);
+      const blocked = document.getElementById('shareBlocked');
+      if (blocked) {
+        blocked.textContent = can ? '' : 'It cannot be shared: ' + ((sec && sec.share_blocked) ||
+          'only your own personal secret holding a Claude credential can be') + '.';
+        blocked.style.display = can ? 'none' : '';
+      }
+      const form = document.getElementById('shareForm');
+      if (form) form.style.display = can ? '' : 'none';
+      const submit = document.getElementById('shareSubmitBtn');
+      if (submit) submit.style.display = can ? '' : 'none';
+      const list = document.getElementById('shareList');
+      if (!list) return;
+      const shares = (sec && Array.isArray(sec.shared_with)) ? sec.shared_with : [];
+      list.innerHTML = shares.length
+        ? shares.map(sh =>
+            '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border)">' +
+              '<span style="flex:1;min-width:0;overflow-wrap:anywhere"><strong>' + esc(sh.identity) + '</strong> ' +
+              '<span class="sec-count">since ' + esc(_secFmtTime(sh.shared_at)) + '</span></span>' +
+              '<button class="btn" data-global-perm="secret.own" data-share-stop="' + esc(sh.identity) + '">Stop sharing</button>' +
+            '</div>').join('')
+        : '<div class="sec-hint">Not shared with anyone yet.</div>';
+      list.querySelectorAll('[data-share-stop]').forEach(btn => {
+        btn.addEventListener('click', () => stopSharing(btn.getAttribute('data-share-stop')));
+      });
+      _secApplyGating();
+    }
+
+    function openShareModal(id) {
+      secState.shareID = id;
+      const input = document.getElementById('shareWith');
+      if (input) input.value = '';
+      _shareError('');
+      _shareRender();
+      openOverlay('share-overlay', {dismiss: closeShareModal, focus: '#shareWith'});
+      _secApplyGating();
+    }
+
+    function closeShareModal() {
+      secState.shareID = null;
+      closeOverlay('share-overlay');
+    }
+
+    // _shareReload refreshes the tables, then the open dialog from them.
+    function _shareReload() {
+      const loads = [loadSecrets(), loadGrants()];
+      if (typeof canGlobal !== 'function' || canGlobal('secret.grant')) loads.push(loadLeases());
+      return Promise.all(loads).then(() => { if (secState.shareID) _shareRender(); });
+    }
+
+    function submitShare() {
+      const id = secState.shareID;
+      const input = document.getElementById('shareWith');
+      const who = ((input && input.value) || '').trim();
+      if (!id) return;
+      if (!who) { _shareError('Name the person: the email they sign in with, or sub:<subject>.'); return; }
+      const btn = document.getElementById('shareSubmitBtn');
+      if (btn) btn.disabled = true;
+      apiMethod('POST', '/api/secrets/' + encodeURIComponent(id) + '/shares', {with: who}).then(ok).then(d => {
+        if (input) input.value = '';
+        _shareError('');
+        const name = (d && d.share && d.share.identity) || who;
+        toast(d && d.added === false ? 'Already shared with ' + name : 'Shared with ' + name, 'ok');
+        return _shareReload();
+      }).catch(err => _shareError((err && err.message) || String(err)))
+        .finally(() => { if (btn) btn.disabled = false; });
+    }
+
+    function stopSharing(identity) {
+      const sec = _shareSecret();
+      if (!sec || !identity) return;
+      if (!confirm('Stop sharing "' + sec.name + '" with ' + identity + '?\n\nThe grants they made of it are revoked, ' +
+          'and it is taken back from their running tasks: a container or Pod holding it is stopped.')) return;
+      apiMethod('DELETE', '/api/secrets/' + encodeURIComponent(sec.id) + '/shares/' + encodeURIComponent(identity))
+        .then(ok).then(d => {
+          toast((d && d.note) || ('No longer shared with ' + identity), 'ok');
+          return _shareReload();
+        }).catch(err => toast('Stop sharing failed: ' + ((err && err.message) || String(err)), 'err'));
+    }
+
+    function giveBackShare(id) {
+      const sec = secState.secrets.filter(x => x.id === id)[0];
+      const me = secState.identity;
+      if (!sec) return;
+      if (!me) { toast('Could not tell who you are: reload the page and try again', 'err'); return; }
+      if (!confirm('Give back "' + sec.name + '"?\n\nIt leaves your list, and the grants you made of it are revoked. ' +
+          (sec.owner || 'Its owner') + ' can share it with you again.')) return;
+      apiMethod('DELETE', '/api/secrets/' + encodeURIComponent(id) + '/shares/' + encodeURIComponent(me))
+        .then(ok).then(d => {
+          toast((d && d.note) || 'Given back', 'ok');
+          return _shareReload();
+        }).catch(err => toast('Give back failed: ' + ((err && err.message) || String(err)), 'err'));
     }
 
     // revokeGrant withdraws a grant. A secret grant is taken back from every
@@ -2167,7 +2333,7 @@
       onRequestSecretChange, submitRequest, withdrawRequest, approveRequest, denyRequest, reviewRequest, reviewToken,
       closeRequestDecideModal, submitDecision, loadTokens, revokeToken, openTokenModal,
       closeTokenModal, submitToken, copyTokenPlaintext, loadSessions, revokeSession,
-      offboardPreview
+      offboardPreview, openShareModal, closeShareModal, submitShare, stopSharing, giveBackShare
     }, 'secrets', `
       <div class="section">
         <div class="section-title" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
@@ -2949,6 +3115,34 @@
           <div class="modal-footer">
             <button class="btn" data-act="closeRequestModal">Cancel</button>
             <button class="btn primary" id="requestSubmitBtn" data-global-perm="secret.request" data-act="submitRequest">File request</button>
+          </div>
+        </div>
+      </div>
+      <div id="share-overlay" data-overlay="flex" data-dismiss="closeShareModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;align-items:center;justify-content:center">
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px;width:560px;max-width:95vw;max-height:90vh;overflow:auto">
+          <h2 id="shareTitle" style="font-size:15px;font-weight:600;margin-bottom:6px;overflow-wrap:anywhere">Share a Claude credential</h2>
+          <p style="font-size:12px;color:var(--muted);margin-bottom:12px;line-height:1.5">
+            The people you share it with can grant it to the projects they manage, and their runs then use it, so
+            your Claude plan pays for their work. They never see its value on this hub, but a run can read the
+            environment it is given: share it only with people you would trust with the token itself. You can stop
+            sharing at any time. The grants they made of it are then revoked, and it is taken back from their
+            running tasks.
+          </p>
+          <div id="shareBlocked" class="sec-hint" style="display:none;margin-bottom:12px"></div>
+          <div class="form-label">Shared with</div>
+          <div id="shareList" style="margin-bottom:14px"></div>
+          <div id="shareForm">
+            <div class="form-group">
+              <label class="form-label" for="shareWith">Share with</label>
+              <input class="form-input" id="shareWith" data-enter="submitShare" placeholder="colleague@example.com" autocomplete="off" spellcheck="false">
+              <div class="sec-hint" style="margin-top:6px">The email they sign in to this hub with, or
+                <code>sub:&lt;subject&gt;</code> when the identity provider releases no email.</div>
+            </div>
+          </div>
+          <div id="shareError" style="font-size:12px;color:var(--red);margin-bottom:8px;display:none;white-space:pre-wrap"></div>
+          <div class="modal-footer">
+            <button class="btn" data-act="closeShareModal">Close</button>
+            <button class="btn primary" id="shareSubmitBtn" data-global-perm="secret.own" data-act="submitShare">Share</button>
           </div>
         </div>
       </div>

@@ -243,7 +243,7 @@ func describeKeySets(sets [][]string) string {
 // the hub records it, labels included, so a label grant reaches the run (Task
 // 20432). db is the control plane's database when the caller holds it.
 func leaseRequester(db *statedb.DB, workDir string, ex executor.Executor, runID string,
-	withhold map[string]string) (secretbroker.Requester, error) {
+	withhold map[string]string, actsFor string) (secretbroker.Requester, error) {
 	rec, err := recordedExecutor(db, ex)
 	if err != nil {
 		var none secretbroker.Requester
@@ -253,6 +253,7 @@ func leaseRequester(db *statedb.DB, workDir string, ex executor.Executor, runID 
 		ProjectID: policyProjectPath(workDir),
 		RunID:     runID,
 		Withhold:  withhold,
+		ActsFor:   actsFor,
 	}), nil
 }
 
@@ -490,12 +491,81 @@ func recordedHarnessInitiator(workDir string) (string, bool) {
 }
 
 // counts reports whether a grant over a secret owned by owner may stand in for
-// the harness credential of a run acting for w.
+// the harness credential of a run acting for w, judged on the owner alone.
+// countsSecret is the full rule, which a caller holding the secret uses.
 func (w harnessWho) counts(owner string) bool {
 	if !w.personal || strings.TrimSpace(owner) == "" {
 		return true
 	}
 	return w.identity != "" && secretbroker.NormalizeOwner(owner) == w.identity
+}
+
+// countsGrant reports whether grant g, over sec, may stand in for the harness
+// credential of a run acting for w. A secret's owner's runs count every grant
+// of it, as they always have. Since Task 20533 a person the owner shared it
+// with has it counted too, but only through the grants they made of it
+// themselves (g.Delegate), and only while its owner is in good standing on the
+// hub: a share lets its person spend the credential where they choose, and
+// nobody else — the owner included — chooses for them. A grant the owner makes
+// of it to a colleague's project still counts for the owner alone, so sharing
+// never changes what a colleague's runs authenticate with, or where their
+// model traffic goes, without the colleague granting it.
+//
+// sec is the secret g points at, as the store returned it (with SharedWith);
+// the zero Secret, for one that could not be read, is judged on the owner
+// alone. standing answers whether a secret's owner is in good standing;
+// without one, no share counts.
+func (w harnessWho) countsGrant(g secretbroker.Grant, sec secretbroker.Secret, standing func(secretbroker.Secret) bool) bool {
+	if w.counts(g.Owner) {
+		return true
+	}
+	if !w.personal || w.identity == "" || sec.ID == "" || sec.ID != g.SecretID {
+		return false
+	}
+	// The grant's owner is denormalised from its secret, and the two agree;
+	// a row that disagrees is judged on the stricter of them.
+	if secretbroker.NormalizeOwner(sec.Owner) != secretbroker.NormalizeOwner(g.Owner) {
+		return false
+	}
+	if secretbroker.NormalizeOwner(g.Delegate) != w.identity || !sec.SharedWithIdentity(w.identity) {
+		return false
+	}
+	return standing != nil && standing(sec)
+}
+
+// countsOffer is countsGrant for an offer the broker previewed.
+func (w harnessWho) countsOffer(o secretbroker.EnvOffer, standing func(secretbroker.Secret) bool) bool {
+	return w.countsGrant(o.Grant, o.Secret, standing)
+}
+
+// ownerStandingIn answers, from the control plane's database, whether a
+// personal secret's owner is in good standing on the hub: not denied hub-wide
+// — an offboarding writes that deny, a legal hold included — and not
+// deactivated at the identity provider (kubeShareOwnerDenied, Task 20533). A
+// person a credential is shared with spends it only while the owner could. The
+// answer is kept per owner for the life of the returned function — one
+// preflight, or one lease — and a store that cannot answer answers no.
+func ownerStandingIn(db *statedb.DB) func(secretbroker.Secret) bool {
+	memo := map[string]bool{}
+	return func(sec secretbroker.Secret) bool {
+		owner := secretbroker.NormalizeOwner(sec.Owner)
+		if ok, seen := memo[owner]; seen {
+			return ok
+		}
+		ok := db != nil && kubeShareOwnerDenied(db, sec) == ""
+		memo[owner] = ok
+		return ok
+	}
+}
+
+// actsFor is whom a lease for w's dispatch acts for, as the lease records it
+// (secretbroker.Requester.ActsFor): the person, on a hub where personal
+// credentials follow the person, and "" elsewhere.
+func (w harnessWho) actsFor() string {
+	if !w.personal {
+		return ""
+	}
+	return w.identity
 }
 
 // harnessGrantRef is one grant the preflight relied on or reports about.
@@ -536,6 +606,9 @@ type harnessReport struct {
 	// Nobody says the dispatch acts for no one — the static token, a service
 	// token minted on nobody's behalf — so no personal credential counts.
 	Nobody bool
+	// Personal says personal credentials follow the person the dispatch acts
+	// for: single sign-on is on.
+	Personal bool
 	// Exempt says the hub's configuration lists the executor as supplying its
 	// own credential (executors.harness_credential_exempt).
 	Exempt bool
@@ -626,6 +699,7 @@ func harnessPreflight(workDir string, ex executor.Executor, who harnessWho, prov
 	rep.PinCopilot = check && !rep.Isolates && who.personal
 	rep.PerPerson = rep.PinCopilot && rep.Provider == copilot.ProviderName
 	rep.Nobody = who.personal && who.identity == ""
+	rep.Personal = who.personal
 	rep.Applies = check && len(rep.Needed) > 0 && ((rep.Isolates && !rep.Exempt) || rep.PerPerson)
 	if !rep.Applies && !who.personal {
 		return rep // nothing to check, and nobody's credential to withhold
@@ -670,7 +744,7 @@ func harnessPreflight(workDir string, ex executor.Executor, who harnessWho, prov
 		return rep
 	}
 	defer closeBroker()
-	requester, err := leaseRequester(brokerDB, workDir, ex, "", nil)
+	requester, err := leaseRequester(brokerDB, workDir, ex, "", nil, "")
 	if err != nil {
 		if rep.Applies && !rep.FromConfig {
 			rep.State, rep.BrokerProblem = "missing", "the hub could not read its record of the executor: "+err.Error()
@@ -689,11 +763,12 @@ func harnessPreflight(workDir string, ex executor.Executor, who harnessWho, prov
 		return rep
 	}
 	now := harnessNow()
-	rep.withholdForeign(offers, who, now)
+	standing := ownerStandingIn(brokerDB)
+	rep.withholdForeign(offers, who, standing, now)
 	if !rep.Applies || rep.FromConfig {
 		return rep
 	}
-	rep.judge(offers, who, sandboxEnvAllowlist(workDir), now)
+	rep.judge(offers, who, standing, sandboxEnvAllowlist(workDir), now)
 	if rep.State != "ok" {
 		// The hub's own key, spent by the model relay where an administrator
 		// allowed it for this project or executor (Task 20435): the sandbox
@@ -708,11 +783,11 @@ func harnessPreflight(workDir string, ex executor.Executor, who harnessWho, prov
 	withheld.Withhold = rep.Withhold
 	first, ok, err := broker.LeaseHorizon(withheld)
 	if err == nil && ok {
-		rep.applyHorizon(first, who, now, func(id string) string {
+		rep.applyHorizon(first, who, standing, now, func(id string) secretbroker.Secret {
 			if sec, derr := broker.DescribeSecret(id); derr == nil {
-				return sec.Name
+				return sec
 			}
-			return id
+			return secretbroker.Secret{}
 		})
 	}
 	return rep
@@ -762,22 +837,29 @@ func offerNoun(o secretbroker.EnvOffer) string {
 // not act for. Withheld whether or not the dispatch runs a harness — a test
 // suite or a pull request has no business holding a colleague's Claude token
 // either — and recorded on every lease that meets one.
-func (rep *harnessReport) withholdForeign(offers []secretbroker.EnvOffer, who harnessWho, now time.Time) {
+func (rep *harnessReport) withholdForeign(offers []secretbroker.EnvOffer, who harnessWho,
+	standing func(secretbroker.Secret) bool, now time.Time) {
 	for _, o := range offers {
-		if who.counts(o.Grant.Owner) || !o.Grant.Active(now) || len(harnessKeysOf(o)) == 0 {
+		if who.countsOffer(o, standing) || !o.Grant.Active(now) || len(harnessKeysOf(o)) == 0 {
 			continue
 		}
 		if rep.Withhold == nil {
 			rep.Withhold = map[string]string{}
 		}
 		rep.Withhold[o.Grant.ID] = fmt.Sprintf(
-			"personal %s of %s, which is spent only on runs its owner starts", offerNoun(o), o.Grant.Owner)
+			"personal %s of %s, which is spent only on runs its owner starts, and on the runs of a person they "+
+				"shared it with where that person granted it", offerNoun(o), o.Grant.Owner)
 		rep.Foreign++
 	}
 }
 
+// personalFollows says personal credentials follow the person a dispatch acts
+// for on this hub — single sign-on is on — so whose grant it is matters.
+func (rep harnessReport) personalFollows() bool { return rep.Personal }
+
 // judge is the decision, separated from the I/O so it can be read whole.
-func (rep *harnessReport) judge(offers []secretbroker.EnvOffer, who harnessWho, allow map[string]bool, now time.Time) {
+func (rep *harnessReport) judge(offers []secretbroker.EnvOffer, who harnessWho, standing func(secretbroker.Secret) bool,
+	allow map[string]bool, now time.Time) {
 	type usable struct {
 		ref    harnessGrantRef
 		keys   map[string]bool
@@ -790,7 +872,7 @@ func (rep *harnessReport) judge(offers []secretbroker.EnvOffer, who harnessWho, 
 		if len(harness) == 0 && o.Err == nil {
 			continue // a grant about something else entirely
 		}
-		if !who.counts(o.Grant.Owner) {
+		if !who.countsOffer(o, standing) {
 			continue // another person's credential; withheld above
 		}
 		ref := harnessGrantRef{
@@ -871,15 +953,20 @@ func (rep *harnessReport) judge(offers []secretbroker.EnvOffer, who harnessWho, 
 // beside it expires first: the lease is issued only until its earliest grant
 // ends and cannot be extended past it, so a five-minute GitHub grant takes a
 // thirty-day Claude credential out of the sandbox with it.
-func (rep *harnessReport) applyHorizon(first secretbroker.Grant, who harnessWho, now time.Time, name func(string) string) {
+func (rep *harnessReport) applyHorizon(first secretbroker.Grant, who harnessWho, standing func(secretbroker.Secret) bool,
+	now time.Time, secretOf func(string) secretbroker.Secret) {
 	if first.ExpiresAt.IsZero() || (!rep.ExpiresAt.IsZero() && !first.ExpiresAt.Before(rep.ExpiresAt)) {
 		return
 	}
 	rep.ExpiresAt = first.ExpiresAt
 	if !containsGrant(rep.Satisfied, first.ID) {
 		ref := harnessGrantRef{GrantID: first.ID, SecretID: first.SecretID, Owner: first.Owner, ExpiresAt: first.ExpiresAt}
-		if who.counts(first.Owner) {
-			ref.SecretName = name(first.SecretID)
+		sec := secretOf(first.SecretID)
+		if who.countsGrant(first, sec, standing) {
+			ref.SecretName = sec.Name
+			if ref.SecretName == "" {
+				ref.SecretName = first.SecretID
+			}
 		} else {
 			ref.Foreign = true
 		}
@@ -1128,6 +1215,14 @@ type harnessClearance struct {
 	// is pinned to (Task 20449), and copilotErr why it has none.
 	copilotHome string
 	copilotErr  error
+}
+
+// actsFor is whom the lease of a dispatch c clears acts for (harnessWho.actsFor).
+func (c *harnessClearance) actsFor() string {
+	if c == nil {
+		return ""
+	}
+	return c.who.actsFor()
 }
 
 // newHarnessClearance prepares the preflight for a harness dispatched to

@@ -75,6 +75,11 @@ type BrokerGrantRow struct {
 	UnguardedAckAt     string
 	UnguardedAckBy     string
 	UnguardedAckReason string
+	// Delegate is the person a share of a personal secret let create this
+	// grant, or "" for one its secret's owner made (Task 20533, migration
+	// 0105). PutBrokerGrant sets it on insert and never on update: who made a
+	// grant does not change afterwards.
+	Delegate string
 }
 
 // PutBrokerSecret inserts or replaces a secret.
@@ -232,6 +237,11 @@ func (d *DB) deleteBrokerSecret(id string, tomb *BrokerSecretTombstoneRow) error
 	if _, err := tx.Exec(`DELETE FROM broker_secrets WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("statedb: delete broker secret %s: %w", id, classifyDriverErr(err))
 	}
+	// Its shares go with it (Task 20533): a share names the secret, and one
+	// left behind would describe a credential nobody holds.
+	if _, err := tx.Exec(`DELETE FROM broker_secret_shares WHERE secret_id = ?`, id); err != nil {
+		return fmt.Errorf("statedb: delete the shares of broker secret %s: %w", id, classifyDriverErr(err))
+	}
 	if tomb != nil {
 		if _, err := tx.Exec(
 			`INSERT INTO broker_secret_tombstones(secret_id, name, kind, owner,
@@ -291,8 +301,8 @@ func (d *DB) PutBrokerGrant(row BrokerGrantRow) error {
 		`INSERT INTO broker_grants(id, secret_id, scope, subject_type, subject_value,
 		     constraints_json, expires_at, created_at, created_by, revoked_at, owner,
 		     revoked_cause, superseded_by, suspended_at, suspended_by,
-		     unguarded_ack_at, unguarded_ack_by, unguarded_ack_reason)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		     unguarded_ack_at, unguarded_ack_by, unguarded_ack_reason, delegate)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   secret_id=excluded.secret_id, scope=excluded.scope,
 		   subject_type=excluded.subject_type, subject_value=excluded.subject_value,
@@ -304,7 +314,7 @@ func (d *DB) PutBrokerGrant(row BrokerGrantRow) error {
 		defaultJSON(row.ConstraintsJSON), row.ExpiresAt, row.CreatedAt,
 		row.CreatedBy, row.RevokedAt, row.Owner, row.RevokedCause, row.SupersededBy,
 		row.SuspendedAt, row.SuspendedBy,
-		row.UnguardedAckAt, row.UnguardedAckBy, row.UnguardedAckReason,
+		row.UnguardedAckAt, row.UnguardedAckBy, row.UnguardedAckReason, row.Delegate,
 	); err != nil {
 		return fmt.Errorf("statedb: put broker grant %s: %w", row.ID, classifyDriverErr(err))
 	}
@@ -321,12 +331,12 @@ func (d *DB) GetBrokerGrant(id string) (BrokerGrantRow, error) {
 		`SELECT id, secret_id, scope, subject_type, subject_value, constraints_json,
 		        expires_at, created_at, created_by, revoked_at, owner, revoked_cause,
 		        superseded_by, suspended_at, suspended_by,
-		        unguarded_ack_at, unguarded_ack_by, unguarded_ack_reason
+		        unguarded_ack_at, unguarded_ack_by, unguarded_ack_reason, delegate
 		 FROM broker_grants WHERE id = ?`, id,
 	).Scan(&row.ID, &row.SecretID, &row.Scope, &row.SubjectType, &row.SubjectValue,
 		&row.ConstraintsJSON, &row.ExpiresAt, &row.CreatedAt, &row.CreatedBy, &row.RevokedAt,
 		&row.Owner, &row.RevokedCause, &row.SupersededBy, &row.SuspendedAt, &row.SuspendedBy,
-		&row.UnguardedAckAt, &row.UnguardedAckBy, &row.UnguardedAckReason)
+		&row.UnguardedAckAt, &row.UnguardedAckBy, &row.UnguardedAckReason, &row.Delegate)
 	if err == sql.ErrNoRows {
 		return BrokerGrantRow{}, fmt.Errorf("%w: broker grant %q", ErrBrokerGrantNotFound, id)
 	}
@@ -349,7 +359,7 @@ func (d *DB) ListBrokerGrants() ([]BrokerGrantRow, error) {
 		`SELECT id, secret_id, scope, subject_type, subject_value, constraints_json,
 		        expires_at, created_at, created_by, revoked_at, owner, revoked_cause,
 		        superseded_by, suspended_at, suspended_by,
-		        unguarded_ack_at, unguarded_ack_by, unguarded_ack_reason
+		        unguarded_ack_at, unguarded_ack_by, unguarded_ack_reason, delegate
 		 FROM broker_grants ORDER BY created_at DESC, id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("statedb: list broker grants: %w", classifyDriverErr(err))
@@ -363,7 +373,7 @@ func (d *DB) ListBrokerGrants() ([]BrokerGrantRow, error) {
 			&row.SubjectValue, &row.ConstraintsJSON, &row.ExpiresAt,
 			&row.CreatedAt, &row.CreatedBy, &row.RevokedAt, &row.Owner, &row.RevokedCause,
 			&row.SupersededBy, &row.SuspendedAt, &row.SuspendedBy,
-			&row.UnguardedAckAt, &row.UnguardedAckBy, &row.UnguardedAckReason); err != nil {
+			&row.UnguardedAckAt, &row.UnguardedAckBy, &row.UnguardedAckReason, &row.Delegate); err != nil {
 			return nil, fmt.Errorf("statedb: scan broker grant: %w", classifyDriverErr(err))
 		}
 		out = append(out, row)

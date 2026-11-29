@@ -173,7 +173,8 @@ func (s *Server) offboardAftermath(rep offboard.Report) {
 	// behind any open Secrets panel's back: tell it to re-read. No id — the
 	// update reaches every signed-in dashboard, and who was offboarded is not
 	// theirs to learn from it.
-	if len(rep.SecretsDeleted) > 0 || len(rep.GrantsRevoked) > 0 || len(rep.RequestsWithdrawn) > 0 {
+	if len(rep.SecretsDeleted) > 0 || len(rep.GrantsRevoked) > 0 || len(rep.RequestsWithdrawn) > 0 ||
+		len(rep.SharesRemoved) > 0 {
 		s.broadcastAuditAppend(string(secretbroker.ActionDeleteSec))
 		s.broadcastSecretsUpdate("offboarded", "")
 	}

@@ -306,7 +306,7 @@ func (s *Server) inlineHarnessEnv(w http.ResponseWriter, r *http.Request, workDi
 	blanks, pin := clear.copilotEnv(ex)
 	env = append(env, blanks...)
 	if copilotCall {
-		lease := acquireSecretLease(controlPlaneDir(), workDir, ex, artifact.NewRunID(), withhold)
+		lease := acquireSecretLease(controlPlaneDir(), workDir, ex, artifact.NewRunID(), withhold, clear.actsFor())
 		for _, kv := range lease.Env() {
 			if k, _, _ := strings.Cut(kv, "="); slices.Contains(copilotauth.CredentialVars, k) {
 				env = append(env, kv)

@@ -415,6 +415,11 @@ func TestSecretsRoutesNarrowOperatorsToTheirOwn(t *testing.T) {
 		// a personal share, secret.grant for a shared one — pinned by
 		// TestRenewRoute, where a colleague and an admin are both refused.
 		"POST /api/secrets/{id}/renew": true,
+		// Sharing a personal Claude credential (Task 20533): its owner's
+		// alone, and giving a share back its person's — pinned by
+		// TestSharingAClaudeCredentialFromTheSecretsPage.
+		"POST /api/secrets/{id}/shares":              true,
+		"DELETE /api/secrets/{id}/shares/{identity}": true,
 	}
 	// Leases stay above the floor. A lease is live fleet state — which
 	// executor is holding which credential right now — and has no personal

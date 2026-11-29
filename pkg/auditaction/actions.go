@@ -420,6 +420,10 @@ const (
 	ActionSecretUnguardedAck Action = "secret.unguarded_ack"
 	// ActionSecretUnguardedWithdraw records that acknowledgement being taken back.
 	ActionSecretUnguardedWithdraw Action = "secret.unguarded_withdraw"
+	// ActionSecretShare records a personal secret's owner sharing it with one person.
+	ActionSecretShare Action = "secret.share"
+	// ActionSecretUnshare records a share ending: stopped, given back, or offboarded.
+	ActionSecretUnshare Action = "secret.unshare"
 
 	// ── lease ──────────────────────────────────────────────────────────────
 

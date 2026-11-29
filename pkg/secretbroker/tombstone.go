@@ -135,6 +135,11 @@ const (
 	// standing on the successor the grant names (Grant.SupersededBy), because
 	// the successor still authorises the work the run is doing.
 	RevokedSuperseded RevocationCause = "superseded"
+	// RevokedUnshared: the grant was made by a person a personal secret was
+	// shared with, and the share ended — its owner stopped it, the person gave
+	// it back, or the person was offboarded (Task 20533). The project they
+	// granted it to should hear why its credential is gone.
+	RevokedUnshared RevocationCause = "unshared"
 )
 
 // tellsTheProject reports whether a grant revoked for this cause is one the
@@ -142,7 +147,7 @@ const (
 // opposed to a revocation somebody made of the grant itself, which its maker
 // already knows about.
 func (c RevocationCause) tellsTheProject() bool {
-	return c == RevokedOwnerOffboarded || c == RevokedSecretDeleted
+	return c == RevokedOwnerOffboarded || c == RevokedSecretDeleted || c == RevokedUnshared
 }
 
 // CausedRevoker is an optional Store extension that records why a grant was
@@ -169,6 +174,14 @@ func withdrawnDescription(s Secret, g Grant) string {
 	return fmt.Sprintf("%s %q, a personal credential of %s, was withdrawn on %s when its owner was offboarded; "+
 		"grant this project a credential that somebody still on this hub owns",
 		s.Kind, s.Name, s.Owner, g.RevokedAt.UTC().Format("2006-01-02"))
+}
+
+// unsharedDescription is what a project is told about a grant revoked because
+// the share that let its maker grant it ended (Task 20533).
+func unsharedDescription(s Secret, g Grant) string {
+	return fmt.Sprintf("%s %q, a personal credential of %s, was granted here by %s, and is no longer shared with "+
+		"them (since %s); grant this project a credential of your own, or ask %s to share it again",
+		s.Kind, s.Name, s.Owner, g.Delegate, g.RevokedAt.UTC().Format("2006-01-02"), s.Owner)
 }
 
 // suspendedDescription is what a project is told about a grant suspended

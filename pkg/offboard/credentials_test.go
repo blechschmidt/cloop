@@ -702,3 +702,84 @@ func TestSeveringTheIdentityHomeTakesTheCopilotHomeWithIt(t *testing.T) {
 		}
 	}
 }
+
+// TestOffboardingDropsTheCredentialsSharedWithThePerson (Task 20533): a
+// colleague's Claude credential shared with the departing person is shared
+// with them no longer, and the grant they made of it is revoked with cause
+// unshared, under a legal hold too. The colleague's secret, their own grant of
+// it and its share with somebody else are left alone.
+func TestOffboardingDropsTheCredentialsSharedWithThePerson(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		w := newCredWorld(t)
+		ctx := context.Background()
+		carol := secretbroker.Viewer{Identity: "carol@example.com"}
+		sec, err := w.broker.Mint(ctx, secretbroker.MintRequest{Name: "carol-claude", Kind: secretbroker.KindEnv,
+			Payload: []byte(`{"CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-carol-canary"}`), Actor: "carol@example.com",
+			Owner: "carol@example.com", Personal: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, who := range []string{"alice@example.com", "bob@example.com"} {
+			if _, _, err := w.broker.ShareSecret(ctx, secretbroker.ShareRequest{SecretRef: sec.ID, With: who,
+				Viewer: carol, Actor: "carol@example.com"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		grantAs := func(as, project string) secretbroker.Grant {
+			t.Helper()
+			g, err := w.broker.Grant(ctx, secretbroker.GrantRequest{SecretRef: sec.ID,
+				Subject: secretbroker.Subject{Type: secretbroker.SubjectProject, Value: project},
+				TTL:     time.Hour, Actor: as, Viewer: secretbroker.Viewer{Identity: as}})
+			if err != nil {
+				t.Fatalf("%s grants: %v", as, err)
+			}
+			return g
+		}
+		alices := grantAs("alice@example.com", "/srv/alice")
+		carols := grantAs("carol@example.com", "/srv/carol")
+		// And alice's own Claude credential, shared with bob: kept under a
+		// hold, and shared with nobody either way.
+		own, err := w.broker.Mint(ctx, secretbroker.MintRequest{Name: "alice-claude", Kind: secretbroker.KindEnv,
+			Payload: []byte(`{"CLAUDE_CODE_OAUTH_TOKEN":"sk-ant-oat01-alice-canary"}`), Actor: "alice@example.com",
+			Owner: "alice@example.com", Personal: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := w.broker.ShareSecret(ctx, secretbroker.ShareRequest{SecretRef: own.ID, With: "bob@example.com",
+			Viewer: secretbroker.Viewer{Identity: "alice@example.com"}, Actor: "alice@example.com"}); err != nil {
+			t.Fatal(err)
+		}
+
+		o := w.options("alice@example.com")
+		o.KeepCredentials = keep
+		plan, err := BuildPlan(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c := plan.Credentials; len(c.Shares) != 1 || c.Shares[0].SecretID != sec.ID ||
+			len(c.SharedGrants) != 1 || c.SharedGrants[0].ID != alices.ID ||
+			len(c.OwnShares) != 1 || c.OwnShares[0].SecretID != own.ID || c.OwnShares[0].Identity != "bob@example.com" {
+			t.Fatalf("keep=%v plan shares %+v shared grants %+v own shares %+v", keep, c.Shares, c.SharedGrants, c.OwnShares)
+		}
+		rep, err := Run(o)
+		if err != nil || !rep.OK() {
+			t.Fatalf("keep=%v offboard: %v %+v", keep, err, rep.Failures)
+		}
+		if len(rep.SharesRemoved) != 2 {
+			t.Errorf("keep=%v shares removed %+v, want carol's with alice and alice's with bob", keep, rep.SharesRemoved)
+		}
+		if kept, err := w.broker.DescribeSecret(own.ID); keep && (err != nil || len(kept.SharedWith) != 0) {
+			t.Errorf("under a hold alice's secret is %+v (%v), want it kept and shared with nobody", kept, err)
+		}
+		got, _ := w.broker.DescribeSecret(sec.ID)
+		if got.SharedWithIdentity("alice@example.com") || !got.SharedWithIdentity("bob@example.com") {
+			t.Errorf("keep=%v after the offboarding it is shared with %v, want bob only", keep, got.SharedWith)
+		}
+		if g, _ := w.broker.LookupGrant(alices.ID); g.RevokedAt.IsZero() || g.RevokedCause != secretbroker.RevokedUnshared {
+			t.Errorf("keep=%v alice's grant: revoked %v cause %q", keep, g.RevokedAt, g.RevokedCause)
+		}
+		if g, _ := w.broker.LookupGrant(carols.ID); !g.RevokedAt.IsZero() {
+			t.Errorf("keep=%v carol's own grant was revoked", keep)
+		}
+	}
+}

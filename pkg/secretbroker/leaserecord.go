@@ -84,6 +84,18 @@ type LeaseGrantStore interface {
 	SetLeaseGrants(id, holder string, grantIDs []string) (bool, error)
 }
 
+// LeaseWithholdStore is an optional LeaseStore extension that rewrites the
+// grants a held lease must withhold if holder still holds it (Task 20533): a
+// grant taken back from a live lease is withheld from it for the rest of its
+// life, by the process that takes it over as by the one that holds it. A store
+// without it keeps the map the record was written with, and a process taking
+// such a lease over could deliver a grant taken back from it while the grant
+// still stands — so the hub takes such a grant back by revoking, or records
+// the lease's revocation, never relying on this alone.
+type LeaseWithholdStore interface {
+	SetLeaseWithhold(id, holder string, withhold map[string]string) (bool, error)
+}
+
 // WithLeaseRecords makes every non-empty lease this broker issues durable,
 // held by holder — the hub process's cluster member id. An empty holder
 // records nothing: a lease that names no process is one nothing could take
@@ -325,6 +337,7 @@ func (b *Broker) Restore(ctx context.Context, leaseID string, opts ...RestoreOpt
 		ExecutorID: rec.Requester.ExecutorID,
 		ProjectID:  rec.Requester.ProjectID,
 		RunID:      rec.Requester.RunID,
+		ActsFor:    rec.Requester.ActsFor,
 		IssuedAt:   rec.IssuedAt,
 		ExpiresAt:  rec.ExpiresAt,
 		Materials:  b.heldMaterials(rec.GrantIDs),
@@ -380,6 +393,7 @@ func (b *Broker) HeldLease(leaseID string) (*Lease, bool) {
 		ExecutorID: req.ExecutorID,
 		ProjectID:  req.ProjectID,
 		RunID:      req.RunID,
+		ActsFor:    req.ActsFor,
 		IssuedAt:   b.now(),
 		ExpiresAt:  expires,
 		Materials:  b.heldMaterials(grants),

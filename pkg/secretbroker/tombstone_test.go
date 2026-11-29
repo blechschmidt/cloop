@@ -21,6 +21,7 @@ func (m *memStore) DeleteSecretTombstoned(id string, t Tombstone) error {
 		return fmt.Errorf("%w: %s", ErrSecretNotFound, id)
 	}
 	delete(m.secrets, id)
+	delete(m.shares, id)
 	t.SecretID = id
 	m.tombstones[id] = t
 	return nil

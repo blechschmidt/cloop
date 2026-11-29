@@ -144,6 +144,7 @@ type RequestScope struct {
 	GitHubProxied bool
 	KubeInProcess bool
 	Withhold      map[string]string
+	ActsFor       string
 }
 
 // NewRequester builds the identity a lease, a proxy session or a grant query is
@@ -165,6 +166,7 @@ func NewRequester(ex RecordedExecutor, scope RequestScope) Requester {
 		GitHubProxied: scope.GitHubProxied,
 		KubeInProcess: scope.KubeInProcess,
 		Withhold:      scope.Withhold,
+		ActsFor:       NormalizeOwner(scope.ActsFor),
 	}
 }
 
@@ -193,6 +195,7 @@ func (r Requester) Scope() RequestScope {
 		GitHubProxied: r.GitHubProxied,
 		KubeInProcess: r.KubeInProcess,
 		Withhold:      r.Withhold,
+		ActsFor:       r.ActsFor,
 	}
 }
 

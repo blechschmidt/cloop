@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -443,6 +444,12 @@ func (b *Broker) heldOn(held []string, grantID string) []string {
 // any process that takes it over. Any App token minted for the grant in this
 // lease is destroyed at GitHub. It reports how many grants the lease still
 // carries; dropping a grant the lease does not carry changes nothing.
+//
+// The grant is also withheld from the lease from then on (Task 20533): a
+// renewal re-reads every grant aimed at the lease's requester, and a grant
+// taken back while it still stands — a credential no longer shared with the
+// person the run acts for — would otherwise be delivered again by the next
+// Renew.
 func (b *Broker) DropLeaseGrant(ctx context.Context, leaseID, grantID, reason string) (int, error) {
 	grantID = strings.TrimSpace(grantID)
 	b.recordMu.Lock()
@@ -462,6 +469,18 @@ func (b *Broker) DropLeaseGrant(ctx context.Context, leaseID, grantID, reason st
 	}
 	st.grantIDs = slices.Delete(slices.Clone(st.grantIDs), idx, idx+1)
 	grantIDs, recorded := append([]string(nil), st.grantIDs...), st.recorded
+	withheldReason := strings.TrimSpace(reason)
+	if withheldReason == "" {
+		withheldReason = "grant " + grantID + " was taken back from lease " + leaseID
+	}
+	withhold := maps.Clone(st.requester.Withhold)
+	if withhold == nil {
+		withhold = map[string]string{}
+	}
+	if _, already := withhold[grantID]; !already {
+		withhold[grantID] = withheldReason
+	}
+	st.requester.Withhold = withhold
 
 	var (
 		doomed []appToken
@@ -494,8 +513,32 @@ func (b *Broker) DropLeaseGrant(ctx context.Context, leaseID, grantID, reason st
 		if err := b.rewriteLeaseGrants(leaseID, grantIDs); err != nil {
 			return len(grantIDs), err
 		}
+		if err := b.rewriteLeaseWithhold(leaseID, withhold); err != nil {
+			return len(grantIDs), err
+		}
 	}
 	return len(grantIDs), nil
+}
+
+// rewriteLeaseWithhold records the grants leaseID must withhold, when the store
+// keeps that and this process still holds the lease (Task 20533).
+func (b *Broker) rewriteLeaseWithhold(leaseID string, withhold map[string]string) error {
+	ls, ok := b.leaseRecords()
+	if !ok {
+		return nil
+	}
+	ws, ok := ls.(LeaseWithholdStore)
+	if !ok {
+		return nil
+	}
+	wrote, err := ws.SetLeaseWithhold(leaseID, b.leaseHolder, withhold)
+	if err != nil {
+		return fmt.Errorf("secretbroker: record what lease %s withholds: %w", leaseID, err)
+	}
+	if !wrote {
+		return wrapf(ErrLeaseMoved, "lease %s is held by another hub process now", leaseID)
+	}
+	return nil
 }
 
 // ReconfirmSupersededSlots marks every GitHub App token slot this broker holds
