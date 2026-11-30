@@ -370,6 +370,85 @@ func TestPoolRunIsQueuedAndTheFeedIsPushed(t *testing.T) {
 	}
 }
 
+// TestAnAutomaticResumeOfAPoolBoundProjectIsQueuedForThePool: a run the hub
+// restarts by itself — here one a lifted customer hold stopped — of a project
+// bound to a pool open to every project bound to it is queued for the pool,
+// as Start queues a run, holding no concurrency slot; the runner that takes it
+// acts for the run's starter. A pool whose access list names who may use it
+// is checked against the person pressing Start, whom the hub's own restart
+// does not have, so its run waits for someone to press Run, and says why.
+// tests/serviceprovider found the first case held as the second.
+func TestAnAutomaticResumeOfAPoolBoundProjectIsQueuedForThePool(t *testing.T) {
+	stopped := func(dir string) {
+		t.Helper()
+		ps, err := state.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps.SetPaused(pausereason.NewUntil(pausereason.CodeCustomerBudget, "the customer's hold lifted",
+			time.Now().Add(-time.Second)))
+		if err := ps.Save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	open := newPoolRig(t)
+	id, token := open.createPool(map[string]any{"name": "open", "max_runners": 2})
+	open.bind(id)
+	stopped(open.dir)
+	if !open.srv.maybeAutoResume(open.dir) {
+		t.Fatalf("the hub did not restart the run; the project is paused %+v", open.projectPause())
+	}
+	if pr := open.projectPause(); pr == nil || pr.Code != pausereason.CodePoolCapacity {
+		t.Fatalf("the restarted run's project is paused %+v, want it waiting for pool capacity", pr)
+	}
+	if _, snap := open.feed(token, "", 0); snap.Demand != 1 {
+		t.Fatalf("the pool's feed after the restart: %+v, want the run's demand", snap)
+	}
+	store, err := open.srv.poolStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := store.DB().ListPoolQueue(id, statedb.PoolQueueWaiting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queued) != 1 || queued[0].Handler != "auto_resume" || queued[0].Slot != "" ||
+		queued[0].ProjectPath != open.dir {
+		t.Fatalf("the pool's queue after the restart: %+v, want one auto_resume run holding no slot", queued)
+	}
+	// Queued, the run is no longer a pause to restart: a second sweep queues
+	// nothing more.
+	if open.srv.maybeAutoResume(open.dir) {
+		t.Fatal("a second sweep restarted a run that already waits for a runner")
+	}
+	if queued, _ := store.DB().ListPoolQueue(id, statedb.PoolQueueWaiting); len(queued) != 1 {
+		t.Fatalf("%d runs wait after a second sweep, want 1", len(queued))
+	}
+
+	// Bound while the pool was open, then restricted: binding a restricted
+	// pool is refused to anyone off its list.
+	restricted := newPoolRig(t)
+	rid, rtoken := restricted.createPool(map[string]any{"name": "restricted", "max_runners": 2})
+	restricted.bind(rid)
+	if st, body := restricted.call(http.MethodPost, "/api/executor-pools/"+rid+"/audience", "",
+		map[string]any{"kind": "user", "value": "alice@example.com"}); st >= 300 {
+		t.Fatalf("restrict the pool: %d %v", st, body)
+	}
+	stopped(restricted.dir)
+	if restricted.srv.maybeAutoResume(restricted.dir) {
+		t.Fatal("the hub queued a run for a pool whose access list it could not check the run against")
+	}
+	pr := restricted.projectPause()
+	if pr == nil || pr.Code != pausereason.CodeAbort || !strings.Contains(pr.Detail, "access list") ||
+		!strings.Contains(pr.Detail, "press Run") {
+		t.Fatalf("the restricted pool's project is paused %+v, want it waiting for Run and saying why", pr)
+	}
+	if _, snap := restricted.feed(rtoken, "", 0); snap.Demand != 0 {
+		t.Fatalf("the restricted pool's feed: %+v, want no demand", snap)
+	}
+}
+
 func TestPoolFeedOverWebSocketEndsWhenRevoked(t *testing.T) {
 	r := newPoolRig(t)
 	id, token := r.createPool(map[string]any{"name": "k8s", "max_runners": 2})

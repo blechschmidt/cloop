@@ -412,11 +412,12 @@ func (s *Server) repauseForBudget(workDir string, err error) {
 	s.holdProjectForBudget(workDir, hold, "refused")
 }
 
-// repauseForPool holds a cap-paused run of a project bound to an executor pool
-// (Task 20482): a run the hub resumes by itself is not queued for a pool — its
-// access list is checked against the person starting it, who is not there —
-// so the run waits for that person to press Run, saying so, instead of being
-// tried again at every sweep.
+// repauseForPool holds a resumable run of a project bound to an executor pool
+// that queuePoolResume could not queue (Task 20482): a pool whose access list
+// names who may use it is checked against the person starting the run, and an
+// automatic resume carries nobody's sign-in; a pool that is gone or revoked
+// takes nothing. The run waits for a person to press Run, saying so, instead
+// of being tried again at every sweep.
 func (s *Server) repauseForPool(workDir string, err error) {
 	var poolWait *executor.PoolCapacityError
 	if !errors.As(err, &poolWait) {
@@ -426,8 +427,12 @@ func (s *Server) repauseForPool(workDir string, err error) {
 	if lerr != nil || st == nil || st.Status != "paused" || !resumablePause(st, s.clock()) {
 		return
 	}
+	why := "a run the hub resumes by itself is not queued for it"
+	if r := strings.TrimSpace(poolWait.Reason); r != "" {
+		why = r
+	}
 	st.SetPaused(pausereason.New(pausereason.CodeAbort, "this project runs on executor pool "+poolWait.PoolID+
-		", and a run the hub resumes by itself is not queued for a pool; press Run to queue it"))
+		", and "+why+"; press Run to queue it"))
 	if serr := st.SaveDirect(); serr != nil {
 		s.log().Warn(logger.EventSessionStart, 0, "auto-resume: could not record why the run is held",
 			map[string]interface{}{"project": workDir, "error": serr.Error()})
@@ -561,6 +566,14 @@ func (s *Server) handOffAutoResume(m hubcluster.Member, workDir string) error {
 func (s *Server) startAutoResumeRun(workDir string) error {
 	if s.autoResumeStart != nil {
 		return s.autoResumeStart(workDir)
+	}
+
+	// A project bound to an executor pool is started the way Start starts
+	// it: its run waits in the pool's queue for a runner, whose member starts
+	// it acting for the person who started the run it resumes
+	// (queuePoolResume).
+	if poolID, bound := s.poolOfProject(workDir); bound {
+		return s.queuePoolResume(workDir, poolID)
 	}
 
 	// The sweep runs on the leader, but a project on an edge agent can only be

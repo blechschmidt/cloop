@@ -1817,6 +1817,17 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **A run a lifted customer hold stopped now resumes on its executor pool.**
+  When a customer's budget hold or past-due account stopped a run of a project
+  bound to an executor pool, lifting the hold left the run paused, saying to
+  press Run: the hub's own restart dispatched runs directly, and a pool takes
+  runs only from its queue. The hub now queues such a run for the pool as
+  Start does, and the runner that takes it acts for the person who started
+  the run. The same goes for runs a usage cap, a readers change or work added
+  on the hub stopped. A pool whose access list names who may use it still
+  waits for someone on the list to press Run, since that list is checked
+  against the person starting the run, and its project says so (Task 20531).
+
 - **Spend of runs the host sandbox confines reaches the hub's cost ledger and
   its daily caps.** A run on the hub's host that the host sandbox confines is
   given a home of its own, so it wrote its copy of the hub-wide cost ledger

@@ -123,6 +123,7 @@ var customerLookups = map[string]lookupClass{
 	"budget_watch.go:holdQueuedPoolRuns":                            {lookupInternal, "the cluster leader's budget watch takes a held customer's own projects' queued runs out of their pools: it acts on the projects that customer owns and no caller directs it (Task 20527)"},
 	"executor_pool_queue.go:cancelQueuedPoolRunAs":                  {lookupInternal, whyPoolEngine},
 	"executor_pool_queue.go:queuePoolRun":                           {lookupGated, "queues a run of the gate-authorized project on the pool it is bound to; refuseHeldCustomer and checkCustomerAdmitsRun stop a held customer's"},
+	"executor_pool_queue.go:queuePoolResume":                        {lookupInternal, "the hub's own resume of a run a person started, queued on the pool the project is bound to, a binding checked against the boundary when it was made; startQueuedPoolRun dispatches it through the path that refuses a held customer's run"},
 	"executor_pool_queue.go:settleClosedPoolRun":                    {lookupInternal, whyPoolEngine},
 	"executor_pool_queue.go:startQueuedPoolRun":                     {lookupInternal, whyPoolEngine},
 	"executor_pools.go:dispatchAllPools":                            {lookupInternal, whyPoolEngine},

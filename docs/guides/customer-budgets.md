@@ -127,8 +127,12 @@ suspended account never lift with the month.
 
 Both kinds of restart follow `ui.auto_resume_on_cap_reset`: with it off, every
 stopped run waits for a person to press Run. A project bound to an executor
-pool always does: the hub does not queue a pool run by itself, so its card says
-to press Run.
+pool is restarted by queueing its run for the pool, as Start does, and the
+runner that takes it acts for the person who started the run. The run waits
+for someone to press Run instead, and its card says why, when the pool's
+access list names who may use it (that list is checked against the person
+pressing Start, and the hub's own restart has nobody to check), when the pool
+is gone or revoked, or when the pool's owner may not read the project.
 
 A suspended customer's running runs stop at their next task boundary in the
 same way, and are restarted once the customer is resumed and nothing else

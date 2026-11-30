@@ -169,6 +169,99 @@ func (s *Server) queuePoolRun(w http.ResponseWriter, r *http.Request, workDir, p
 	})
 }
 
+// queuePoolResume queues an automatic resume of workDir's run
+// (autoresume.go) for executor pool poolID, as Start queues a run: the run
+// waits for a runner, and the member holding that runner starts it acting for
+// the person who started the run it resumes (startQueuedPoolRun). What Start
+// checks against the person's sign-in — the pool's access list — an
+// automatic resume cannot, so it queues only for a pool whose access list is
+// open to every project bound to it; a restricted pool's run waits for
+// someone on its list to press Run (repauseForPool). Everything else is
+// checked as Start checks it. Like every automatic resume, it holds no
+// concurrency slot.
+func (s *Server) queuePoolResume(workDir, poolID string) error {
+	if s.projectExecuting(workDir) {
+		return errResumeDeclined
+	}
+	if st, err := state.LoadLite(workDir); err != nil || !resumablePause(st, s.clock()) {
+		return errResumeDeclined
+	}
+	acct := s.resumeAccountFor(workDir)
+	if acct.unavailable != nil {
+		return acct.unavailable
+	}
+	store, err := s.poolStore()
+	if err != nil {
+		return fmt.Errorf("executor pools are unavailable: %w", err)
+	}
+	pool, err := store.Get(poolID)
+	if errors.Is(err, executorpool.ErrNotFound) {
+		return &executor.PoolCapacityError{PoolID: poolID, ProjectPath: workDir, Reason: "the pool does not exist"}
+	}
+	if err != nil {
+		return fmt.Errorf("read executor pool %s: %w", poolID, err)
+	}
+	if pool.Revoked() {
+		return &executor.PoolCapacityError{PoolID: pool.ID, PoolName: pool.Name, ProjectPath: workDir,
+			Reason: "the pool was revoked"}
+	}
+	entries, err := store.Audience(pool.ID)
+	if err != nil {
+		return fmt.Errorf("read executor pool %s's access list: %w", pool.Name, err)
+	}
+	if len(audienceMembers(entries)) > 0 {
+		return &executor.PoolCapacityError{PoolID: pool.ID, PoolName: pool.Name, ProjectPath: workDir,
+			Reason: "its access list names who may use it, which a run the hub resumes by itself cannot be checked " +
+				"against"}
+	}
+	if pool.Owner != "" {
+		ok, err := s.identityMayReadProject(pool.Owner, workDir)
+		if err != nil || !ok {
+			return &executor.PoolCapacityError{PoolID: pool.ID, PoolName: pool.Name, ProjectPath: workDir,
+				Reason: "it belongs to someone who may not read this project"}
+		}
+	}
+	req, err := poolRunRequirements(workDir)
+	if err != nil {
+		return err
+	}
+	if rej, rejected := pool.Admits(req); rejected {
+		return &executor.PlacementError{Constraint: rej.Constraint, Rejections: []executor.Rejection{rej}, Considered: 1}
+	}
+	encoded, err := executorpool.EncodeRequirements(req)
+	if err != nil {
+		return err
+	}
+	snap, _, _ := store.Snapshot(pool, s.poolAccessFor(store))
+	reason := s.queuedReasonFor(store, pool, snap)
+	row := statedb.PoolQueueRow{
+		ID:           "q-" + artifact.NewRunID(),
+		PoolID:       pool.ID,
+		ProjectPath:  workDir,
+		Handler:      "auto_resume",
+		Starter:      acct.who.identity,
+		Payer:        s.runIdentity(nil, workDir),
+		AudienceFP:   executorpool.AudienceFingerprint(entries),
+		Requirements: encoded,
+		Reason:       reason,
+		Member:       s.hubInstanceID(),
+	}
+	if err := store.DB().EnqueuePoolRun(row); err != nil {
+		switch {
+		case errors.Is(err, statedb.ErrPoolRunAlreadyQueued):
+			return errResumeDeclined // a run of the project waits for a runner already
+		case errors.Is(err, statedb.ErrExecutorPoolRevoked):
+			return &executor.PoolCapacityError{PoolID: pool.ID, PoolName: pool.Name, ProjectPath: workDir,
+				Reason: "the pool was revoked"}
+		}
+		return fmt.Errorf("queue the run: %w", err)
+	}
+	store.AuditQueue(row, "queued", "auto_resume", reason)
+	s.setPoolCapacityPause(workDir, reason)
+	s.poolChanged(pool.ID)
+	return nil
+}
+
 // poolRunRequirements is what a run of workDir needs of an executor, as a
 // pool's runner is judged: what its sandbox spec asks for, and isolation from
 // the hub, which every runner offers.
