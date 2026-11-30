@@ -238,17 +238,68 @@ func TestAHeldCustomersRunIsRefusedAndItsProjectPaused(t *testing.T) {
 	}
 }
 
+// budgetClock is a budget test's frozen clock. The hub reads it from
+// goroutines of its own — the resumer restarting a run the leader's pass
+// resumed — while the test moves it.
+type budgetClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func newBudgetClock(at time.Time) *budgetClock { return &budgetClock{at: at} }
+
+func (c *budgetClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.at
+}
+
+func (c *budgetClock) set(at time.Time) {
+	c.mu.Lock()
+	c.at = at
+	c.mu.Unlock()
+}
+
+func (c *budgetClock) add(d time.Duration) { c.set(c.now().Add(d)) }
+
+// resumeLog lists the projects the stubbed dispatch restarted, which the
+// resumer does on a goroutine of its own.
+type resumeLog struct {
+	mu   sync.Mutex
+	dirs []string
+}
+
+func (l *resumeLog) add(dir string) {
+	l.mu.Lock()
+	l.dirs = append(l.dirs, dir)
+	l.mu.Unlock()
+}
+
+func (l *resumeLog) list() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.dirs...)
+}
+
+func (l *resumeLog) reset() {
+	l.mu.Lock()
+	l.dirs = nil
+	l.mu.Unlock()
+}
+
 // budgetHub is a hub with customers and a frozen clock: the shape the
-// auto-resume sweep runs in, with its dispatch stubbed.
-func budgetHub(t *testing.T, now *time.Time) (*Server, customer.Customer, string, *[]string) {
+// auto-resume sweep runs in, with its dispatch stubbed, and the resumer
+// running that the leader's pass hands a lifted hold's runs to — stopped, and
+// waited for, before anything of the test's is cleaned up.
+func budgetHub(t *testing.T, clk *budgetClock) (*Server, customer.Customer, string, *resumeLog) {
 	t.Helper()
 	dir := setupProjectDir(t, "the hub", nil)
 	useControlPlaneDir(t, dir)
 	srv := New(dir, 0, "")
-	srv.nowFn = func() time.Time { return *now }
-	var resumed []string
+	srv.nowFn = clk.now
+	resumed := &resumeLog{}
 	srv.autoResumeStart = func(workDir string) error {
-		resumed = append(resumed, workDir)
+		resumed.add(workDir)
 		return nil
 	}
 	if _, err := srv.OpenCustomerStore(); err != nil {
@@ -264,7 +315,22 @@ func budgetHub(t *testing.T, now *time.Time) (*Server, customer.Customer, string
 	if _, err := store.Assign(customer.ResourceProject, project, "acme", "test", nil); err != nil {
 		t.Fatal(err)
 	}
-	return srv, c, project, &resumed
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.watchResumeAtOnce(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	waitFor(t, 5*time.Second, "the resumer to start", func() bool {
+		srv.resumeNowMu.Lock()
+		defer srv.resumeNowMu.Unlock()
+		return srv.resumeNow != nil
+	})
+	return srv, c, project, resumed
 }
 
 // stopAtBoundary pauses project as its run does when the hub tells it, at a
@@ -290,14 +356,14 @@ func stopAtBoundary(t *testing.T, srv *Server, project string, hold *quota.Custo
 // hold refused is not restarted. A customer still held at the rollover — its
 // credit used up as well — keeps the stopped run's pause, with no end date.
 func TestABudgetPauseResumesWhenThePeriodRollsOver(t *testing.T) {
-	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
-	srv, c, project, resumed := budgetHub(t, &now)
+	clk := newBudgetClock(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	srv, c, project, resumed := budgetHub(t, clk)
 	refused := setupProjectDir(t, "acme's other project", nil)
 	if _, err := srv.customerStore().Assign(customer.ResourceProject, refused, "acme", "test", nil); err != nil {
 		t.Fatal(err)
 	}
 	putBudget(t, srv.WorkDir, c.ID, customerbudget.ModeHardStop, customerbudget.Caps{customerbudget.ScopeModel: 50})
-	recordSpend(t, srv.WorkDir, c.ID, "nov", 55, now.Add(-time.Hour))
+	recordSpend(t, srv.WorkDir, c.ID, "nov", 55, clk.now().Add(-time.Hour))
 
 	hold, ok := asCustomerHold(checkCustomerAdmitsRun(project))
 	if !ok {
@@ -307,24 +373,24 @@ func TestABudgetPauseResumesWhenThePeriodRollsOver(t *testing.T) {
 	if !srv.holdProjectForBudget(refused, hold, "refused") {
 		t.Fatal("the refused project was not paused")
 	}
-	if srv.maybeAutoResume(project) || len(*resumed) != 0 {
+	if srv.maybeAutoResume(project) || len(resumed.list()) != 0 {
 		t.Fatal("resumed before the period ended")
 	}
-	now = time.Date(2026, 11, 30, 23, 59, 0, 0, time.UTC)
+	clk.set(time.Date(2026, 11, 30, 23, 59, 0, 0, time.UTC))
 	if srv.maybeAutoResume(project) {
 		t.Fatal("resumed a minute before the period ended")
 	}
-	now = time.Date(2026, 12, 1, 0, 1, 0, 0, time.UTC)
-	if !srv.maybeAutoResume(project) || len(*resumed) != 1 || (*resumed)[0] != project {
-		t.Fatalf("not resumed after the rollover: %v", *resumed)
+	clk.set(time.Date(2026, 12, 1, 0, 1, 0, 0, time.UTC))
+	if !srv.maybeAutoResume(project) || len(resumed.list()) != 1 || resumed.list()[0] != project {
+		t.Fatalf("not resumed after the rollover: %v", resumed.list())
 	}
-	if srv.maybeAutoResume(refused) || len(*resumed) != 1 {
-		t.Fatalf("a refused start was started by the hub: %v", *resumed)
+	if srv.maybeAutoResume(refused) || len(resumed.list()) != 1 {
+		t.Fatalf("a refused start was started by the hub: %v", resumed.list())
 	}
 
 	// Stopped again in December, with credit used up beside the cap: the
 	// rollover to January does not lift it.
-	recordSpend(t, srv.WorkDir, c.ID, "dec", 60, now)
+	recordSpend(t, srv.WorkDir, c.ID, "dec", 60, clk.now())
 	db, err := srv.controlPlaneDB()
 	if err != nil {
 		t.Fatal(err)
@@ -339,9 +405,9 @@ func TestABudgetPauseResumesWhenThePeriodRollsOver(t *testing.T) {
 	if hold, ok := asCustomerHold(checkCustomerAdmitsRun(project)); !ok || hold.Code != quota.HoldCreditExhausted {
 		t.Fatalf("December: %+v", hold)
 	}
-	now = time.Date(2027, 1, 1, 0, 1, 0, 0, time.UTC)
-	if srv.maybeAutoResume(project) || len(*resumed) != 1 {
-		t.Fatalf("resumed into a hold of used-up credit: %v", *resumed)
+	clk.set(time.Date(2027, 1, 1, 0, 1, 0, 0, time.UTC))
+	if srv.maybeAutoResume(project) || len(resumed.list()) != 1 {
+		t.Fatalf("resumed into a hold of used-up credit: %v", resumed.list())
 	}
 	st, _ := state.LoadLite(project)
 	if !st.PausedFor(pausereason.CodeCustomerBudget) || st.PauseReason.ResumesAt != nil ||
@@ -356,14 +422,14 @@ func TestABudgetPauseResumesWhenThePeriodRollsOver(t *testing.T) {
 // stopped that the leader never recorded, and a run of a project that was only
 // refused stays as it is.
 func TestTheBudgetWatchResumesWhatALiftedHoldPaused(t *testing.T) {
-	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
-	srv, c, project, resumed := budgetHub(t, &now)
+	clk := newBudgetClock(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	srv, c, project, resumed := budgetHub(t, clk)
 	refused := setupProjectDir(t, "acme's refused project", nil)
 	if _, err := srv.customerStore().Assign(customer.ResourceProject, refused, "acme", "test", nil); err != nil {
 		t.Fatal(err)
 	}
 	putBudget(t, srv.WorkDir, c.ID, customerbudget.ModeHardStop, customerbudget.Caps{customerbudget.ScopeTotal: 10})
-	recordSpend(t, srv.WorkDir, c.ID, "a", 11, now.Add(-time.Hour))
+	recordSpend(t, srv.WorkDir, c.ID, "a", 11, clk.now().Add(-time.Hour))
 	srv.BudgetPass(context.Background())
 	if n := budgetAuditCount(t, srv.WorkDir, auditaction.ActionCustomerBudgetHold, c.ID); n != 1 {
 		t.Fatalf("%d hold rows, want 1", n)
@@ -381,16 +447,16 @@ func TestTheBudgetWatchResumesWhatALiftedHoldPaused(t *testing.T) {
 	if n := budgetAuditCount(t, srv.WorkDir, auditaction.ActionCustomerBudgetRelease, c.ID); n != 1 {
 		t.Fatalf("%d release rows, want 1", n)
 	}
-	waitCluster(t, "the stopped run resumed", func() bool { return len(*resumed) == 1 })
+	waitCluster(t, "the stopped run resumed", func() bool { return len(resumed.list()) == 1 })
 	srv.BudgetPass(context.Background())
 	time.Sleep(100 * time.Millisecond)
-	if len(*resumed) != 1 || (*resumed)[0] != project {
-		t.Fatalf("resumed %v, want the stopped run once", *resumed)
+	if len(resumed.list()) != 1 || resumed.list()[0] != project {
+		t.Fatalf("resumed %v, want the stopped run once", resumed.list())
 	}
 
 	// A stop on record with no hold the leader ever saw — credit used up and
 	// topped up between two passes — is resumed all the same.
-	*resumed = nil
+	resumed.reset()
 	srv.noteBudgetStopped(project, c.ID, "test")
 	st, _ := state.LoadLite(project)
 	st.SetPaused(pausereason.New(pausereason.CodeCustomerBudget, "acme's runs are held: its prepaid credit is used up"))
@@ -398,7 +464,7 @@ func TestTheBudgetWatchResumesWhatALiftedHoldPaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.BudgetPass(context.Background())
-	waitCluster(t, "the unrecorded hold's run resumed", func() bool { return len(*resumed) == 1 })
+	waitCluster(t, "the unrecorded hold's run resumed", func() bool { return len(resumed.list()) == 1 })
 }
 
 // TestTheBudgetBoundaryTellsARunItIsHeld: a run of a customer's project gets a
@@ -406,8 +472,8 @@ func TestTheBudgetWatchResumesWhatALiftedHoldPaused(t *testing.T) {
 // until when — once its customer reaches a cap; a run of a project no customer
 // owns gets no budget session at all.
 func TestTheBudgetBoundaryTellsARunItIsHeld(t *testing.T) {
-	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
-	srv, c, project, _ := budgetHub(t, &now)
+	clk := newBudgetClock(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	srv, c, project, _ := budgetHub(t, clk)
 	srv.ExternalURL = "https://hub.example.com"
 	srv.RPS, srv.Burst = 100000, 100000
 	setKnowledgeRunServer(srv)
@@ -444,7 +510,7 @@ func TestTheBudgetBoundaryTellsARunItIsHeld(t *testing.T) {
 	if code, resp := ask(); code != http.StatusOK || resp.Held {
 		t.Fatalf("under the cap: %d %+v", code, resp)
 	}
-	recordSpend(t, srv.WorkDir, c.ID, "b", 10, now.Add(-time.Minute))
+	recordSpend(t, srv.WorkDir, c.ID, "b", 10, clk.now().Add(-time.Minute))
 	code, resp := ask()
 	if code != http.StatusOK || !resp.Held || resp.Code != string(quota.HoldBudgetCap) || resp.ResumesAt.IsZero() ||
 		!strings.Contains(resp.Detail, "acme") {
@@ -614,8 +680,8 @@ func (e *signalRecorder) signals() int {
 // stop at its next task boundary; one dispatched without — its executor could
 // not reach the hub — is stopped by the member holding it.
 func TestARunThatCannotBeToldIsStoppedWhenItsCustomerIsHeld(t *testing.T) {
-	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
-	srv, c, project, _ := budgetHub(t, &now)
+	clk := newBudgetClock(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	srv, c, project, _ := budgetHub(t, clk)
 	srv.ExternalURL = "https://hub.example.com"
 	setKnowledgeRunServer(srv)
 	other := setupProjectDir(t, "acme's second project", nil)
@@ -639,7 +705,7 @@ func TestARunThatCannotBeToldIsStoppedWhenItsCustomerIsHeld(t *testing.T) {
 	if told.signals() != 0 || untold.signals() != 0 {
 		t.Fatalf("runs stopped before any hold: %d, %d", told.signals(), untold.signals())
 	}
-	recordSpend(t, srv.WorkDir, c.ID, "x", 20, now.Add(-time.Minute))
+	recordSpend(t, srv.WorkDir, c.ID, "x", 20, clk.now().Add(-time.Minute))
 	srv.forgetCustomerHolds()
 	srv.budgetRunsPass()
 	if told.signals() != 0 {
@@ -662,7 +728,7 @@ func TestARunThatCannotBeToldIsStoppedWhenItsCustomerIsHeld(t *testing.T) {
 	if told.signals() != 0 {
 		t.Fatal("a run that can be told was stopped within the grace")
 	}
-	now = now.Add(budgetStopGrace + time.Minute)
+	clk.add(budgetStopGrace + time.Minute)
 	srv.forgetCustomerHolds()
 	srv.budgetRunsPass()
 	if told.signals() == 0 {
@@ -720,8 +786,8 @@ func TestAHeldCustomersPipelinesRelayNothing(t *testing.T) {
 // on its way to its pause — keeps its record until it has paused; a run that
 // the hub stopped and that does not exit is killed after the delay.
 func TestAStoppedRunIsResumedOnlyOnceItHasStopped(t *testing.T) {
-	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
-	srv, c, project, resumed := budgetHub(t, &now)
+	clk := newBudgetClock(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	srv, c, project, resumed := budgetHub(t, clk)
 	db, err := srv.controlPlaneDB()
 	if err != nil {
 		t.Fatal(err)
@@ -731,8 +797,8 @@ func TestAStoppedRunIsResumedOnlyOnceItHasStopped(t *testing.T) {
 	srv.trackRun(project, running, "h-running")
 	srv.noteBudgetStopped(project, c.ID, "test")
 	srv.resumeStoppedRuns(db, c.ID)
-	if !srv.budgetStoppedHere(project) || len(*resumed) != 0 {
-		t.Fatalf("a run still going lost its record (%v) or was resumed (%v)", srv.budgetStoppedHere(project), *resumed)
+	if !srv.budgetStoppedHere(project) || len(resumed.list()) != 0 {
+		t.Fatalf("a run still going lost its record (%v) or was resumed (%v)", srv.budgetStoppedHere(project), resumed.list())
 	}
 	srv.untrackRun(project)
 	hold := &quota.CustomerHold{CustomerID: c.ID, Customer: "acme", Code: quota.HoldCreditExhausted,
@@ -743,14 +809,14 @@ func TestAStoppedRunIsResumedOnlyOnceItHasStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.resumeStoppedRuns(db, c.ID)
-	waitCluster(t, "the stopped run resumed", func() bool { return len(*resumed) == 1 })
+	waitCluster(t, "the stopped run resumed", func() bool { return len(resumed.list()) == 1 })
 	if srv.budgetStoppedHere(project) {
 		t.Fatal("the record outlived the resume")
 	}
 
 	// The kill: a run the hub stopped that is still going after the delay.
 	putBudget(t, srv.WorkDir, c.ID, customerbudget.ModeHardStop, customerbudget.Caps{customerbudget.ScopeTotal: 1})
-	recordSpend(t, srv.WorkDir, c.ID, "k", 5, now.Add(-time.Minute))
+	recordSpend(t, srv.WorkDir, c.ID, "k", 5, clk.now().Add(-time.Minute))
 	stuck := &signalRecorder{id: "edge-stuck"}
 	srv.trackRun(project, stuck, "h-stuck")
 	srv.runHandleMu.Lock()
@@ -758,12 +824,12 @@ func TestAStoppedRunIsResumedOnlyOnceItHasStopped(t *testing.T) {
 	r.stopRequested = true
 	srv.runHandles[project] = r
 	srv.runHandleMu.Unlock()
-	srv.noteBudgetInterrupted("h-stuck", now)
+	srv.noteBudgetInterrupted("h-stuck", clk.now())
 	srv.budgetRunsPass()
 	if stuck.signals() != 0 {
 		t.Fatal("killed before the delay")
 	}
-	now = now.Add(budgetKillAfter + time.Minute)
+	clk.add(budgetKillAfter + time.Minute)
 	srv.forgetCustomerHolds()
 	srv.budgetRunsPass()
 	stuck.mu.Lock()

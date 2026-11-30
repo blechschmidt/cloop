@@ -452,11 +452,11 @@ func (s *Server) resumeStoppedRuns(db *statedb.DB, customerID string) {
 			continue
 		}
 		s.broadcastStateDiff(row.Project, st)
-		path := row.Project
-		go func() {
-			defer recoverGoroutine("resume a run a customer's hold stopped")
-			s.maybeAutoResumeFor(path, s.autoResumeEnabled())
-		}()
+		// Restarted one at a time by the resumer runEnded hands its restarts
+		// to, with the sweep's checks and routing; a process that is not
+		// running one, or whose resumer is backed up, leaves the pause to the
+		// sweep, which restarts a budget pause that is due in the same way.
+		s.queueResumeAtOnce(row.Project)
 	}
 }
 
