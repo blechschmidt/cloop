@@ -116,6 +116,33 @@ func (s *Server) SetBillingProvider(f func(name string, cfg config.BillingConfig
 	s.billing.forgetProviders()
 }
 
+// defaultBillingClock is the clock SetBillingClock gave the servers made
+// after it; nil, the wall clock, in cloop itself.
+var defaultBillingClock struct {
+	sync.Mutex
+	now func() time.Time
+}
+
+// SetBillingClock makes every server made after it run its billing — the
+// journal's planning, claims and retries, and the billing systems' webhook
+// and invoice clocks — on now instead of the wall clock. The cloop binary
+// never calls it. It is for a test build of the whole CLI
+// (tests/serviceprovider), whose hub has to bill hours and months that would
+// otherwise take an hour or a month to end, against fakes that keep the same
+// time. Everything else in the hub keeps the wall clock.
+func SetBillingClock(now func() time.Time) {
+	defaultBillingClock.Lock()
+	defer defaultBillingClock.Unlock()
+	defaultBillingClock.now = now
+}
+
+// billingClockDefault is SetBillingClock's clock, nil when none was set.
+func billingClockDefault() func() time.Time {
+	defaultBillingClock.Lock()
+	defer defaultBillingClock.Unlock()
+	return defaultBillingClock.now
+}
+
 // nudgeBilling asks the leader for a pass now.
 func (s *Server) nudgeBilling() {
 	select {

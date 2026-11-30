@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/metering"
@@ -59,7 +60,36 @@ type Engine struct {
 
 // NewEngine returns an engine recording p's bill into db for hub process by.
 func NewEngine(db *statedb.DB, p Provider, by string, s Settings) *Engine {
-	return &Engine{db: db, provider: p, by: strings.TrimSpace(by), settings: s, now: time.Now}
+	return &Engine{db: db, provider: p, by: strings.TrimSpace(by), settings: s, now: engineClock()}
+}
+
+// defaultClock is the clock SetClock gave the engines made after it; nil, the
+// wall clock, in cloop itself.
+var defaultClock struct {
+	sync.Mutex
+	now func() time.Time
+}
+
+// SetClock makes every engine made after it in this process read the time
+// from now instead of the wall clock. The cloop binary never calls it. It is
+// for a test build of the whole CLI (tests/serviceprovider), whose `cloop
+// cost cloud sync` has to sync a day as if it were over: a sync never asks
+// Cost Management about the day in progress, and a test cannot wait for one
+// to end.
+func SetClock(now func() time.Time) {
+	defaultClock.Lock()
+	defer defaultClock.Unlock()
+	defaultClock.now = now
+}
+
+// engineClock is SetClock's clock, or the wall clock.
+func engineClock() func() time.Time {
+	defaultClock.Lock()
+	defer defaultClock.Unlock()
+	if defaultClock.now != nil {
+		return defaultClock.now
+	}
+	return time.Now
 }
 
 // WithClock returns e reading time from now, for tests.

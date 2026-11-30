@@ -1,0 +1,33 @@
+#!/bin/sh
+# Stand-in for the Claude Code CLI in tests/serviceprovider's runner image.
+#
+# `cloop run` invokes it exactly as it invokes claude: the prompt on stdin, text
+# on stdout. It says which task it ran, from the task description's
+# "SP-TASK: <name>" line, and signals TASK_DONE, so a run needs no Claude login
+# and leaves the same trace every time. A description with "SP-HOLD: <name>"
+# keeps the harness running until /tmp/<name> exists, which the test creates
+# with `kubectl exec` when it lets the task finish: a run held mid-task is how
+# the test reaches a task boundary at a moment of its choosing.
+case " $* " in
+*" --version "* | *" -v "*)
+	echo "0.0.0 (cloop service-provider e2e stand-in)"
+	exit 0
+	;;
+esac
+prompt=$(cat)
+task=$(printf '%s\n' "$prompt" | sed -n 's/^SP-TASK: *\([A-Za-z0-9._-]*\).*/\1/p' | head -n 1)
+hold=$(printf '%s\n' "$prompt" | sed -n 's/^SP-HOLD: *\([a-z0-9-]*\).*/\1/p' | head -n 1)
+if [ -n "$hold" ]; then
+	i=0
+	while [ ! -e "/tmp/$hold" ] && [ "$i" -lt 1200 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -e "/tmp/$hold" ] || {
+		echo "SP-HOLD $hold was never released"
+		echo TASK_FAILED
+		exit 0
+	}
+fi
+echo "SP-RAN ${task:-unnamed}"
+echo TASK_DONE

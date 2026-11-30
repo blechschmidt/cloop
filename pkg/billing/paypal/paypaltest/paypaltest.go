@@ -37,6 +37,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -47,6 +48,7 @@ import (
 	"hash/crc32"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -229,10 +231,34 @@ type Server struct {
 	leafKey  *rsa.PrivateKey
 	chainPEM []byte
 	certID   string
+	// certBase is where CertURL says the certificate is.
+	certBase string
 }
 
 // New starts a fake on a TLS listener; a test's Cleanup stops it.
-func New(t testing.TB) *Server {
+func New(t testing.TB) *Server { return NewWith(t, Options{}) }
+
+// Options start a fake where an end-to-end test needs it: beyond loopback,
+// with a certificate the hub under test trusts, and with a look at every
+// request before the fake answers it.
+type Options struct {
+	// Listener is where the fake listens; a loopback port when nil.
+	Listener net.Listener
+	// Certificate is what it serves; httptest's own when nil.
+	Certificate *tls.Certificate
+	// Wrap, when set, is given the fake's handler and returns the one that
+	// serves: a test's own look at each request comes first.
+	Wrap func(http.Handler) http.Handler
+	// CertHost, when set, is the host the deliveries name for the signing
+	// certificate, in place of the fake's own: PayPal's, such as
+	// api.sandbox.paypal.com, which is the only host the hub takes a
+	// certificate URL on. Nothing can fetch the certificate there, so it is
+	// for a hub that verifies by PayPal's API, which takes the URL as a name.
+	CertHost string
+}
+
+// NewWith starts a fake as o says; a test's Cleanup stops it.
+func NewWith(t testing.TB, o Options) *Server {
 	t.Helper()
 	s := &Server{ClientID: "A" + randHex(20), ClientSecret: "E" + randHex(30), WebhookID: strings.ToUpper(randHex(12)),
 		now: time.Now, tokenTTL: 9 * time.Hour, tokens: map[string]time.Time{}, invoices: map[string]*Invoice{},
@@ -241,8 +267,24 @@ func New(t testing.TB) *Server {
 	if err := s.makeCerts(); err != nil {
 		t.Fatal(err)
 	}
-	s.srv = httptest.NewTLSServer(http.HandlerFunc(s.serve))
+	var h http.Handler = http.HandlerFunc(s.serve)
+	if o.Wrap != nil {
+		h = o.Wrap(h)
+	}
+	s.srv = httptest.NewUnstartedServer(h)
+	if o.Listener != nil {
+		_ = s.srv.Listener.Close()
+		s.srv.Listener = o.Listener
+	}
+	if o.Certificate != nil {
+		s.srv.TLS = &tls.Config{Certificates: []tls.Certificate{*o.Certificate}, MinVersion: tls.VersionTLS12}
+	}
+	s.srv.StartTLS()
 	t.Cleanup(s.srv.Close)
+	s.certBase = s.srv.URL
+	if h := strings.TrimSpace(o.CertHost); h != "" {
+		s.certBase = "https://" + h
+	}
 	return s
 }
 
@@ -260,7 +302,7 @@ func (s *Server) Host() string {
 func (s *Server) Client() *http.Client { return s.srv.Client() }
 
 // CertURL is where the fake serves its signing certificate.
-func (s *Server) CertURL() string { return s.srv.URL + paypal.CertPath + s.certID }
+func (s *Server) CertURL() string { return s.certBase + paypal.CertPath + s.certID }
 
 // CertRoots is the pool the fake's signing certificate chains to.
 func (s *Server) CertRoots() *x509.CertPool {

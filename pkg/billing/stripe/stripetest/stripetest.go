@@ -25,11 +25,13 @@ package stripetest
 
 import (
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -213,11 +215,40 @@ type Server struct {
 
 // New starts a fake on a TLS listener; Close stops it, and a test's Cleanup
 // does when t is set.
-func New(t testing.TB) *Server {
+func New(t testing.TB) *Server { return NewWith(t, Options{}) }
+
+// Options start a fake where an end-to-end test needs it: beyond loopback,
+// with a certificate the hub under test trusts, and with a look at every
+// request before the fake answers it.
+type Options struct {
+	// Listener is where the fake listens; a loopback port when nil.
+	Listener net.Listener
+	// Certificate is what it serves; httptest's own when nil.
+	Certificate *tls.Certificate
+	// Wrap, when set, is given the fake's handler and returns the one that
+	// serves: a test's own look at each request comes first.
+	Wrap func(http.Handler) http.Handler
+}
+
+// NewWith starts a fake as o says; Close stops it, and a test's Cleanup does
+// when t is set.
+func NewWith(t testing.TB, o Options) *Server {
 	s := &Server{SecretKey: "sk_test_" + randHex(24), WebhookSecret: []byte("whsec_" + randHex(16)),
 		now: time.Now, customers: map[string]*Customer{}, subs: map[string]*Subscription{},
 		identifiers: map[string]time.Time{}, idem: map[string]*idemEntry{}}
-	s.srv = httptest.NewTLSServer(http.HandlerFunc(s.serve))
+	var h http.Handler = http.HandlerFunc(s.serve)
+	if o.Wrap != nil {
+		h = o.Wrap(h)
+	}
+	s.srv = httptest.NewUnstartedServer(h)
+	if o.Listener != nil {
+		_ = s.srv.Listener.Close()
+		s.srv.Listener = o.Listener
+	}
+	if o.Certificate != nil {
+		s.srv.TLS = &tls.Config{Certificates: []tls.Certificate{*o.Certificate}, MinVersion: tls.VersionTLS12}
+	}
+	s.srv.StartTLS()
 	if t != nil {
 		t.Cleanup(s.Close)
 	}

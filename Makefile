@@ -1,4 +1,4 @@
-.PHONY: build test test-unit test-e2e test-e2e-update test-isolation test-demo test-projectmove e2e-stack fuzz bench lint lint-tool lint-version clean \
+.PHONY: build test test-unit test-e2e test-e2e-update test-isolation test-demo test-projectmove test-serviceprovider e2e-stack fuzz bench lint lint-tool lint-version clean \
         docs-api docs-audit docs-credentials docs-check docs-stage docs-site docs-demo demo-fixtures docs-serve docs-freshness \
         release-dist changelog-check requirements-check \
         terraform-test terraform-validate
@@ -106,6 +106,23 @@ test-demo:
 ##                   CLOOP_PROJECTMOVE_BIN names one.
 test-projectmove:
 	CLOOP_PROJECTMOVE_E2E=1 $(GO) test ./tests/projectmove/ -count=1 -v -timeout 20m
+
+## test-serviceprovider: a hub one provider runs for two customers, end to end
+##                       (tests/serviceprovider): each customer's runs on its
+##                       own tainted nodes, which a fake Azure brings up as k3s
+##                       agents for the executor controller; node-hour
+##                       estimates replaced one for one by the fake Cost
+##                       Management's figures; usage and cloud cost reaching
+##                       fake Stripe and PayPal exactly once across hub
+##                       restarts; a hard budget holding one customer while
+##                       the other's run goes on, and a past-due account
+##                       holding its customer until it pays; forged and stale
+##                       webhooks refused, and a repeated one acted on once.
+##                       Needs docker (privileged containers), kubectl and
+##                       helm; builds the suite's cloop unless
+##                       CLOOP_SERVICEPROVIDER_E2E_BIN names one.
+test-serviceprovider:
+	CLOOP_SERVICEPROVIDER_E2E=1 $(GO) test ./tests/serviceprovider/ -run '^TestServiceProviderEndToEnd$$' -count=1 -v -timeout 40m
 
 ## e2e-stack: bring up the docker-compose evaluation stack, run one real task
 ##            through a remote executor, and tear it down.
