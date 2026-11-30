@@ -592,11 +592,17 @@ jobs:
     # A fourth shard since Task 20486: by then the three ran 1,020-1,275 s each
     # on the usual runners, at the 60% budget's edge, and two runs of one tree
     # landed either side of it.
+    #
+    # A fifth since Task 20525: on 60c6d84f the four shard steps took 794-1,045
+    # s, and on 65dc9261, which added three short tests, two of them went over
+    # the 1,080 s budget (1,150 s and 1,141 s) while the others took 708 and
+    # 974 s. The duration table was refreshed with it: it no longer named 215
+    # tests.
     timeout-minutes: 40 # the -timeout below fires first, and says which test
     strategy:
       fail-fast: false # a red shard should not hide the others' verdicts
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     env:
       RACE_TIMEOUT: 30m
       # Listing the tests builds the same binary the shard then runs, so the
