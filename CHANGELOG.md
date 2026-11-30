@@ -1828,6 +1828,12 @@ schema and the hub's HTTP API may change in any release.
   waits for someone on the list to press Run, since that list is checked
   against the person starting the run, and its project says so (Task 20531).
 
+- **The executor pool dialog asks for the controller's least role in Azure.**
+  It said the controller's identity needs Contributor on the cluster's agent
+  pools. It needs only the four agent pool actions the controller guide's role
+  holds (read, write, delete and deleteMachines), and the dialog and the
+  pool's install notes now say so (Task 20531).
+
 - **Spend of runs the host sandbox confines reaches the hub's cost ledger and
   its daily caps.** A run on the hub's host that the host sandbox confines is
   given a home of its own, so it wrote its copy of the hub-wide cost ledger

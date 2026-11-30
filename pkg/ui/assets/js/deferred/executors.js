@@ -1367,7 +1367,7 @@
                   <div class="form-group"><label class="form-label" for="pnClient">Identity&#39;s client ID</label><input class="form-input" id="pnClient" spellcheck="false" autocomplete="off"></div>
                   <div class="form-group"><label class="form-label" for="pnTenant">Tenant (optional)</label><input class="form-input" id="pnTenant" spellcheck="false" autocomplete="off"></div>
                 </div>
-                <div class="form-hint" style="margin-bottom:10px">No secret is stored: the controller signs in as the identity, which needs Contributor on the cluster&#39;s agent pools.</div>
+                <div class="form-hint" style="margin-bottom:10px">No secret is stored: the controller signs in as the identity, which needs a role on the cluster with the agent pool read, write, delete and deleteMachines actions.</div>
               </div>
             </div>
             </div>

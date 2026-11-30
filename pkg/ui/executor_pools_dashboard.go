@@ -277,7 +277,8 @@ func (s *Server) poolInstall(r *http.Request, plan kubecontroller.InstallPlan, c
 		default:
 			v.Notes = append(v.Notes, "The controller signs in to Azure with workload identity: the cluster needs the "+
 				"workload identity add-on, and the identity "+identityName(n.Azure.ClientID)+" a federated credential "+
-				"for the controller's ServiceAccount and Contributor on the cluster's agent pools.")
+				"for the controller's ServiceAccount and, on the cluster, a role with the agent pool read, write, delete "+
+				"and deleteMachines actions (the controller guide's AKS section has it).")
 		}
 	}
 	v.Notes = append(v.Notes,
