@@ -34,27 +34,17 @@ const (
 
 // newCustomerAdminFixture is newCustomerFixture with acme's customer.member
 // and three more people signed in, a team each customer owns, and a role
-// policy that gives each of them something hub-wide.
+// policy that gives each of them something hub-wide. The policy is the
+// fixture's from the start: replacing srv.Authz once the stores are open
+// races with the goroutines their change hooks start.
 func newCustomerAdminFixture(t *testing.T) *customerFixture {
 	t.Helper()
-	f := newCustomerFixture(t, true)
-	resolver, err := authz.New(authz.Config{
-		DefaultRole: authz.RoleNone,
-		AdminEmails: []string{rootEmail},
-		Bindings: []authz.Binding{
-			{Claim: authz.ClaimEmail, Value: acmeAdminEmail, Role: authz.RoleAdmin},
-			{Claim: authz.ClaimEmail, Value: boltEmail, Role: authz.RoleAdmin},
-			{Claim: authz.ClaimEmail, Value: staffEmail, Role: authz.RoleMaintainer},
-			{Claim: authz.ClaimEmail, Value: acmeMemberEmail, Role: authz.RoleViewer},
-			{Claim: authz.ClaimEmail, Value: inviteeEmail, Role: authz.RoleViewer},
-			{Claim: authz.ClaimEmail, Value: hubAdminEmail, Role: authz.RoleAdmin},
-			{Claim: authz.ClaimEmail, Value: strangerEmail, Role: authz.RoleViewer},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.srv.Authz = resolver
+	f := newCustomerFixture(t, true,
+		authz.Binding{Claim: authz.ClaimEmail, Value: acmeMemberEmail, Role: authz.RoleViewer},
+		authz.Binding{Claim: authz.ClaimEmail, Value: inviteeEmail, Role: authz.RoleViewer},
+		authz.Binding{Claim: authz.ClaimEmail, Value: hubAdminEmail, Role: authz.RoleAdmin},
+		authz.Binding{Claim: authz.ClaimEmail, Value: strangerEmail, Role: authz.RoleViewer},
+	)
 	// newCustomerFixture leaks acme's project as far as shares go, for the
 	// boundary's tests; these start from a private project.
 	for _, key := range []string{"team:" + hubteam.Everyone, boltEmail} {

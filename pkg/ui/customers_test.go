@@ -55,7 +55,10 @@ type customerFixture struct {
 	clients map[string]*http.Client
 }
 
-func newCustomerFixture(t *testing.T, rbac bool) *customerFixture {
+// newCustomerFixture starts a hub with two customers. With rbac, a role
+// policy is in force, its bindings followed by extra: it is set before any
+// store opens, since their change hooks read it on goroutines of their own.
+func newCustomerFixture(t *testing.T, rbac bool, extra ...authz.Binding) *customerFixture {
 	t.Helper()
 	t.Setenv(multiui.EnvRoot, t.TempDir())
 	idp := newUIFakeIdP(t)
@@ -66,17 +69,21 @@ func newCustomerFixture(t *testing.T, rbac bool) *customerFixture {
 		resolver, err := authz.New(authz.Config{
 			DefaultRole: authz.RoleNone,
 			AdminEmails: []string{rootEmail},
-			Bindings: []authz.Binding{
+			Bindings: append([]authz.Binding{
 				{Claim: authz.ClaimEmail, Value: acmeAdminEmail, Role: authz.RoleAdmin},
 				{Claim: authz.ClaimEmail, Value: boltEmail, Role: authz.RoleAdmin},
 				{Claim: authz.ClaimEmail, Value: staffEmail, Role: authz.RoleMaintainer},
-			},
+			}, extra...),
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		srv.Authz = resolver
 	}
+	// Set before the stores open: their change hooks read the server on
+	// goroutines of their own.
+	srv.RPS, srv.Burst = 100000, 100000
+	srv.Log = &captureLogger{}
 	for _, open := range []func() error{
 		func() error { _, err := srv.OpenMemberStore(); return err },
 		func() error { _, err := srv.OpenTeamStore(); return err },
@@ -89,8 +96,6 @@ func newCustomerFixture(t *testing.T, rbac bool) *customerFixture {
 	t.Cleanup(srv.closeMemberStore)
 	t.Cleanup(srv.closeTeamStore)
 	t.Cleanup(srv.closeCustomerStore)
-	srv.RPS, srv.Burst = 100000, 100000
-	srv.Log = &captureLogger{}
 
 	f := &customerFixture{srv: srv, ts: ts, idp: idp, clients: map[string]*http.Client{}}
 	f.acmeProject = setupProjectDir(t, "acme's goal", nil)
