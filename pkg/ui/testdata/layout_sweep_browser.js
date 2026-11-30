@@ -547,6 +547,11 @@ const TAB_READY = {
   'audit': `document.querySelectorAll('#auditBody .audit-row').length > 0`,
   'quotas': hasContent('#quotaBody', F.email),
   'telemetry': hasContent('#telemetryBody', F.resultMarker),
+  // The Customers view (Task 20530): the customer's row with its long name,
+  // its budget meter and its pool, and the billed resource nobody could be
+  // given, one unbroken Azure resource ID.
+  'billing': `${hasContent('#billRoot .bill-table', F.customerName)} && !!document.querySelector('#billRoot .bill-meter')
+    && ${hasContent('#billRoot', 'customer_tag_unknown')}`,
   'settings': `${hasContent('#usbList', 'YubiHSM')} && !${hasContent('#buildInfoBody', 'Loading')}
     && ${hasContent('#hubHealthBody', F.deviceName)} && ${hasContent('#ksList', F.source)}`,
 };
@@ -570,6 +575,20 @@ const VIEWS = {
     ready: `${hasContent('#rtCov', 'Spec coverage')} && ${hasContent('#rtTable', F.taskTitle)}
       && ${hasContent('#rtTable', '1234567abc')} && ${hasContent('#rtTable', 'deleted')}`,
     close: async () => { await cdp.eval(`(window.panelAct('requirements', 'showList'), true)`); },
+  },
+  // A customer's Billing view (Task 20530), opened from its row: the month's
+  // tiles, the budget's meters and alert, the period's chart and tables, the
+  // dedicated nodes with their Azure resource IDs and what the cloud billed.
+  'billing-customer': {
+    widths: ['phone-320', 'phone-360', 'phone-390', 'tablet-768', 'laptop-1024', 'desktop-1280'],
+    open: async () => {
+      await openTab('billing');
+      await waitFor(visible('#billRoot [data-act="pick"]'), 'the customer\'s row');
+      await click('#billRoot [data-act="pick"]');
+    },
+    ready: `${hasContent('#billUsage', F.nodeName)} && !!document.querySelector('#billUsage .bill-svg')
+      && ${hasContent('#billRoot', 'alerted')} && ${hasContent('#billInvoices', 'billing system')}`,
+    close: async () => { await cdp.eval(`(window.panelAct('billing', 'back'), true)`); },
   },
 };
 
@@ -838,6 +857,35 @@ const OPENERS = {
       await click('#poolSubmitBtn');
     },
     ready: hasText('#poolResult', 'shown once'),
+  },
+  // The pool dialog opened from the Billing tab for a new customer (Task
+  // 20530): the customer's fields, its budget, and nodes of its own on AKS,
+  // with long values typed.
+  'pool-overlay#customer': {
+    open: async () => {
+      await openTab('billing');
+      await waitFor(visible('#billRoot [data-act="newCustomer"]'), 'the New customer button');
+      await click('#billRoot [data-act="newCustomer"]');
+      await waitFor(visible('#pcName'), 'the new customer\'s fields');
+      await type('#pcName', F.customerName);
+      await type('#poolName', 'observability-ingest-pipeline-dedicated-' + (++poolDialogs));
+      await click('#poolNodes');
+      await type('#pnRG', 'MC_internal_platform_observability_ingest_rg_westeurope');
+      await type('#pnCluster', 'aks_internal_platform_observability_ingest_westeurope');
+    },
+    ready: `${visible('#pnTenant')} && ${visible('#pcMarkup')}`,
+  },
+  // A customer's billing, from its Billing view's Edit billing… (Task 20530).
+  'bill-edit-overlay': {
+    open: async () => {
+      await openTab('billing');
+      await waitFor(visible('#billRoot [data-act="pick"]'), 'the customer\'s row');
+      await click('#billRoot [data-act="pick"]');
+      await waitFor(visible('#billRoot [data-act="edit"]'), 'the Edit billing… button');
+      await click('#billRoot [data-act="edit"]');
+      await type('#beReason', F.taskTitle);
+    },
+    ready: `${visible('#beMarkup')} && ${hasContent('#beTitle', F.customerName)}`,
   },
   'forwarder-enroll-overlay': {
     // Submitted, so the dialog shows the one thing it is for: the command to

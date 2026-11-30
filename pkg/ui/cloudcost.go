@@ -177,6 +177,10 @@ func (s *Server) cloudCostPass(ctx context.Context, now time.Time) {
 		return
 	}
 	s.log().Info("cloudcost", 0, "synced the cloud's billed figures", fields)
+	if res.Lines+res.Reversed+res.Posted+res.Withdrawn > 0 {
+		// The Billing tab's estimated and billed figures (Task 20530).
+		s.billingChanged()
+	}
 }
 
 // cloudCostSyncDue reports whether provider's scope is due a sync at now: the

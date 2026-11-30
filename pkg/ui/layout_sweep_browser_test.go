@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/blechschmidt/cloop/internal/layoutsweep"
+	"github.com/blechschmidt/cloop/pkg/customer"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/movegit"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
@@ -53,6 +54,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/hubdoctor"
 	"github.com/blechschmidt/cloop/pkg/kb"
 	"github.com/blechschmidt/cloop/pkg/knowledge"
+	"github.com/blechschmidt/cloop/pkg/metering"
 	"github.com/blechschmidt/cloop/pkg/multiui"
 	"github.com/blechschmidt/cloop/pkg/pm"
 	"github.com/blechschmidt/cloop/pkg/projectmove"
@@ -124,6 +126,10 @@ type layoutFixture struct {
 	// ReaderProject is the project the Overview's Readers section names, as a
 	// reader of this one and as one it may read (Task 20503).
 	ReaderProject string `json:"readerProject"`
+	// CustomerName and NodeName are the customer the Billing tab lists and
+	// the dedicated node its Billing view names (Task 20530).
+	CustomerName string `json:"customerName"`
+	NodeName     string `json:"nodeName"`
 }
 
 // The fixture's long content. Unbroken on purpose: CSS offers a line break at
@@ -178,6 +184,10 @@ type sweepStrings struct {
 	// Source names a knowledge source (Task 20473) — at most 128 characters,
 	// as the hub takes one — and SyncError is what its last sync said.
 	Source, SyncError string
+	// CustomerName names the Billing tab's customer — at most 100 characters
+	// — and NodeName its dedicated node, as a controller reports it (Task
+	// 20530). Empty takes the layout sweep's.
+	CustomerName, NodeName string
 }
 
 var layoutSweepStrings = sweepStrings{
@@ -195,7 +205,8 @@ var layoutSweepStrings = sweepStrings{
 	// Lint finds "fast", and "and alert" starting a second behaviour.
 	DraftTitle: "When_the_ingest_pipeline_backs_up_the_hub_shall_shed_load_fast_and_alert_the_on_call_rotation_of_" +
 		layoutProject,
-	Source: "confluence_datacenter_runbooks_for_" + layoutProject,
+	Source:       "confluence_datacenter_runbooks_for_" + layoutProject,
+	CustomerName: layoutCustomerName, NodeName: layoutNodeName,
 	SyncError: layoutLong("list: GET", layoutURL, "answered 503 after 30s; the last page listed is in",
 		layoutRepoPath),
 }
@@ -410,6 +421,7 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 	fileLayoutRequest(t, primary, s)
 	seedLayoutPool(t, ts, s)
 	seedLayoutMove(t, primary, s)
+	seedLayoutBilling(t, srv, ts, primary, s)
 
 	return ts, srv, layoutFixture{
 		Project: s.Project, HiddenProject: s.HiddenProject, Goal: goal, Instructions: instructions,
@@ -420,7 +432,8 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 		Transcript: layoutLong("also cover the case where", s.Device, "drops off mid-dispatch, see",
 			s.URL), TranscriptMarker: s.Device,
 		PromptMarker: s.PromptMarker, ReplayOutput: s.ReplayOutput, DraftTitle: s.DraftTitle, Source: s.Source,
-		PoolName: layoutPool, ReaderProject: s.OtherProject,
+		PoolName: layoutPool, ReaderProject: s.OtherProject, CustomerName: orString(s.CustomerName, layoutCustomerName),
+		NodeName: orString(s.NodeName, layoutNodeName),
 		Assistant: []map[string]string{
 			{"role": "user", "content": layoutLong("what blocks", s.TaskTitle+"?")},
 			{"role": "assistant", "content": layoutLong("Nothing — it finished; the test is at", s.URL)},
@@ -539,6 +552,150 @@ func seedLayoutPool(t *testing.T, ts *httptest.Server, s sweepStrings) {
 		"storage": map[string]any{"claims": 3, "bound": 2, "pending": 1, "in_use": 2, "bytes_used": 12 << 30,
 			"bytes_capacity": 120 << 30}})
 	call(http.MethodPost, "/api/executor-pools/"+id+"/cordon", "", "", map[string]any{"reason": s.TaskTitle})
+}
+
+// The Billing tab's customer (Task 20530): long names, a dedicated node whose
+// name and Azure resource ID are long unbroken words, as AKS makes them.
+const (
+	layoutCustomerName = "Internal_Platform_Observability_Ingest_Pipeline_Business_Unit_EMEA_North"
+	layoutCustomerSlug = "internal-platform-observability-ingest-pipeline-emea-north"
+	layoutNodeName     = "aks-observabilityingestpipelinegpu-41975320-vmss00000a"
+	layoutNodeResource = "/subscriptions/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b/resourceGroups/MC_internal_platform_observability_" +
+		"ingest_rg_westeurope/providers/Microsoft.Compute/virtualMachineScaleSets/aks-observabilityingestpipelinegpu-41975320-vmss/" +
+		"virtualMachines/10"
+)
+
+// orString is s, or else when s is empty.
+func orString(s, orElse string) string {
+	if s == "" {
+		return orElse
+	}
+	return s
+}
+
+// seedHubRead is seedHub returning the answer's body.
+func seedHubRead(t *testing.T, ts *httptest.Server, method, path, body string) string {
+	t.Helper()
+	req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		t.Fatalf("%s %s = %d: %s", method, path, resp.StatusCode, raw)
+	}
+	return string(raw)
+}
+
+// seedLayoutBilling makes the customer the Billing tab lists, with a budget
+// past its first threshold, a pool of its own made in one request with a
+// dedicated node up and one gone, and a month of spend split every way: its
+// project's models and executor time, the node's estimated hours and the
+// cloud's bill in euros with a markup, and a billed resource nobody could be
+// given.
+func seedLayoutBilling(t *testing.T, srv *Server, ts *httptest.Server, primary string, s sweepStrings) {
+	t.Helper()
+	store, err := srv.OpenCustomerStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeName := orString(s.NodeName, layoutNodeName)
+	c, err := store.Create(customer.Customer{Slug: layoutCustomerSlug, Name: orString(s.CustomerName, layoutCustomerName),
+		BillingContact: "billing@example.com"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := map[string]any{}
+	if err := json.Unmarshal([]byte(seedHubRead(t, ts, http.MethodPost, "/api/executor-pools", jsonBody(t, map[string]any{
+		"name": "observability-ingest-dedicated-a100", "max_runners": 4, "customer": c.ID,
+	}))), &created); err != nil {
+		t.Fatal(err)
+	}
+	pool := created["pool"].(map[string]any)["id"].(string)
+	seedHub(t, ts, http.MethodPut, "/api/customers/"+c.ID+"/budget", jsonBody(t, map[string]any{
+		"caps": map[string]any{"total": 1000, "model": 400, "cloud": 250}, "mode": "hard_stop", "reason": s.TaskTitle}))
+	db, err := statedb.Open(state.DBPath(primary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now().UTC()
+	at := now.Add(-2 * time.Minute)
+	if month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC); at.Before(month) {
+		at = month
+	}
+	ev := func(id, kind, unit string, qty, price float64, source, project string) metering.Event {
+		return metering.Event{ID: metering.EventID("layout", id), CustomerID: c.ID, Project: project,
+			ExecutorID: "pool:" + pool, Kind: kind, Unit: unit, Quantity: qty, UnitPrice: price, Source: source, OccurredAt: at}
+	}
+	if _, err := metering.New(db, "layout").Record(
+		ev("model", metering.KindModelCostUSD, metering.UnitUSD, 262.5, 1, metering.SourceModelRelay, primary),
+		ev("runtime", metering.KindExecutorSeconds, metering.UnitSeconds, 36000, 2.5/3600, metering.SourceRunMeter, primary),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.RecordPoolNodes(statedb.PoolNodeReport{PoolID: pool, CredentialID: "layout", Complete: false, At: at,
+		Nodes: []statedb.PoolNodeRow{
+			{NodeUID: "uid-up", NodeName: nodeName, Provisioner: "aks", NodePool: "observabilityingest", VMSize: "Standard_ND96asr_v4",
+				Region: "westeurope", Zone: "westeurope-3", ResourceID: layoutNodeResource, CreatedAt: at.Add(-6 * time.Hour),
+				ReadyAt: at.Add(-5 * time.Hour)},
+			{NodeUID: "uid-gone", NodeName: nodeName + "-0b", Provisioner: "aks", NodePool: "observabilityingest",
+				VMSize: "Standard_ND96asr_v4", Region: "westeurope", ResourceID: layoutNodeResource + "1",
+				CreatedAt: at.Add(-9 * time.Hour), ReadyAt: at.Add(-8 * time.Hour), DeletedAt: at.Add(-7 * time.Hour)},
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	day := at.Truncate(24 * time.Hour)
+	est := ev("estimate", metering.KindCloudComputeEstimate, metering.UnitNodeHours, 6, 27.2, metering.SourceCloudEstimate, "")
+	if _, err := db.AdvanceCloudEstimate("azure", pool, "uid-up", func(statedb.CloudNodeState) (statedb.CloudNodeWrite, bool) {
+		return statedb.CloudNodeWrite{EstimatedTo: at, Estimates: []statedb.CloudEstimate{{EventID: est.ID, Provider: "azure",
+			PoolID: pool, NodeUID: "uid-up", NodeName: nodeName, CustomerID: c.ID, ResourceID: layoutNodeResource,
+			VMSize: "Standard_ND96asr_v4", Region: "westeurope", Day: day, From: at.Add(-6 * time.Hour), To: at, Hours: 6,
+			UnitPrice: 27.2, Priced: true, RecordedAt: at}}, Events: []statedb.UsageEvent{est.Row(at, "layout")}}, true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	actual := ev("actual", metering.KindCloudCostActual, "eur", 54.4, 1.08, metering.SourceCloudBilling, "")
+	markup := ev("markup", metering.KindCloudCostMarkup, "eur", 5.44, 1.08, metering.SourceCloudBilling, "")
+	orphan := metering.Event{ID: metering.EventID("layout", "orphan"), CustomerID: metering.OverheadBucket,
+		Kind: metering.KindCloudCostActual, Unit: "eur", Quantity: 3.2, UnitPrice: 1.08, Source: metering.SourceCloudBilling,
+		OccurredAt: at}
+	vmss := strings.TrimSuffix(layoutNodeResource, "/virtualMachines/10")
+	disk := strings.Replace(vmss, "virtualMachineScaleSets/aks-observabilityingestpipelinegpu-41975320-vmss",
+		"disks/pvc-0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b-observability-ingest-scratch", 1)
+	if _, err := db.ApplyCloudDay("azure", "/subscriptions/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b", day,
+		func(statedb.CloudDayState) (statedb.CloudDayWrite, bool) {
+			return statedb.CloudDayWrite{Day: statedb.CloudCostDay{SyncedAt: at, CoveredAt: at}, ReplaceLines: true,
+				Lines: []statedb.CloudCostLine{
+					{ResourceID: vmss, PoolTag: pool, Currency: "EUR", Cost: 54.4, CostUSD: 58.75, USDKnown: true,
+						CustomerID: c.ID, PoolID: pool, Attribution: "record", SyncedAt: at},
+					{ResourceID: disk, CustomerTag: s.Project, Currency: "EUR", Cost: 3.2, CostUSD: 3.46, USDKnown: true,
+						CustomerID: metering.OverheadBucket, Attribution: "customer_tag_unknown", SyncedAt: at},
+				},
+				Postings: []statedb.CloudPosting{
+					{CustomerID: c.ID, PoolID: pool, Currency: "eur", Kind: metering.KindCloudCostActual, Revision: 1,
+						Amount: 54.4, USDRate: 1.08, EventID: actual.ID, PostedAt: at},
+					{CustomerID: c.ID, PoolID: pool, Currency: "eur", Kind: metering.KindCloudCostMarkup, Revision: 1,
+						Amount: 5.44, USDRate: 1.08, MarkupPercent: 10, EventID: markup.ID, PostedAt: at},
+					{CustomerID: metering.OverheadBucket, Currency: "eur", Kind: metering.KindCloudCostActual, Revision: 1,
+						Amount: 3.2, USDRate: 1.08, EventID: orphan.ID, PostedAt: at},
+				},
+				Events: []statedb.UsageEvent{actual.Row(at, "layout"), markup.Row(at, "layout"), orphan.Row(at, "layout")}}, true
+		}); err != nil {
+		t.Fatal(err)
+	}
+	// The 50% alert of the model cap, as the budget watch records it.
+	if _, err := db.RecordCustomerBudgetAlert(statedb.CustomerBudgetAlertRow{
+		Key: c.ID + ":" + at.Format("2006-01") + ":provider:model:50@400", CustomerID: c.ID, Period: at.Format("2006-01"),
+		RecordedAt: at, RecordedBy: "layout"}, "layout-alert", "budget.threshold", "{}", nil); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // seedLayoutForwarder enrolls a device forwarder with a long name and binds it
@@ -700,7 +857,7 @@ func fileLayoutRequest(t *testing.T, dir string, s sweepStrings) {
 var layoutTabs = []string{
 	"overview", "tasks", "requirements", "knowledge", "queue", "kanban", "timeline", "kb", "deps", "risk-matrix", "analytics",
 	"chat", "assistant", "replay", "provider-calls",
-	"projects", "budget", "executors", "secrets", "audit", "quotas", "telemetry", "settings",
+	"projects", "budget", "executors", "secrets", "audit", "quotas", "telemetry", "billing", "settings",
 }
 
 // ── What the driver reports ──────────────────────────────────────────────────

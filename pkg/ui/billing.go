@@ -371,8 +371,13 @@ func (s *Server) billingPass(ctx context.Context, forced bool) {
 	if !due {
 		return
 	}
-	if _, err := s.billingPassOnce(ctx); err != nil && ctx.Err() == nil && !errors.Is(err, errBillingOff) {
+	res, err := s.billingPassOnce(ctx)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, errBillingOff) {
 		s.billingWarn("billing: " + err.Error())
+	}
+	if res.Planned+res.Sent+res.Retried+res.Unconfirmed > 0 {
+		// An invoice made, or an account linked or read (Task 20530).
+		s.billingChanged()
 	}
 }
 

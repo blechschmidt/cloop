@@ -313,6 +313,12 @@ var projectMoveViewSource string
 //go:embed readers_push.go
 var readersPushSource string
 
+// billingPushSource is pkg/ui/billing_push.go (Task 20530): the billing push
+// the Billing tab redraws a customer's month on.
+//
+//go:embed billing_push.go
+var billingPushSource string
+
 // allUISources concatenates every Go source the architectural tests need
 // to scan for WebSocket broadcast sites. Adding a new file with a
 // `wsMessage{Type: ...}` site should mean adding it both here and as a
@@ -345,7 +351,8 @@ func allUISources() string {
 		"\n" + requirementsAPISource +
 		"\n" + requirementsTraceSource +
 		"\n" + knowledgePushSource +
-		"\n" + readersPushSource
+		"\n" + readersPushSource +
+		"\n" + billingPushSource
 }
 
 // dashboardSource is the whole dashboard front end — the rendered index.html

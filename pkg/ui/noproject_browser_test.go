@@ -119,10 +119,19 @@ func runNoProjectDriver(t *testing.T, chrome, node, base string, cfg map[string]
 // navTabs returns the tabs of the served page in the order it draws them: the
 // header strip's, and the phone menu's (which has no Quotas entry), each split
 // into a project's and the hub's.
+// offeredByMe are the tabs a page shows only once /api/me names them for its
+// person: the Billing tab, to a hub administrator on a hub with customers or
+// single sign-on and to a customer's administrators (Task 20530). These
+// hubs have neither, so the tab is never on screen.
+var offeredByMe = map[string]bool{"billing": true}
+
 func navTabs(t *testing.T) (stripProject, stripGlobal, menuProject, menuGlobal []string) {
 	t.Helper()
 	nav := parseServedNav(t)
 	for _, c := range nav.desktop {
+		if offeredByMe[c.tab] {
+			continue
+		}
 		if c.projOnly {
 			stripProject = append(stripProject, c.tab)
 		} else {
@@ -130,6 +139,9 @@ func navTabs(t *testing.T) (stripProject, stripGlobal, menuProject, menuGlobal [
 		}
 	}
 	for _, c := range nav.mobile {
+		if offeredByMe[c.tab] {
+			continue
+		}
 		if c.projOnly {
 			menuProject = append(menuProject, c.tab)
 		} else {

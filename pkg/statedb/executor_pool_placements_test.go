@@ -141,6 +141,78 @@ func TestExecutorPoolCordonAndControllerRecords(t *testing.T) {
 	}
 }
 
+// TestCreateCustomerExecutorPoolIsTheCustomersFromTheStart: a pool made for a
+// customer is its owner's in the commit that makes it, with its credential
+// and the assignment's audit; a customer that does not exist, or is closed,
+// or an audit that fails, leaves no pool and no name taken (Task 20530).
+func TestCreateCustomerExecutorPoolIsTheCustomersFromTheStart(t *testing.T) {
+	db := openFresh(t)
+	if _, err := db.CreateCustomer(CustomerRow{ID: "cus_a", Slug: "acme"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateCustomer(CustomerRow{ID: "cus_c", Slug: "gone"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.SetCustomerStatus("cus_c", CustomerStatusClosed, "admin", "", time.Time{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	row := ExecutorPoolRow{ID: "pool-a", Name: "acme-gpu", MaxRunners: 2}
+	cred := &ExecutorPoolCredentialRow{ID: "cred-a", SecretHash: "h", CreatedBy: "admin"}
+	noPool := func(what string) {
+		t.Helper()
+		if _, err := db.GetExecutorPool("pool-a"); !errors.Is(err, ErrExecutorPoolNotFound) {
+			t.Fatalf("%s left its pool: %v", what, err)
+		}
+		if _, err := db.GetExecutorPoolCredential("cred-a"); err == nil {
+			t.Fatalf("%s left its credential", what)
+		}
+	}
+	if _, err := db.CreateCustomerExecutorPool(row, nil, cred, PoolOwner{CustomerID: "cus_nobody", By: "admin"}); !errors.Is(err, ErrCustomerNotFound) {
+		t.Fatalf("a customer that does not exist: %v", err)
+	}
+	noPool("a customer that does not exist")
+	if _, err := db.CreateCustomerExecutorPool(row, nil, cred, PoolOwner{CustomerID: "cus_c", By: "admin"}); !errors.Is(err, ErrCustomerClosed) {
+		t.Fatalf("a closed customer: %v", err)
+	}
+	noPool("a closed customer")
+	refused := errors.New("the audit trail is unavailable")
+	if _, err := db.CreateCustomerExecutorPool(row, nil, cred, PoolOwner{CustomerID: "cus_a", By: "admin",
+		Audit: func(CustomerChange) ([]*AuditEvent, error) { return nil, refused }}); !errors.Is(err, refused) {
+		t.Fatalf("an audit that fails: %v", err)
+	}
+	noPool("an audit that fails")
+
+	var audited []CustomerChange
+	a, err := db.CreateCustomerExecutorPool(row, []ExecutorAudienceEntry{{Kind: "group", Value: "ml", AddedBy: "admin"}}, cred,
+		PoolOwner{CustomerID: "cus_a", By: "admin", Audit: func(c CustomerChange) ([]*AuditEvent, error) {
+			audited = append(audited, c)
+			return nil, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Kind != CustomerResourcePool || a.ID != "pool-a" || a.CustomerID != "cus_a" || a.PrevCustomerID != "" || a.AssignedBy != "admin" {
+		t.Fatalf("the assignment: %+v", a)
+	}
+	if len(audited) != 1 || audited[0].Assignment == nil || audited[0].Assignment.CustomerID != "cus_a" {
+		t.Fatalf("the audit was given %+v", audited)
+	}
+	got, err := db.GetExecutorPool("pool-a")
+	if err != nil || got.CustomerID != "cus_a" {
+		t.Fatalf("the pool: %+v %v", got, err)
+	}
+	if c, err := db.GetExecutorPoolCredential("cred-a"); err != nil || c.PoolID != "pool-a" {
+		t.Fatalf("the credential: %+v %v", c, err)
+	}
+	if entries, err := db.ExecutorPoolAudience("pool-a"); err != nil || len(entries) != 1 {
+		t.Fatalf("the access list: %+v %v", entries, err)
+	}
+	if _, err := db.CreateCustomerExecutorPool(ExecutorPoolRow{ID: "pool-b", Name: "b", MaxRunners: 1}, nil, nil,
+		PoolOwner{By: "admin"}); err == nil {
+		t.Fatal("a customer's pool without the customer was made")
+	}
+}
+
 // TestCreateExecutorPoolWithIsAllOrNothing: a create whose credential cannot
 // be written leaves no pool behind — none open to everyone because its access
 // list was lost with it, and no name taken by a pool nobody can use.

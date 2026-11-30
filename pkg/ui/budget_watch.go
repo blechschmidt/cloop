@@ -82,6 +82,9 @@ func (s *Server) nudgeBudgetWatch() {
 	s.forgetCustomerHolds()
 	s.nudgeLocalBudgetWatch()
 	s.publishInvalidate(invalidateBudgets, nil)
+	// The Billing tab shows the budgets too (Task 20530); the bus notice
+	// above owes the other members' dashboards theirs.
+	s.oweBilling(nil)
 }
 
 func (s *Server) nudgeLocalBudgetWatch() {
@@ -227,6 +230,7 @@ func (s *Server) recordHoldTransition(db *statedb.DB, st customerbudget.Status, 
 	}
 	s.forgetCustomerHolds()
 	s.publishInvalidate(invalidateBudgets, map[string]string{"customer": st.CustomerID})
+	s.oweBilling([]string{st.CustomerID})
 	s.budgetPoolsChanged(st.CustomerID)
 	s.broadcastBudgetEvent("hold")
 	if next != nil {

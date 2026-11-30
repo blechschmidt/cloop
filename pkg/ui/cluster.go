@@ -710,6 +710,12 @@ func (s *Server) onBusInvalidate(ev hubcluster.Event) {
 		// what it cached, and its watch passes now if it leads.
 		s.forgetCustomerHolds()
 		s.nudgeLocalBudgetWatch()
+		// And what the Billing tab shows of it (Task 20530).
+		var p struct {
+			Customer string `json:"customer"`
+		}
+		_ = ev.Decode(&p)
+		s.oweBilling(uniqueStrings([]string{p.Customer}))
 	case invalidateRunMoved:
 		var p struct {
 			Project string `json:"project"`
@@ -725,6 +731,11 @@ func (s *Server) onBusInvalidate(ev hubcluster.Event) {
 		// An entry on a readers list changed on another member (Task
 		// 20503): this member pushes both projects' lists to its dashboards.
 		s.onBusReaders(ev)
+	case invalidateBilling:
+		// A customer's billing figures changed on another member, or by
+		// `cloop customer billing` (Task 20530): this member pushes them to
+		// the dashboards that may see them.
+		s.onBusBilling(ev)
 	case invalidateBinding:
 		var p bindingInvalidation
 		if err := ev.Decode(&p); err == nil {

@@ -73,7 +73,7 @@ const PROBE = SWEEP
 // The tabs, as index.html's tab strip names them: a project's, then the hub's.
 const PROJECT_TABS = ['overview', 'tasks', 'requirements', 'knowledge', 'queue', 'kanban', 'timeline', 'kb',
   'deps', 'risk-matrix', 'analytics', 'chat', 'assistant', 'replay', 'provider-calls'];
-const HUB_TABS = ['projects', 'budget', 'executors', 'secrets', 'audit', 'quotas', 'telemetry', 'settings'];
+const HUB_TABS = ['projects', 'budget', 'executors', 'secrets', 'audit', 'quotas', 'telemetry', 'billing', 'settings'];
 
 // What a tab shows when it has data: an expression over the page that is true
 // once the tab's own list, chart or card holds something recorded. check
@@ -112,6 +112,9 @@ const POPULATED = {
   // The demo's page itself never collects, so the tab's status line always
   // says collection is off; the recorded trail is in its rows.
   'telemetry': `${count('#telemetryBody tr')} > 0`,
+  // The demo hub keeps no customer accounts, so /api/me offers no Billing
+  // tab and the panel says whom it is for (Task 20530).
+  'billing': `${text('#tab-billing')}.length > 40 && !/Loading/.test(${text('#tab-billing')})`,
   'settings': `${text('#tab-settings')}.length > 400 && !/Loading…/.test(${text('#buildInfoBody')})`,
 };
 

@@ -93,7 +93,7 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-438 endpoints, by the permission each one requires:
+443 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
@@ -116,8 +116,8 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `session.admin` | 2 |
 | `task.mutate` | 43 |
 | `token.admin` | 6 |
-| `user.manage` | 49 |
-| `view.prefs` | 24 |
+| `user.manage` | 51 |
+| `view.prefs` | 27 |
 
 | Method | Path | Permission | Scope |
 |--------|------|------------|-------|
@@ -132,6 +132,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/billing` | `user.manage` | global |
 | GET | `/api/billing/journal` | `user.manage` | global |
 | POST | `/api/billing/journal/resolve` | `user.manage` | global |
+| GET | `/api/billing/overview` | `user.manage` | global |
 | PUT | `/api/billing/paypal` | `user.manage` | global |
 | DELETE | `/api/billing/paypal` | `user.manage` | global |
 | POST | `/api/billing/paypal/webhook` | `public` | global |
@@ -190,22 +191,26 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | POST | `/api/customers/assign` | `user.manage` | global |
 | GET | `/api/customers/{id}` | `view.prefs` | global |
 | PATCH | `/api/customers/{id}` | `user.manage` | global |
-| PUT | `/api/customers/{id}/billing` | `user.manage` | global |
+| PUT | `/api/customers/{id}/billing` | `user.manage` | customer |
 | GET | `/api/customers/{id}/billing/account` | `view.prefs` | customer |
-| POST | `/api/customers/{id}/billing/account` | `user.manage` | global |
-| DELETE | `/api/customers/{id}/billing/account` | `user.manage` | global |
+| POST | `/api/customers/{id}/billing/account` | `user.manage` | customer |
+| DELETE | `/api/customers/{id}/billing/account` | `user.manage` | customer |
 | POST | `/api/customers/{id}/billing/checkout` | `view.prefs` | customer |
+| GET | `/api/customers/{id}/billing/export` | `view.prefs` | customer |
 | GET | `/api/customers/{id}/billing/invoices` | `view.prefs` | customer |
 | POST | `/api/customers/{id}/billing/portal` | `view.prefs` | customer |
+| GET | `/api/customers/{id}/billing/summary` | `view.prefs` | customer |
+| GET | `/api/customers/{id}/billing/usage` | `view.prefs` | customer |
 | GET | `/api/customers/{id}/budget` | `view.prefs` | customer |
-| PUT | `/api/customers/{id}/budget` | `user.manage` | global |
-| DELETE | `/api/customers/{id}/budget` | `user.manage` | global |
+| PUT | `/api/customers/{id}/budget` | `user.manage` | customer |
+| DELETE | `/api/customers/{id}/budget` | `user.manage` | customer |
 | PUT | `/api/customers/{id}/budget/internal` | `view.prefs` | customer |
 | POST | `/api/customers/{id}/close` | `user.manage` | global |
-| POST | `/api/customers/{id}/credit` | `user.manage` | global |
+| POST | `/api/customers/{id}/credit` | `user.manage` | customer |
 | GET | `/api/customers/{id}/invitations` | `view.prefs` | customer |
 | POST | `/api/customers/{id}/invitations` | `view.prefs` | customer |
 | DELETE | `/api/customers/{id}/invitations/{inv}` | `view.prefs` | customer |
+| PUT | `/api/customers/{id}/markup` | `user.manage` | customer |
 | GET | `/api/customers/{id}/members` | `view.prefs` | customer |
 | POST | `/api/customers/{id}/members` | `view.prefs` | customer |
 | DELETE | `/api/customers/{id}/members` | `view.prefs` | customer |

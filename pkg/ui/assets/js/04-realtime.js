@@ -47,6 +47,7 @@ act('clearLiveLog', function() {
 let wsBackoff = 1000;
 let wsConn = null;      // active WebSocket
 let sseUsed = false;    // true when we fell back to SSE
+let streamOpens = 0;   // streams opened; past the first, a reconnect
 
 // ── Presence ─────────────────────────────────────────────────────────────────
 
@@ -338,6 +339,11 @@ function handleRealtimeMsg(type, data, scope) {
       // /api/me decides who sees the banner, so the push only says re-read.
       refreshPermissions();
       break;
+    case 'billing':
+      // A customer's billing figures, rendered for this socket's identity by
+      // the hub, or word they are withdrawn (Task 20530).
+      panelIf('billing', 'push', data);
+      break;
     case 'knowledge_source':
       // A knowledge source this socket may see moved, changed or went (Task
       // 20473), rendered for it by the hub.
@@ -430,6 +436,7 @@ function handleRealtimeMsg(type, data, scope) {
           api(pUrl('/api/state')).then(s => { try { render(s); } catch(_) {} }).catch(() => {});
         }
         if (isMultiProject) loadProjects();
+        if (activeTab === 'billing') panelIf('billing', 'open');
       } catch(_) {}
       break;
     case 'members_update':
@@ -523,9 +530,10 @@ function connectWS() {
     // socket belonged to, so a reconnect for a since-abandoned project must
     // still notice a redeploy.
     if (window.refreshBuildInfo) window.refreshBuildInfo();
-    // What a missed broadcast moved (Tasks 20427, 20434).
+    // What a missed broadcast moved (Tasks 20427, 20434, 20530).
     refreshApprovals();
     refreshHubHealth();
+    if (streamOpens++ && activeTab === 'billing') panelIf('billing', 'open');
     // A socket for a project the user has already navigated away from must not
     // hydrate the log panel: pUrl() would resolve against the *current*
     // selection, pulling the new project's log on the old project's event.
@@ -614,6 +622,7 @@ function connectSSE() {
     if (window.refreshBuildInfo) window.refreshBuildInfo();
     refreshApprovals();
     refreshHubHealth();
+    if (streamOpens++ && activeTab === 'billing') panelIf('billing', 'open');
     if (!_scopeAccepts(scope)) return;
     panelIf('readers', 'refresh');
     api(pUrl('/api/livelog')).then(d => {
@@ -630,7 +639,7 @@ function connectSSE() {
   };
   // Named SSE events carry the WebSocket message of the same type; 'log' is
   // step_output's older name.
-  for (const t of ['log', 'projects', 'run_state', 'suggest_status', 'resync', 'history_append', 'credential_ended', 'hub_health', 'requirements_update', 'requirements_coverage', 'knowledge_source', 'project_move', 'project_readers']) {
+  for (const t of ['log', 'projects', 'run_state', 'suggest_status', 'resync', 'history_append', 'credential_ended', 'hub_health', 'requirements_update', 'requirements_coverage', 'knowledge_source', 'project_move', 'project_readers', 'billing']) {
     evtSource.addEventListener(t, (e) => {
       try { handleRealtimeMsg(t === 'log' ? 'step_output' : t, JSON.parse(e.data), scope); } catch(_) {}
     });

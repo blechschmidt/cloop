@@ -45,6 +45,7 @@
 <meta name="cloop-audit-src" content="{{asset:audit.js}}">
 <meta name="cloop-quotas-src" content="{{asset:quotas.js}}">
 <meta name="cloop-telemetry-src" content="{{asset:telemetry.js}}">
+<meta name="cloop-billing-src" content="{{asset:billing.js}}">
 <meta name="cloop-timeline-src" content="{{asset:timeline.js}}">
 <meta name="cloop-approvals-src" content="{{asset:approvals.js}}">
 <meta name="cloop-attachments-src" content="{{asset:attachments.js}}">
@@ -173,6 +174,7 @@
         <button class="tab-btn global-tab" data-global-perm="secret.grant" data-perm-hide data-action="switchTab" data-arg="secrets" id="tbtn-secrets" title="Credentials an executor may hold: GitHub repos and PATs, kubeconfigs, and Internet egress — with TTL grants and live leases (global, maintainer and above)">Secrets</button>
         <button class="tab-btn global-tab" data-global-perm="audit.read" data-perm-hide data-action="switchTab" data-arg="audit" id="tbtn-audit" title="Tamper-evident compliance trail: who granted which credential to which executor, and when (global, admin only)">Audit</button>
         <button class="tab-btn global-tab" data-global-perm="user.manage" data-perm-hide data-action="switchTab" data-arg="quotas" id="tbtn-quotas" title="Per-identity caps on projects, concurrent runs, executors, sessions and daily spend — with live usage (global, admin only)">Quotas</button>
+        <button class="tab-btn global-tab" style="display:none" data-action="switchTab" data-arg="billing" id="tbtn-billing" title="What each customer spends: models, executor time and the cloud cost of its own nodes (global, for hub and customer administrators)">Billing</button>
         <button class="tab-btn global-tab" data-global-perm="audit.read" data-perm-hide data-action="switchTab" data-arg="telemetry" id="tbtn-telemetry" title="What the browser and display-glasses front ends actually did: gestures, view changes, requests and errors, as an ordered trail per page load (global, admin only)">Telemetry</button>
         <button class="tab-btn global-tab" data-action="switchTab" data-arg="settings"  id="tbtn-settings" title="Settings (global)">Settings</button>
       </div>
@@ -264,6 +266,7 @@
       <button class="m-tab-btn" data-action="switchTab" data-arg="executors" id="mtbtn-executors"><span class="m-tab-icon">&#127760;</span>Executors</button>
       <button class="m-tab-btn" data-global-perm="secret.grant" data-perm-hide data-action="switchTab" data-arg="secrets" id="mtbtn-secrets"><span class="m-tab-icon">&#128273;</span>Secrets</button>
       <button class="m-tab-btn" data-global-perm="audit.read" data-perm-hide data-action="switchTab" data-arg="audit" id="mtbtn-audit"><span class="m-tab-icon">&#128209;</span>Audit</button>
+      <button class="m-tab-btn" style="display:none" data-action="switchTab" data-arg="billing" id="mtbtn-billing"><span class="m-tab-icon">&#128179;</span>Billing</button>
       <button class="m-tab-btn" data-global-perm="audit.read" data-perm-hide data-action="switchTab" data-arg="telemetry" id="mtbtn-telemetry"><span class="m-tab-icon">&#128225;</span>Telemetry</button>
       <button class="m-tab-btn" data-action="switchTab" data-arg="settings"  id="mtbtn-settings"><span class="m-tab-icon">&#127760;</span>Settings</button>
     </nav>
@@ -779,6 +782,9 @@
 
     <!-- ════════════════════════════════════════════════════════ TELEMETRY -->
     <div id="tab-telemetry" class="tab-panel"></div>
+
+    <!-- ══════════════════════════════════════════════════════════ BILLING -->
+    <div id="tab-billing" class="tab-panel"></div>
 
     <!-- ══════════════════════════════════════════════════════════ SECRETS -->
     <div id="tab-secrets" class="tab-panel"></div>

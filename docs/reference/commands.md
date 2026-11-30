@@ -2179,6 +2179,41 @@ shows them, and `member remove` lets them go.
 | `--workdir` | all | Hub directory holding `.cloop/state.db` |
 | `--json` | `list`, `show`, `member list`, `member invitations`, `team list` | Machine-readable output |
 
+#### `cloop customer billing` and `cloop customer nodes`
+
+What the dashboard's Billing tab shows of a customer, and the billing changes a
+hub administrator makes there. `show`, `usage` and `nodes` read the hub's
+database the way the dashboard does. `connect` and `invoices` ask Stripe or
+PayPal with the hub's own credentials from its secret store, so run them on the
+hub host where `cloop secret` works. `markup` writes the hub's configuration and
+its audit row. It takes the same file lock the hub processes take when they save
+their settings, so neither write is lost.
+
+```bash
+cloop customer billing show acme                     # this month: spend, budget, billing, pools, alerts
+cloop customer billing usage acme --from 2026-11-01 --to 2026-11-30
+cloop customer billing usage acme --csv > acme.csv   # every day's ledger totals, as the dashboard exports them
+cloop customer billing connect acme --provider stripe
+cloop customer billing connect acme --provider paypal --provider-customer-id ACME-AP
+cloop customer billing invoices acme
+cloop customer billing markup acme 12.5 --reason "contract 2026"
+cloop customer nodes acme --all                       # its pools and their dedicated nodes, with Azure resource IDs
+```
+
+| Flag | Applies to | Description |
+|------|-----------|-------------|
+| `--from`, `--to` | `usage` | The period's first and last days, `2006-01-02`, in UTC. Default: this month so far. At most 93 days |
+| `--csv` | `usage` | Every day's ledger totals by project, executor and kind, as CSV |
+| `--provider` | `connect` | `stripe` or `paypal`. Default: the hub's `billing.provider` |
+| `--provider-customer-id` | `connect` | Link an account that exists instead of making one: a Stripe customer (`cus_…`) or the reference a PayPal invoice carries |
+| `--report-from` | `connect` | The first hour whose usage is reported, RFC 3339. Default: now |
+| `--limit` | `invoices` | How many invoices, 1 to 100. Default 24 |
+| `--reason` | `markup` | Required. Recorded in the audit trail |
+| `--all` | `nodes` | List the nodes that went this month as well as the ones up |
+| `--port` | all | The hub's port, whose `.cloop/config.ui-<port>.yaml` overlay applies |
+| `--workdir` | all | Hub directory holding `.cloop/state.db` |
+| `--json` | `show`, `usage`, `invoices`, `nodes` | Machine-readable output |
+
 
 ### `cloop usage`
 

@@ -41,6 +41,7 @@ function panelHelpers() {
     execAt: _execAt, execKind: _execKindLabel, execErr: _execDetailErrText,
     fleet: d => d ? panelIf('executors', 'fleetBar', fleetAutoUpdate = d) : fleetAutoUpdate, oidc: () => myOIDC,
     known: () => !!myGlobalPerms, tab: () => activeTab, unauthorized: handleUnauthorized, filesChip: fmtFilesChip,
+    billing: () => myBilling,
     pidx: () => noneOpen() ? null : _overviewIdx(),
     fw: {sum: _fwSum, form: _fwForm, read: _fwRead, refusal: _fwRefusal, meta: _fwMeta},
     quota: {label: _quotaLabel, labels: _quotaLabels, fmt: _quotaFmt, saturation: _quotaSaturation},
@@ -92,7 +93,7 @@ function mountPanel(fns, tab, html, dialogs) {
 // Timeline joined them in Task 20427, to pay for the approvals badge, and every
 // other tab but Overview, Tasks and Projects in Task 20456: a session that
 // never leaves those three fetches none of them.
-const DEFERRED_TABS = ['settings', 'budget', 'secrets', 'audit', 'quotas', 'telemetry', 'timeline', 'requirements',
+const DEFERRED_TABS = ['settings', 'budget', 'secrets', 'audit', 'quotas', 'telemetry', 'billing', 'timeline', 'requirements',
   'knowledge', 'queue', 'kanban', 'kb', 'deps', 'risk-matrix', 'analytics', 'chat', 'assistant', 'replay', 'provider-calls', 'executors'];
 function openDeferredTab(name) {
   const box = document.getElementById('tab-' + name);

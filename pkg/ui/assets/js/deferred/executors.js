@@ -738,48 +738,138 @@
     }
 
     // ── The dialog ──────────────────────────────────────────────────────────────
+    //
+    // Since Task 20530 the same dialog makes a pool for a customer — one that
+    // exists, or a new one made in the same go with its billing system, its
+    // budget and the markup on its cloud cost — and gives a pool nodes of its
+    // own: an AKS agent pool the controller keeps, or nodes an operator labels.
+    // The Billing tab opens it for a new customer (addPool({customer: 'new'})).
+    // A new customer's steps run one after another and each is shown as it
+    // ends; one that fails stops the rest, and pressing the button again goes
+    // on from there with what was already made.
 
     const _pv = id => (document.getElementById(id) || {}).value || '';
+    const _pe = id => document.getElementById(id);
+    let poolOpts = {}, poolRun = null, poolCustomersSeq = 0;
 
-    function addPool() {
+    function addPool(opts) {
+      poolOpts = opts && typeof opts === 'object' && !opts.target ? opts : {};
       poolCreated = false;
-      document.getElementById('poolForm').style.display = '';
-      document.getElementById('poolResult').style.display = 'none';
+      poolRun = null;
+      _pe('poolForm').style.display = '';
+      _pe('poolResult').style.display = 'none';
       _poolError('');
-      ['poolName', 'poolLabels', 'poolAudience', 'poolNamespace', 'poolStorageClass'].forEach(id => {
-        document.getElementById(id).value = '';
-      });
-      document.getElementById('poolMax').value = '4';
-      document.getElementById('poolSize').value = '20Gi';
-      document.getElementById('poolReclaim').selectedIndex = 0; // delete what the pool no longer needs
-      document.getElementById('poolPersist').checked = false;
+      ['poolName', 'poolLabels', 'poolAudience', 'poolNamespace', 'poolStorageClass', 'pcName', 'pcSlug', 'pcContact',
+        'pcProviderRef', 'pcTotal', 'pcModel', 'pcCompute', 'pcCloud', 'pcMarkup', 'pnVM', 'pnZones', 'pnSub', 'pnRG',
+        'pnCluster', 'pnClient', 'pnTenant'].forEach(id => { _pe(id).value = ''; });
+      ['pcSlug', 'pcName', 'pcContact'].forEach(id => { _pe(id).readOnly = false; });
+      _pe('pcSlug').dataset.typed = '';
+      _pe('poolMax').value = '4';
+      _pe('poolSize').value = '20Gi';
+      _pe('poolReclaim').selectedIndex = 0; // delete what the pool no longer needs
+      _pe('poolPersist').checked = false;
+      _pe('poolNodes').checked = false;
+      _pe('poolMake').checked = true;
+      _pe('pnMin').value = '0';
+      _pe('pnMax').value = '3';
+      _pe('pnPer').value = '1';
+      ['pcProvider', 'pcMode', 'pnProv', 'pnAuth'].forEach(id => { _pe(id).selectedIndex = 0; });
+      _poolSteps(null);
+      const forCustomer = poolOpts.customer === 'new';
+      _pe('poolTitle').textContent = forCustomer ? 'Add a customer' : 'Add a Kubernetes executor pool';
+      _pe('poolIntro').style.display = forCustomer ? 'none' : '';
+      _pe('poolCustomerIntro').style.display = forCustomer ? '' : 'none';
+      _pe('poolCustomerSection').style.display = 'none';
       poolPersist();
+      poolNodesToggle();
       poolNameInput();
-      window.openOverlay('pool-overlay', {dismiss: closePool, focus: document.getElementById('poolName')});
+      _poolCustomers(poolOpts.customer || '');
+      window.openOverlay('pool-overlay', {dismiss: closePool, focus: _pe(forCustomer ? 'poolCustomer' : 'poolName')});
     }
+
+    // _poolCustomers offers the customers a hub administrator may give the
+    // pool to, and the billing systems a new one may be billed through. For
+    // anybody else the section stays hidden: the hub refuses them a customer.
+    function _poolCustomers(pick) {
+      const seq = ++poolCustomersSeq;
+      const sel = _pe('poolCustomer');
+      if (pick === 'new') {
+        sel.innerHTML = '<option value="new">New customer…</option>';
+        _pe('poolCustomerSection').style.display = '';
+        poolCustomerPick();
+      }
+      Promise.all([api('/api/customers'), api('/api/billing').catch(() => null)]).then(([d, b]) => {
+        if (seq !== poolCustomersSeq || !d || d.error || !d.manage) return;
+        const list = (d.customers || []).filter(c => c.status !== 'closed');
+        sel.innerHTML = '<option value="">No customer: the hub’s own pool</option>' +
+          list.map(c => '<option value="' + esc(c.id) + '">' + esc(c.name || c.slug) + ' (' + esc(c.slug) + ')' +
+            (c.status === 'active' ? '' : ' · ' + esc(c.status)) + '</option>').join('') +
+          '<option value="new">New customer…</option>';
+        sel.value = pick && (pick === 'new' || list.some(c => c.id === pick)) ? pick : '';
+        const on = b && !b.error ? (b.enabled || []) : [];
+        const prov = _pe('pcProvider');
+        Array.from(prov.options).forEach(o => {
+          if (!o.value) return;
+          o.disabled = on.indexOf(o.value) < 0;
+          o.textContent = o.dataset.name + (o.disabled ? ' (not set up on this hub)' : '');
+        });
+        _pe('pcCurrency').textContent = ((b && b.currency) || 'USD').toUpperCase();
+        _pe('poolCustomerSection').style.display = '';
+        poolCustomerPick();
+      }).catch(() => {});
+    }
+
+    function poolCustomerPick() {
+      const v = _pv('poolCustomer');
+      _pe('poolNewCustomer').style.display = v === 'new' ? '' : 'none';
+      _pe('poolMakeRow').style.display = v === 'new' ? '' : 'none';
+      poolMakeToggle();
+    }
+
+    // A new customer may be made without a pool; a pool is the dialog's own.
+    function poolMakeToggle() {
+      const make = _pv('poolCustomer') !== 'new' || _pe('poolMake').checked;
+      _pe('poolFields').style.display = make ? '' : 'none';
+      const btn = _pe('poolSubmitBtn');
+      if (!poolRun) btn.textContent = _pv('poolCustomer') === 'new' ? (make ? 'Create customer and pool' : 'Create customer') : 'Create pool';
+    }
+
+    // The slug a new customer's name suggests, until one is typed.
+    function pcNameInput() {
+      const slug = _pe('pcSlug');
+      if (slug.dataset.typed) return;
+      slug.value = _pv('pcName').trim().toLowerCase().normalize('NFKD').replace(/[^a-z0-9.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 63);
+    }
+    function pcSlugInput() { _pe('pcSlug').dataset.typed = _pv('pcSlug') ? '1' : ''; }
 
     function closePool() {
       window.closeOverlay('pool-overlay');
       // The credential leaves the page with the dialog, wherever it was shown:
       // in the commands, or beside the reason there are none.
       ['poolCommand', 'poolUnavailable', 'poolNotice', 'poolPin', 'poolCreatedLine'].forEach(id => {
-        document.getElementById(id).textContent = '';
+        _pe(id).textContent = '';
       });
       if (poolCreated) loadPools();
+      poolRun = null;
     }
 
     function poolPersist() {
-      document.getElementById('poolPersistFields').style.display = document.getElementById('poolPersist').checked ? '' : 'none';
+      _pe('poolPersistFields').style.display = _pe('poolPersist').checked ? '' : 'none';
+    }
+
+    function poolNodesToggle() {
+      _pe('poolNodesFields').style.display = _pe('poolNodes').checked ? '' : 'none';
+      _pe('poolAKSFields').style.display = _pv('pnProv') === 'aks' ? '' : 'none';
     }
 
     // The namespace the install goes to unless another is typed: one per pool.
     function poolNameInput() {
       const n = _pv('poolName').trim().toLowerCase();
-      document.getElementById('poolNamespace').placeholder = n ? ('cloop-' + n).slice(0, 63).replace(/-+$/, '') : 'cloop-<name>';
+      _pe('poolNamespace').placeholder = n ? ('cloop-' + n).slice(0, 63).replace(/-+$/, '') : 'cloop-<name>';
     }
 
     function _poolError(msg) {
-      const el = document.getElementById('poolError');
+      const el = _pe('poolError');
       el.textContent = msg;
       el.style.display = msg ? '' : 'none';
     }
@@ -795,36 +885,181 @@
       return out;
     }
 
-    function submitPool() {
-      let labels = {}, audience = [];
-      try {
-        _poolList(_pv('poolLabels'), /^[^=\s]+=[^=]*$/, 'a label as key=value').forEach(x => {
-          const k = x.slice(0, x.indexOf('=')); labels[k] = x.slice(k.length + 1);
-        });
-        audience = _poolList(_pv('poolAudience'), /^(user|group|role):\S+$/i, 'user:<email>, group:<name> or role:<role>')
-          .map(x => ({kind: x.slice(0, x.indexOf(':')).toLowerCase(), value: x.slice(x.indexOf(':') + 1)}));
-      } catch (e) { _poolError(e.message); return; }
+    // _poolNum reads a number field: blank is none, anything else must be a
+    // number between lo and hi.
+    function _poolNum(id, what, lo, hi) {
+      const raw = _pv(id).trim();
+      if (raw === '') return null;
+      const v = Number(raw);
+      if (!isFinite(v) || v < lo || v > hi) throw new Error(what + ' must be a number between ' + lo + ' and ' + hi + '.');
+      return v;
+    }
+
+    // _poolBody is the pool's POST body, or throws why the form cannot make one.
+    function _poolBody(customer) {
+      const labels = {};
+      _poolList(_pv('poolLabels'), /^[^=\s]+=[^=]*$/, 'a label as key=value').forEach(x => {
+        const k = x.slice(0, x.indexOf('=')); labels[k] = x.slice(k.length + 1);
+      });
+      const audience = _poolList(_pv('poolAudience'), /^(user|group|role):\S+$/i, 'user:<email>, group:<name> or role:<role>')
+        .map(x => ({kind: x.slice(0, x.indexOf(':')).toLowerCase(), value: x.slice(x.indexOf(':') + 1)}));
       const max = parseInt(_pv('poolMax'), 10);
-      if (!(max >= 1 && max <= 1000)) { _poolError('Max runners must be between 1 and 1000.'); return; }
+      if (!(max >= 1 && max <= 1000)) throw new Error('Max runners must be between 1 and 1000.');
+      if (!_pv('poolName').trim()) throw new Error('The pool needs a name.');
       const body = {name: _pv('poolName').trim(), max_runners: max, labels, audience, credential: true,
         kubernetes: {namespace: _pv('poolNamespace').trim()}};
-      if (document.getElementById('poolPersist').checked) {
+      if (customer) body.customer = customer;
+      if (_pe('poolPersist').checked) {
         body.kubernetes.persistence = {enabled: true, size: _pv('poolSize').trim(),
           storage_class: _pv('poolStorageClass').trim(), reclaim_policy: _pv('poolReclaim')};
       }
-      _poolError('');
-      const btn = document.getElementById('poolSubmitBtn');
-      btn.disabled = true;
-      api('/api/executor-pools', body).then(d => {
-        btn.disabled = false;
-        if (!d || d.error || !d.pool) { _poolError((d && d.error) || 'The pool was not created.'); return; }
-        poolCreated = true;
-        _poolResult(d);
-        loadPools();
-      }).catch(err => {
-        btn.disabled = false;
-        _poolError(h.execErr(err) || 'The pool was not created.');
+      if (_pe('poolNodes').checked) {
+        const n = {provisioner: _pv('pnProv'), vm_size: _pv('pnVM').trim(), min_nodes: _poolNum('pnMin', 'Fewest nodes', 0, 1000) || 0,
+          max_nodes: _poolNum('pnMax', 'Most nodes', 1, 1000), runners_per_node: _poolNum('pnPer', 'Runners per node', 1, 250) || 1,
+          zones: _poolList(_pv('pnZones'), /^[A-Za-z0-9-]{1,32}$/, 'an availability zone such as 1')};
+        if (n.max_nodes === null) throw new Error('Most nodes is required.');
+        if (n.provisioner === 'aks') {
+          n.aks = {subscription_id: _pv('pnSub').trim(), resource_group: _pv('pnRG').trim(), cluster_name: _pv('pnCluster').trim()};
+          n.azure = {auth: _pv('pnAuth'), client_id: _pv('pnClient').trim(), tenant_id: _pv('pnTenant').trim()};
+        }
+        body.kubernetes.dedicated_nodes = n;
+      }
+      return body;
+    }
+
+    // _poolNewCustomer reads the new customer's half of the form.
+    function _poolNewCustomer() {
+      const slug = _pv('pcSlug').trim(), name = _pv('pcName').trim();
+      if (!slug) throw new Error('The customer needs a slug.');
+      const caps = {};
+      [['total', 'pcTotal'], ['model', 'pcModel'], ['compute', 'pcCompute'], ['cloud', 'pcCloud']].forEach(([scope, id]) => {
+        const v = _poolNum(id, 'The ' + scope + ' cap', 0, 1e12);
+        if (v !== null) caps[scope] = v;
       });
+      const markup = _poolNum('pcMarkup', 'The markup', 0, 1000);
+      return {slug, name: name || slug, contact: _pv('pcContact').trim(), provider: _pv('pcProvider'),
+        ref: _pv('pcProviderRef').trim(), caps, mode: _pv('pcMode'), markup: markup || 0};
+    }
+
+    // _poolSteps draws a new customer's steps and how each ended.
+    function _poolSteps(steps) {
+      const box = _pe('poolSteps');
+      if (!steps) { box.innerHTML = ''; box.style.display = 'none'; return; }
+      box.style.display = '';
+      const look = {done: ['✓', 'var(--green)', 'done'], failed: ['✗', 'var(--red)', 'failed'],
+        running: ['…', 'var(--text)', 'running']};
+      box.innerHTML = steps.map(st => {
+        const [mark, color, word] = look[st.state] || ['·', 'var(--muted)', 'to do'];
+        return '<li style="color:' + color + '" data-state="' + (st.state || 'todo') + '"><span aria-hidden="true">' + mark +
+          '</span> ' + esc(st.label) + '<span style="position:absolute;left:-9999px"> (' + word + ')</span>' +
+          (st.error ? ': ' + esc(st.error) : '') + '</li>';
+      }).join('');
+    }
+
+    // ok turns an error body into a rejection: api() resolves one.
+    const _ok = d => {
+      if (!d || d.error) throw new Error((d && (d.error.message || d.error)) || 'no answer');
+      return d;
+    };
+
+    function submitPool() {
+      const pick = _pv('poolCustomer');
+      if (pick !== 'new') {
+        let body;
+        try { body = _poolBody(pick); } catch (e) { _poolError(e.message); return; }
+        _poolError('');
+        const btn = _pe('poolSubmitBtn');
+        btn.disabled = true;
+        api('/api/executor-pools', body).then(d => {
+          btn.disabled = false;
+          if (!d || d.error || !d.pool) { _poolError((d && d.error) || 'The pool was not created.'); return; }
+          poolCreated = true;
+          _poolResult(d);
+          loadPools();
+        }).catch(err => {
+          btn.disabled = false;
+          _poolError(h.execErr(err) || 'The pool was not created.');
+        });
+        return;
+      }
+      _runCustomerSteps();
+    }
+
+    // _runCustomerSteps makes a new customer, its billing link, budget,
+    // markup and pool, in that order. The steps are read from the form each
+    // time the button is pressed, so a value fixed after a failure is the one
+    // sent; a step that is done is never sent again, and once the customer is
+    // made its slug and name are no longer offered for editing.
+    function _runCustomerSteps() {
+      let c, body = null;
+      const make = _pe('poolMake').checked;
+      try {
+        c = _poolNewCustomer();
+        if (make) body = _poolBody('pending');
+      } catch (e) { _poolError(e.message); return; }
+      if (!poolRun) poolRun = {done: {}, customer: '', pool: null};
+      const run = poolRun;
+      const base = () => '/api/customers/' + encodeURIComponent(run.customer);
+      const providerName = {stripe: 'Stripe', paypal: 'PayPal'}[c.provider] || c.provider;
+      const made = {slug: c.slug, name: c.name};
+      if (c.contact) made.billing_contact = c.contact;
+      const steps = [{key: 'customer', label: 'Create customer ' + c.slug, run: () => api('/api/customers', made)
+        .then(_ok).then(d => {
+        run.customer = (d.customer || d).id;
+        ['pcSlug', 'pcName', 'pcContact'].forEach(id => { _pe(id).readOnly = true; });
+      })}];
+      if (c.provider) {
+        steps.push({key: 'billing', label: 'Connect it to ' + providerName, run: () => api(base() + '/billing/account',
+          {provider: c.provider, provider_customer_id: c.ref}).then(_ok)});
+      }
+      if (Object.keys(c.caps).length) {
+        steps.push({key: 'budget', label: 'Set its monthly budget', run: () => apiMethod('PUT', base() + '/budget',
+          {caps: c.caps, mode: c.mode, reason: 'set as the customer was made'}).then(_ok)});
+      }
+      if (c.markup > 0) {
+        steps.push({key: 'markup', label: 'Set a ' + c.markup + '% markup on its cloud cost', run: () => apiMethod('PUT',
+          base() + '/markup', {percent: c.markup, reason: 'set as the customer was made'}).then(_ok)});
+      }
+      if (body) {
+        steps.push({key: 'pool', label: 'Create its executor pool ' + body.name, run: () => api('/api/executor-pools',
+          Object.assign({}, body, {customer: run.customer})).then(d => {
+          if (!d || d.error || !d.pool) _ok(d || {});
+          run.pool = d;
+        })});
+      }
+      steps.forEach(st => { if (run.done[st.key]) st.state = 'done'; });
+      _poolError('');
+      const btn = _pe('poolSubmitBtn');
+      btn.disabled = true;
+      let i = 0;
+      const next = () => {
+        if (poolRun !== run) return; // the dialog was closed
+        while (i < steps.length && run.done[steps[i].key]) i++;
+        if (i >= steps.length) {
+          btn.disabled = false;
+          if (run.pool) { poolCreated = true; _poolResult(run.pool); loadPools(); return; }
+          toast('Customer ' + c.slug + ' created', 'ok');
+          closePool();
+          return;
+        }
+        const st = steps[i];
+        st.state = 'running'; st.error = '';
+        _poolSteps(steps);
+        Promise.resolve().then(st.run).then(() => {
+          st.state = 'done';
+          run.done[st.key] = true;
+          next();
+        }, err => {
+          if (poolRun !== run) return;
+          st.state = 'failed';
+          st.error = h.execErr(err) || (err && err.message) || 'failed';
+          _poolSteps(steps);
+          btn.disabled = false;
+          btn.textContent = 'Retry from “' + st.label + '”';
+          _poolError(run.done.customer ? 'What is ticked was made. Fix what failed and press Retry to go on from there.' : '');
+        });
+      };
+      next();
     }
 
     function _poolResult(d) {
@@ -865,6 +1100,7 @@
     }
 
     return h.mount({open, render, loadPools, addPool, closePool, poolPersist, poolNameInput, submitPool, copyPoolCommand,
+      poolCustomerPick, poolMakeToggle, poolNodesToggle, pcNameInput, pcSlugInput,
       cordonPool, uncordonPool, revokePool, fleetBar: _renderAutoUpdateBar, detail: fwd('openExecutorDetail'), sandbox: fwd('openExecutorSandbox'), labels: fwd('openExecutorLabels'), virtual: fwd('openExecutorVirtual'), firewall: fwd('openExecutorFirewall'), limits: fwd('openExecutorLimits'), audience: fwd('openExecutorAudience'), upgrade: fwd('upgradeExecutor'), revoke: fwd('revokeExecutor'), cordon: fwd('cordonExecutor'), uncordon: fwd('uncordonExecutor'), drain: fwd('drainExecutor'), editFleet: () => h.panelAct('execadmin', 'editFleetAutoUpdate')}, 'executors', `
     <div class="section">
       <div class="section-title" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
@@ -949,12 +1185,87 @@
       <div id="pool-overlay" data-overlay="flex" data-dismiss="closePool" aria-labelledby="poolTitle" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;align-items:center;justify-content:center">
         <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;width:640px;max-width:95vw;max-height:90vh;overflow:auto">
           <h2 id="poolTitle" style="font-size:15px;font-weight:600;margin-bottom:6px">Add a Kubernetes executor pool</h2>
-          <p style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.5">
+          <p id="poolCustomerIntro" style="display:none;font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.5">
+            A customer is a tenant of this hub: its people see its projects and nothing of anybody else&#39;s. Here it
+            can be billed through Stripe or PayPal, given a monthly budget and a markup on the cloud cost of its own
+            nodes, and given an executor pool that runs its projects alone.
+          </p>
+          <p id="poolIntro" style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.5">
             This creates the pool and a credential for its controller, then shows the commands that install the
             controller on your cluster with this hub&#39;s address and the credential filled in. The controller dials
             <em>out</em> to this hub, so the cluster needs no inbound access.
           </p>
           <div id="poolForm">
+            <div id="poolCustomerSection" style="display:none">
+              <div class="form-group">
+                <label class="form-label" for="poolCustomer">Customer</label>
+                <select class="form-input form-select" id="poolCustomer" data-change="poolCustomerPick"></select>
+                <div class="form-hint">A customer&#39;s pool runs that customer&#39;s projects alone.</div>
+              </div>
+              <div id="poolNewCustomer" style="display:none">
+                <div class="form-row">
+                  <div class="form-group">
+                    <label class="form-label" for="pcName">Customer name</label>
+                    <input class="form-input" id="pcName" maxlength="200" autocomplete="off" placeholder="Acme Corp" data-input="pcNameInput">
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="pcSlug">Slug</label>
+                    <input class="form-input" id="pcSlug" maxlength="63" autocomplete="off" spellcheck="false" placeholder="acme" data-input="pcSlugInput">
+                    <div class="form-hint">Lowercase letters, digits, dots and dashes.</div>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="pcContact">Billing contact (optional)</label>
+                  <input class="form-input" id="pcContact" type="email" maxlength="254" autocomplete="off" placeholder="billing@acme.example">
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label class="form-label" for="pcProvider">Bill it through</label>
+                    <select class="form-input form-select" id="pcProvider">
+                      <option value="">No billing system</option>
+                      <option value="stripe" data-name="Stripe">Stripe</option>
+                      <option value="paypal" data-name="PayPal">PayPal</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="pcProviderRef">Existing account (optional)</label>
+                    <input class="form-input" id="pcProviderRef" maxlength="255" autocomplete="off" spellcheck="false" placeholder="cus_… or an invoice reference">
+                    <div class="form-hint">Empty makes a new one there.</div>
+                  </div>
+                </div>
+                <fieldset style="border:1px solid var(--border);border-radius:var(--radius);padding:6px 12px 0;margin:0 0 12px;min-width:0">
+                  <legend style="font-size:12px;color:var(--muted);padding:0 4px">Monthly budget in <span id="pcCurrency">USD</span> (optional)</legend>
+                  <div class="form-row">
+                    <div class="form-group"><label class="form-label" for="pcTotal">Total</label><input class="form-input" id="pcTotal" type="number" min="0" step="any" inputmode="decimal"></div>
+                    <div class="form-group"><label class="form-label" for="pcModel">Models</label><input class="form-input" id="pcModel" type="number" min="0" step="any" inputmode="decimal"></div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group"><label class="form-label" for="pcCompute">Executor time</label><input class="form-input" id="pcCompute" type="number" min="0" step="any" inputmode="decimal"></div>
+                    <div class="form-group"><label class="form-label" for="pcCloud">Cloud</label><input class="form-input" id="pcCloud" type="number" min="0" step="any" inputmode="decimal"></div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label class="form-label" for="pcMode">At a cap</label>
+                      <select class="form-input form-select" id="pcMode">
+                        <option value="hard_stop">Stop its runs</option>
+                        <option value="allow_overage">Only alert</option>
+                      </select>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="pcMarkup">Markup on its cloud cost (%)</label>
+                      <input class="form-input" id="pcMarkup" type="number" min="0" max="1000" step="any" inputmode="decimal" placeholder="0">
+                    </div>
+                  </div>
+                </fieldset>
+              </div>
+              <div class="form-group" id="poolMakeRow" style="display:none">
+                <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer">
+                  <input type="checkbox" id="poolMake" checked data-change="poolMakeToggle" style="margin-top:3px">
+                  <span>Also add an executor pool for it</span>
+                </label>
+              </div>
+            </div>
+            <div id="poolFields">
             <div class="form-row">
               <div class="form-group">
                 <label class="form-label" for="poolName">Name</label>
@@ -1008,6 +1319,59 @@
                 </select>
               </div>
             </div>
+            <div class="form-group">
+              <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer">
+                <input type="checkbox" id="poolNodes" data-change="poolNodesToggle" style="margin-top:3px">
+                <span>Give the pool nodes of its own
+                  <span class="form-hint" style="display:block">Labelled and tainted for this pool alone: no other pool&#39;s runner lands there.</span></span>
+              </label>
+            </div>
+            <div id="poolNodesFields" style="display:none">
+              <div class="form-row">
+                <div class="form-group">
+                  <label class="form-label" for="pnProv">Nodes from</label>
+                  <select class="form-input form-select" id="pnProv" data-change="poolNodesToggle">
+                    <option value="aks">An AKS agent pool the controller keeps</option>
+                    <option value="static">Nodes I label and taint myself</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="pnVM">VM size</label>
+                  <input class="form-input" id="pnVM" maxlength="64" spellcheck="false" placeholder="Standard_D4s_v5">
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-group"><label class="form-label" for="pnMin">Fewest nodes</label><input class="form-input" id="pnMin" type="number" min="0" max="1000" value="0"></div>
+                <div class="form-group"><label class="form-label" for="pnMax">Most nodes</label><input class="form-input" id="pnMax" type="number" min="1" max="1000" value="3"></div>
+              </div>
+              <div class="form-row">
+                <div class="form-group"><label class="form-label" for="pnPer">Runners per node</label><input class="form-input" id="pnPer" type="number" min="1" max="250" value="1"></div>
+                <div class="form-group"><label class="form-label" for="pnZones">Zones (optional)</label><input class="form-input" id="pnZones" spellcheck="false" placeholder="1, 2, 3"></div>
+              </div>
+              <div id="poolAKSFields">
+                <div class="form-row">
+                  <div class="form-group"><label class="form-label" for="pnSub">Subscription ID</label><input class="form-input" id="pnSub" spellcheck="false" autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000"></div>
+                  <div class="form-group"><label class="form-label" for="pnRG">Resource group</label><input class="form-input" id="pnRG" spellcheck="false" autocomplete="off"></div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group"><label class="form-label" for="pnCluster">AKS cluster</label><input class="form-input" id="pnCluster" spellcheck="false" autocomplete="off"></div>
+                  <div class="form-group">
+                    <label class="form-label" for="pnAuth">Signs in to Azure with</label>
+                    <select class="form-input form-select" id="pnAuth">
+                      <option value="workload-identity">Workload identity</option>
+                      <option value="managed-identity">A managed identity</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group"><label class="form-label" for="pnClient">Identity&#39;s client ID</label><input class="form-input" id="pnClient" spellcheck="false" autocomplete="off"></div>
+                  <div class="form-group"><label class="form-label" for="pnTenant">Tenant (optional)</label><input class="form-input" id="pnTenant" spellcheck="false" autocomplete="off"></div>
+                </div>
+                <div class="form-hint" style="margin-bottom:10px">No secret is stored: the controller signs in as the identity, which needs Contributor on the cluster&#39;s agent pools.</div>
+              </div>
+            </div>
+            </div>
+            <ol id="poolSteps" aria-live="polite" style="display:none;margin:0 0 10px 20px;font-size:12.5px;line-height:1.7;overflow-wrap:anywhere"></ol>
             <div id="poolError" role="alert" style="font-size:12px;color:var(--red);margin-bottom:8px;display:none"></div>
             <div class="modal-footer">
               <button class="btn" data-act="closePool">Cancel</button>

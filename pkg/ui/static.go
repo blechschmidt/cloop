@@ -165,6 +165,10 @@ var deferredScripts = []struct{ token, path string }{
 	{"audit.js", "assets/js/deferred/audit.js"},
 	{"quotas.js", "assets/js/deferred/quotas.js"},
 	{"telemetry.js", "assets/js/deferred/telemetry.js"},
+	// The Billing tab (Task 20530): a hub administrator's Customers view and a
+	// customer administrator's own Billing view, with the dialog that makes a
+	// customer, its billing, budget and dedicated pool in one go.
+	{"billing.js", "assets/js/deferred/billing.js"},
 	// The Timeline tab (Task 20427): deferred to pay for the approvals badge
 	// first paint now carries.
 	{"timeline.js", "assets/js/deferred/timeline.js"},

@@ -69,7 +69,20 @@ var demoNeedsNoFixture = map[string]string{
 	"/api/customers/{id}/invitations": noCustomerAccounts,
 	"/api/customers/{id}/budget": "one customer's budget, credit and billing standing; the demo hub keeps no " +
 		"customer accounts (hub/customers.json lists none), so nothing asks",
+	"/api/billing/overview":                noCustomerBilling,
+	"/api/customers/{id}/billing/usage":    noCustomerBilling,
+	"/api/customers/{id}/billing/export":   noCustomerBilling,
+	"/api/customers/{id}/billing/invoices": noCustomerBilling,
+	"/api/customers/{id}/billing/account":  noCustomerBilling,
+	"/api/billing": "the hub's billing systems, read by the pool dialog to say which a new customer may be billed " +
+		"through; the demo hub keeps no customer accounts and bills through none, and the walk opens no pool dialog",
 }
+
+// noCustomerBilling is why the demo answers none of the Billing tab's reads
+// (Task 20530): the demo hub keeps no customer accounts, so /api/me offers no
+// Billing tab, and its panel, opened by the walk all the same, asks nothing.
+const noCustomerBilling = "the Billing tab's figures; the demo hub keeps no customer accounts " +
+	"(hub/customers.json lists none), so /api/me offers no Billing tab and nothing asks"
 
 // noCustomerAccounts is why the demo answers no one customer's reads: they are
 // Settings' Customer section, and the demo hub keeps no customer accounts —

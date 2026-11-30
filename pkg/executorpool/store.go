@@ -95,24 +95,39 @@ type Created struct {
 // exists with all of them or nothing does — never a pool open to everyone
 // because its list failed to write, nor a name taken by one nobody can use.
 func (s *Store) CreateWith(spec Spec, actor string, audience []AudienceEntry, mint bool) (Created, error) {
+	out, _, err := s.create(spec, actor, audience, mint, nil)
+	return out, err
+}
+
+// CreateFor is CreateWith for a pool made for a customer (Task 20530): the
+// pool is the customer's from the transaction that makes it, with its access
+// list and credential, and audit returns the assignment's audit events for
+// the same commit. A customer that does not exist or is closed leaves no
+// pool and no name taken.
+func (s *Store) CreateFor(spec Spec, actor string, audience []AudienceEntry, mint bool, customerID string, audit statedb.CustomerAudit) (Created, statedb.CustomerAssignment, error) {
+	return s.create(spec, actor, audience, mint, &statedb.PoolOwner{CustomerID: customerID, By: actor, Audit: audit})
+}
+
+func (s *Store) create(spec Spec, actor string, audience []AudienceEntry, mint bool, owner *statedb.PoolOwner) (Created, statedb.CustomerAssignment, error) {
+	var assigned statedb.CustomerAssignment
 	spec = spec.Normalize()
 	if err := spec.Validate(); err != nil {
-		return Created{}, err
+		return Created{}, assigned, err
 	}
 	entries := make([]statedb.ExecutorAudienceEntry, 0, len(audience))
 	for _, a := range audience {
 		kind, value := strings.ToLower(strings.TrimSpace(a.Kind)), strings.TrimSpace(a.Value)
 		if kind != "user" && kind != "group" && kind != "role" {
-			return Created{}, fmt.Errorf("%w: the principal kind %q is not user, group or role", ErrInvalidSpec, a.Kind)
+			return Created{}, assigned, fmt.Errorf("%w: the principal kind %q is not user, group or role", ErrInvalidSpec, a.Kind)
 		}
 		if value == "" || len(value) > 320 || strings.ContainsAny(value, "\n\r\t") {
-			return Created{}, fmt.Errorf("%w: %q names no principal", ErrInvalidSpec, a.Kind+":"+a.Value)
+			return Created{}, assigned, fmt.Errorf("%w: %q names no principal", ErrInvalidSpec, a.Kind+":"+a.Value)
 		}
 		entries = append(entries, statedb.ExecutorAudienceEntry{Kind: kind, Value: value, AddedBy: actor})
 	}
 	id, err := newPoolID()
 	if err != nil {
-		return Created{}, err
+		return Created{}, assigned, err
 	}
 	now := s.now().UTC()
 	p := Pool{ID: id, Name: spec.Name, Labels: spec.Labels, Capabilities: spec.Capabilities,
@@ -120,21 +135,29 @@ func (s *Store) CreateWith(spec Spec, actor string, audience []AudienceEntry, mi
 		CreatedAt: now, CreatedBy: actor, UpdatedAt: now, UpdatedBy: actor}
 	row, err := toRow(p)
 	if err != nil {
-		return Created{}, err
+		return Created{}, assigned, err
 	}
 	out := Created{Pool: p}
 	var credRow *statedb.ExecutorPoolCredentialRow
 	if mint {
 		token, cid, hash, err := newCredential()
 		if err != nil {
-			return Created{}, err
+			return Created{}, assigned, err
 		}
 		credRow = &statedb.ExecutorPoolCredentialRow{ID: cid, PoolID: id, SecretHash: hash, CreatedAt: now, CreatedBy: actor}
 		c := credentialFrom(*credRow)
 		out.Token, out.Credential = token, &c
 	}
-	if err := s.db.CreateExecutorPoolWith(row, entries, credRow); err != nil {
-		return Created{}, err
+	if owner == nil {
+		if err := s.db.CreateExecutorPoolWith(row, entries, credRow); err != nil {
+			return Created{}, assigned, err
+		}
+	} else {
+		a, err := s.db.CreateCustomerExecutorPool(row, entries, credRow, *owner)
+		if err != nil {
+			return Created{}, assigned, err
+		}
+		assigned, out.Pool.CustomerID = a, a.CustomerID
 	}
 	s.audit(auditaction.ActionExecutorPoolCreate, p.ID, actor, specPayload(p.Spec()))
 	for _, e := range entries {
@@ -144,7 +167,7 @@ func (s *Store) CreateWith(spec Spec, actor string, audience []AudienceEntry, mi
 	if out.Credential != nil {
 		s.audit(auditaction.ActionExecutorPoolCredentialMint, p.ID, actor, map[string]any{"credential_id": out.Credential.ID})
 	}
-	return out, nil
+	return out, assigned, nil
 }
 
 func specPayload(sp Spec) map[string]any {

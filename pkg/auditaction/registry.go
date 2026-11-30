@@ -3388,6 +3388,18 @@ var registry = []Entry{
 			"from a recent sign-in, or the operator's CLI writes this half.",
 	},
 	{
+		Action:    ActionCustomerMarkupSet,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator sets the markup charged on a customer's cloud cost, from the Billing tab or `cloop customer billing markup`, or removes it.",
+		Payload:   []string{"customer", "slug", "percent", "previous", "keys", "via", "reason", "os_user"},
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`percent` is the markup in per cent, 0 for none, and `previous` what the customer was charged before. " +
+			"The markup lives in the hub's configuration (cloud_cost.markup_percent); `keys` are the entries naming the " +
+			"customer that the write set, by ID or slug. The cloud's next sync charges it on the days it bills from then.",
+	},
+	{
 		Action:    ActionCustomerBudgetInternalSet,
 		Home:      HomeControlPlane,
 		Entity:    "customer",

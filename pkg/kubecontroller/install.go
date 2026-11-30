@@ -62,6 +62,130 @@ type InstallPlan struct {
 	Customer string
 	// Persistence, when set, gives runners volumes that outlive them.
 	Persistence *InstallPersistence
+	// Nodes, when set, gives the pool nodes of its own (Task 20530): the
+	// ExecutorPool's spec.dedicatedNodes, and the node provisioner the
+	// controller is started with to keep them.
+	Nodes *InstallNodes
+}
+
+// InstallNodes is the dedicated nodes a plan asks for: an AKS agent pool the
+// controller creates, scales and deletes, or nodes an operator labelled and
+// tainted for the pool.
+type InstallNodes struct {
+	// Provisioner is ProvisionerAKS or ProvisionerStatic.
+	Provisioner string
+	// VMSize, MinNodes, MaxNodes, RunnersPerNode, ScaleDownDelay and Zones
+	// are the ExecutorPool's spec.dedicatedNodes.
+	VMSize         string
+	MinNodes       int
+	MaxNodes       int
+	RunnersPerNode int
+	ScaleDownDelay string
+	Zones          []string
+	// AKS names the managed cluster the aks provisioner creates the agent
+	// pools in, and Azure how the controller signs in to Azure Resource
+	// Manager — never with a stored secret. Both are for ProvisionerAKS only.
+	AKS   InstallAKS
+	Azure InstallAzure
+}
+
+// InstallAKS names an AKS cluster.
+type InstallAKS struct {
+	SubscriptionID string
+	ResourceGroup  string
+	ClusterName    string
+}
+
+// InstallAzure is how the controller authenticates to Azure Resource
+// Manager: AzureAuthWorkloadIdentity or AzureAuthManagedIdentity, with the
+// identity's client ID and, for workload identity, its tenant.
+type InstallAzure struct {
+	Auth     string
+	ClientID string
+	TenantID string
+}
+
+var (
+	azureGUID     = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	azureName     = regexp.MustCompile(`^[\w().-]{0,89}[\w()-]$`)
+	aksName       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
+	installTenant = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
+)
+
+// spec is the ExecutorPool's spec.dedicatedNodes the plan renders.
+func (n *InstallNodes) spec() *DedicatedNodes {
+	if n == nil {
+		return nil
+	}
+	return &DedicatedNodes{VMSize: n.VMSize, MinNodes: n.MinNodes, MaxNodes: n.MaxNodes,
+		RunnersPerNode: n.RunnersPerNode, ScaleDownDelay: n.ScaleDownDelay, Zones: append([]string(nil), n.Zones...)}
+}
+
+// Validate reports why the nodes cannot be installed as asked, nil when they
+// can: the dedicatedNodes the ExecutorPool would carry and the provisioner the
+// controller would be started with. InstallPlan.Validate checks the same with
+// the rest of the plan; this is for a caller that cannot install the plan at
+// all yet — a hub reached over plain HTTP — and still wants a wrong node
+// count refused before anything is made. Call it on a normalized plan's.
+func (n *InstallNodes) Validate() error {
+	if n == nil {
+		return nil
+	}
+	problems := n.problems()
+	var v validator
+	n.spec().normalized().validate(&v)
+	problems = append(problems, v.sorted()...)
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// problems are why the controller could not be started with the provisioner
+// the plan names: what `cloop executor controller` itself refuses.
+func (n *InstallNodes) problems() []string {
+	if n == nil {
+		return nil
+	}
+	var out []string
+	switch n.Provisioner {
+	case ProvisionerStatic:
+		if n.AKS != (InstallAKS{}) || n.Azure != (InstallAzure{}) {
+			out = append(out, "the AKS cluster and the Azure sign-in are for the aks node provisioner, not static")
+		}
+	case ProvisionerAKS:
+		if n.VMSize == "" {
+			out = append(out, "an AKS agent pool needs a VM size, such as Standard_D4s_v5")
+		}
+		if !azureGUID.MatchString(n.AKS.SubscriptionID) {
+			out = append(out, fmt.Sprintf("AKS subscription %q is not a subscription ID", n.AKS.SubscriptionID))
+		}
+		if !azureName.MatchString(n.AKS.ResourceGroup) {
+			out = append(out, fmt.Sprintf("AKS resource group %q is not a resource group name", n.AKS.ResourceGroup))
+		}
+		if !aksName.MatchString(n.AKS.ClusterName) {
+			out = append(out, fmt.Sprintf("AKS cluster %q is not a cluster name", n.AKS.ClusterName))
+		}
+		switch n.Azure.Auth {
+		case AzureAuthWorkloadIdentity, AzureAuthManagedIdentity:
+		default:
+			out = append(out, fmt.Sprintf("Azure sign-in %q is not %s or %s", n.Azure.Auth,
+				AzureAuthWorkloadIdentity, AzureAuthManagedIdentity))
+		}
+		if n.Azure.ClientID != "" && !azureGUID.MatchString(n.Azure.ClientID) {
+			out = append(out, fmt.Sprintf("Azure client ID %q is not a client ID", n.Azure.ClientID))
+		}
+		if n.Azure.Auth == AzureAuthManagedIdentity && n.Azure.ClientID == "" {
+			out = append(out, "a managed identity is named by its client ID")
+		}
+		if n.Azure.TenantID != "" && !azureGUID.MatchString(n.Azure.TenantID) && !installTenant.MatchString(n.Azure.TenantID) {
+			out = append(out, fmt.Sprintf("Azure tenant %q is not a tenant ID or domain", n.Azure.TenantID))
+		}
+	default:
+		out = append(out, fmt.Sprintf("node provisioner %q is not %s or %s", n.Provisioner, ProvisionerAKS,
+			ProvisionerStatic))
+	}
+	return out
 }
 
 // InstallPersistence is the runner volumes a plan asks for.
@@ -157,6 +281,20 @@ func (p InstallPlan) Normalize() InstallPlan {
 		}
 		p.Persistence = &v
 	}
+	if p.Nodes != nil {
+		n := *p.Nodes
+		n.Provisioner = strings.ToLower(strings.TrimSpace(n.Provisioner))
+		n.AKS = InstallAKS{SubscriptionID: strings.TrimSpace(n.AKS.SubscriptionID),
+			ResourceGroup: strings.TrimSpace(n.AKS.ResourceGroup), ClusterName: strings.TrimSpace(n.AKS.ClusterName)}
+		n.Azure = InstallAzure{Auth: strings.ToLower(strings.TrimSpace(n.Azure.Auth)),
+			ClientID: strings.TrimSpace(n.Azure.ClientID), TenantID: strings.TrimSpace(n.Azure.TenantID)}
+		if n.Provisioner == ProvisionerAKS && n.Azure.Auth == "" {
+			n.Azure.Auth = AzureAuthWorkloadIdentity
+		}
+		d := n.spec().normalized()
+		n.VMSize, n.RunnersPerNode, n.ScaleDownDelay, n.Zones = d.VMSize, d.RunnersPerNode, d.ScaleDownDelay, d.Zones
+		p.Nodes = &n
+	}
 	return p
 }
 
@@ -170,6 +308,7 @@ func (p InstallPlan) Pool() ExecutorPoolSpec {
 		spec.Persistence = &Persistence{Enabled: true, StorageClassName: v.StorageClass, Size: Quantity(v.Size),
 			ReclaimPolicy: v.ReclaimPolicy}
 	}
+	spec.DedicatedNodes = p.Nodes.spec()
 	return spec.Normalize()
 }
 
@@ -197,6 +336,7 @@ func (p InstallPlan) Validate() error {
 	if v := p.Persistence; v != nil && v.ReclaimPolicy != ReclaimDelete && v.ReclaimPolicy != ReclaimRetain {
 		problems = append(problems, fmt.Sprintf("persistence reclaim policy %q is not Delete or Retain", v.ReclaimPolicy))
 	}
+	problems = append(problems, p.Nodes.problems()...)
 	problems = append(problems, p.Pool().Validate()...)
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
@@ -232,6 +372,31 @@ func (p InstallPlan) HelmArgs() []string {
 		}
 		if v.ReclaimPolicy != "" && v.ReclaimPolicy != ReclaimDelete {
 			str("pool.persistence.reclaimPolicy", v.ReclaimPolicy)
+		}
+	}
+	if n := p.Nodes; n != nil {
+		str("dedicatedNodes.provisioner", n.Provisioner)
+		if n.Provisioner == ProvisionerAKS {
+			str("dedicatedNodes.aks.subscriptionId", n.AKS.SubscriptionID)
+			str("dedicatedNodes.aks.resourceGroup", n.AKS.ResourceGroup)
+			str("dedicatedNodes.aks.clusterName", n.AKS.ClusterName)
+			str("dedicatedNodes.azure.auth", n.Azure.Auth)
+			if n.Azure.ClientID != "" {
+				str("dedicatedNodes.azure.clientId", n.Azure.ClientID)
+			}
+			if n.Azure.TenantID != "" {
+				str("dedicatedNodes.azure.tenantId", n.Azure.TenantID)
+			}
+		}
+		if n.VMSize != "" {
+			str("pool.dedicatedNodes.vmSize", n.VMSize)
+		}
+		num("pool.dedicatedNodes.minNodes", n.MinNodes)
+		num("pool.dedicatedNodes.maxNodes", n.MaxNodes)
+		num("pool.dedicatedNodes.runnersPerNode", n.RunnersPerNode)
+		str("pool.dedicatedNodes.scaleDownDelay", n.ScaleDownDelay)
+		for i, z := range n.Zones {
+			str(fmt.Sprintf("pool.dedicatedNodes.zones[%d]", i), z)
 		}
 	}
 	if p.ImageTag != "" {

@@ -403,6 +403,42 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **A Billing tab: what each customer spends, for the hub's administrators
+  and for each customer's own.** Spend, budgets, billing accounts and the
+  cloud's bill for dedicated nodes were only in the CLI, the API and the
+  usage ledger. The dashboard now has a Billing tab, loaded when it is first
+  opened; its buttons are paid for by moving the Kanban board's own styles into
+  that tab's script, so first paint shrinks by 228 bytes. A hub
+  administrator sees every customer's month so far, split into models, the
+  hub's own executor time and the cloud cost of its dedicated nodes as the hub
+  estimated it and as the cloud billed it, with its budget's most-used cap,
+  how it is billed, its pools and their live nodes, and the cloud cost no
+  customer could be given with the Azure resources behind it. A customer's
+  administrators see only their own customer: spend per day over a period by
+  kind, project or pool, its budget and the alerts sent, each dedicated node's
+  hours and cost with its Azure resource ID, what the cloud billed per
+  resource, its invoices with links to their Stripe or PayPal pages, and a CSV
+  or JSON export (a text cell that would read as a spreadsheet formula is
+  quoted). A customer's plain members are not offered the tab. The figures are
+  pushed to each dashboard as they change, rendered for whoever is behind it,
+  and taken back from a dashboard whose person stops being an administrator;
+  nothing is polled. A hub administrator makes a customer, links it to Stripe
+  or PayPal, sets its budget and its markup, and gives it an executor pool in
+  one dialog, the Executors tab's pool dialog extended: the pool is written
+  with its owner and its controller credential in one transaction, so it is
+  never nobody's while a controller could use it, and it can ask for
+  dedicated nodes, an AKS agent pool or nodes an operator labels, which the
+  install commands now set up. New routes: `GET /api/billing/overview`,
+  `GET /api/customers/{id}/billing/summary`, `/billing/usage` and
+  `/billing/export`, and `PUT /api/customers/{id}/markup` (sudo, audited as
+  `customer.markup.set`, written to `cloud_cost.markup_percent`, in the hub's
+  overlay when it has one, as that customer's keys alone). Every route about
+  one customer's billing, budget, credit or markup now answers a person
+  outside that customer with the 404 of a customer that does not exist, the
+  hub administrators' writes included.
+  On the hub host: `cloop customer billing show|usage|connect|invoices|markup`
+  and `cloop customer nodes` (Task 20530).
+
 - **Billing through PayPal: an invoice per customer and month, and a hub
   administrator chooses the billing system per customer.** A hub could bill
   only through Stripe's meters. PayPal bills by invoice, so with `paypal` in

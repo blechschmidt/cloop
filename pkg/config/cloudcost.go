@@ -37,15 +37,21 @@ package config
 // Hub-scope: read by `cloop ui` with its per-instance overlay merged in.
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/blechschmidt/cloop/pkg/cloudmeta"
 )
@@ -455,4 +461,82 @@ func (c *Config) clampCloudCost(path string, warn func(field, msg string)) {
 	c.loadRepairs = append(c.loadRepairs, LoadRepair{File: path, Field: key, SwitchedOff: key, Detail: detail})
 	cc.Provider = ""
 	cc.Azure.ClientSecret = ""
+}
+
+// SetMarkupFor returns markup with the markup charged on the customer named
+// by any of names — its ID and its slug — set to percent: every key that
+// names it takes the new value, since two keys naming one customer at
+// different percentages charge it none (cloudcost.ResolveMarkup). With no
+// key naming it yet, the first name is added. A percent of 0 removes the
+// keys, except those in keep, which a file merged underneath still states
+// and so are set to 0 instead (Task 20530).
+func SetMarkupFor(markup map[string]float64, names []string, percent float64, keep map[string]bool) map[string]float64 {
+	out := make(map[string]float64, len(markup)+1)
+	named := func(k string) bool {
+		k = strings.TrimSpace(k)
+		for _, n := range names {
+			if n = strings.TrimSpace(n); n != "" && strings.EqualFold(k, n) {
+				return true
+			}
+		}
+		return false
+	}
+	found := false
+	for k, v := range markup {
+		if !named(k) {
+			out[k] = v
+			continue
+		}
+		found = true
+		if percent > 0 || keep[k] {
+			out[k] = percent
+		}
+	}
+	if !found && percent > 0 && len(names) > 0 && strings.TrimSpace(names[0]) != "" {
+		out[strings.TrimSpace(names[0])] = percent
+	}
+	return out
+}
+
+// SaveUIInstanceMarkupKeys sets keys of cloud_cost.markup_percent in an
+// overlay file, leaving every other key of the overlay, and of its markup
+// map, as it was. The overlay is merged over config.yaml a key at a time, a
+// map key by key too: a key the overlay does not state keeps config.yaml's
+// value, so setting one customer's markup freezes no other customer's at
+// what config.yaml said that day (Task 20530).
+func SaveUIInstanceMarkupKeys(path string, set map[string]float64) error {
+	if len(set) == 0 {
+		return nil
+	}
+	var doc yaml.Node
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("could not read %s: %w", path, err)
+	default:
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			return fmt.Errorf("could not parse %s: %w", path, err)
+		}
+	}
+	m := mappingValue(mappingValue(documentRoot(&doc), "cloud_cost"), "markup_percent")
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		// A whole per cent is written as a person would, "10", not as
+		// "!!float 10".
+		v, tag := strconv.FormatFloat(set[k], 'f', -1, 64), "!!float"
+		if !strings.ContainsAny(v, ".") {
+			tag = "!!int"
+		}
+		setMappingValue(m, k, yamlScalar(tag, v))
+	}
+	out, err := yaml.Marshal(&doc)
+	if err != nil {
+		return fmt.Errorf("could not encode %s: %w", path, err)
+	}
+	return writeConfigFileAtomic(path, out)
 }

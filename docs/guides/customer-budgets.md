@@ -199,6 +199,75 @@ customer, the period, the cap's `source` (`provider`, `internal` or `credit`),
 customer's administrators by name, for a receiver that routes alerts to people.
 Open dashboards are told that budgets changed.
 
+## The Billing tab
+
+The dashboard's **Billing** tab shows what each customer spends, as the hub
+records it. What you see depends on who you are:
+
+- **A hub administrator** sees the Customers view: every customer's month so
+  far, split into models, the hub's own executor time (with volume storage and
+  egress), and the cloud cost of the customer's own nodes, both as the hub
+  estimated it and as the cloud billed it. Each row shows the customer's
+  most-used cap, the billing system it is billed through, and its pools with
+  the nodes that are up. Under the table are what the hub's own projects and
+  pools spent, and the cloud cost no customer could be given, with the Azure
+  resource IDs behind it. Press a customer to open its Billing view.
+- **A customer's administrators** see their own customer's Billing view and
+  nothing of any other customer: spend per day over a period (this month, last
+  month, the last 30 or 90 days, or days you pick), split by kind, by project
+  or by pool; the budget's caps and the alerts it sent; each dedicated node's
+  hours and estimated cost, with its Azure resource ID; what the cloud billed
+  per resource; and the invoices, each linking to its page at Stripe or
+  PayPal. **Export CSV** downloads every day's ledger totals by project,
+  executor and kind; **Export JSON** downloads the whole view with them.
+- **Anyone else**, a customer's plain members included, is not offered the
+  tab, and the routes behind it answer them 403. People outside a customer get
+  the 404 a customer that does not exist gets.
+
+The hub pushes the tab what changes: new spend (at most once a minute, as the
+ledger rolls up), a budget, credit or billing change, an invoice, the cloud's
+next sync, and a dedicated node coming or going. Nothing on the tab is polled.
+
+A hub administrator adds a customer with **New customer**. The dialog is the
+Executors tab's **Add Kubernetes pool** dialog with the customer's fields in
+front: its name, the billing system it is billed through (a new account at
+Stripe or PayPal, or one that exists), a monthly budget, a markup on its cloud
+cost, and an executor pool of its own, with
+[nodes of its own](kubernetes-executor-controller.md#give-a-customers-pool-nodes-of-its-own)
+if you want them. Each step is shown as it finishes. If one fails, fix what it
+says and press **Retry**, which goes on from that step. **Edit billing…** on a
+customer's view changes its billing system, budget and markup later.
+
+The same from the hub host:
+
+```console
+$ cloop customer billing show acme
+$ cloop customer billing usage acme --from 2026-11-01 --to 2026-11-30 --csv > acme-november.csv
+$ cloop customer billing connect acme --provider stripe
+$ cloop customer billing invoices acme
+$ cloop customer billing markup acme 12.5 --reason "contract 2026"
+$ cloop customer nodes acme --all
+```
+
+Over HTTP:
+
+| Method and path | Who | What it does |
+| --- | --- | --- |
+| `GET /api/billing/overview` | hub administrators | Every customer's month so far, the hub's own spend and the cloud cost no customer could be given |
+| `GET /api/customers/{id}/billing/summary` | hub administrators, the customer's administrators | One customer's month so far |
+| `GET /api/customers/{id}/billing/usage` | hub administrators, the customer's administrators | Spend by day, project and pool over `from` to `to` (days, UTC, at most 93), the dedicated nodes and the billed resources |
+| `GET /api/customers/{id}/billing/export` | hub administrators, the customer's administrators | The same as a download, `format=csv` or `format=json` |
+| `PUT /api/customers/{id}/markup` | hub administrators | Sets the markup on the customer's cloud cost: `percent`, 0 to remove it |
+
+The markup is kept in `cloud_cost.markup_percent` in the hub's configuration.
+On a hub with a per-instance overlay, only the customer's own keys are written
+to the overlay, so what `config.yaml` says about other customers still
+applies, including later edits. Removing a markup that `config.yaml` sets
+writes a 0 for it in the overlay, because an overlay can override a key but
+not delete it. In a CSV export a text cell that
+starts with `=`, `+`, `-` or `@` gets a leading `'`, so a spreadsheet shows a
+project's name rather than running it as a formula.
+
 ## The audit trail
 
 Every write and every decision is recorded on the hub's trail
@@ -211,15 +280,18 @@ Every write and every decision is recorded on the hub's trail
   changes its reasons, or lifts, once per change;
 - `customer.budget.run_held` for each run that was refused, paused at a task
   boundary, or stopped because it could not be told;
-- `customer.budget.threshold` for each alert.
+- `customer.budget.threshold` for each alert;
+- `customer.markup.set` when a hub administrator sets or removes a customer's
+  markup.
 
 ## Limits
 
 - **Calendar months in UTC only.** There is no other budget period.
 - **The provider's own projects have no budget.** Budgets belong to customers;
   a project no customer owns is never held.
-- **No dashboard panel yet.** Budgets are set with the CLI or the HTTP API. A
-  held project's pause shows on its card.
+- **Internal caps have no dashboard control.** A customer's administrators set
+  them over HTTP; the Billing tab shows them. A held project's pause shows on
+  its card.
 - **A run can only be asked between tasks.** A task that is running when the
   hold starts keeps its model calls, through the model relay too, until it
   ends or the hold is an hour old. Stop the project if that matters more.

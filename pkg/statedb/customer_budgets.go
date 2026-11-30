@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 )
@@ -879,6 +880,45 @@ func (d *DB) RecordCustomerBudgetAlert(row CustomerBudgetAlertRow, noticeKey, ev
 		return false, err
 	}
 	return wrote, nil
+}
+
+// ListCustomerBudgetAlerts returns customerID's alerts of the budget period
+// period ("2006-01") and of its credit, newest first, at most limit of them
+// (0 is 100): what the Billing tab lists as the alerts sent (Task 20530).
+func (d *DB) ListCustomerBudgetAlerts(customerID, period string, limit int) ([]CustomerBudgetAlertRow, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// Times are stored as RFC 3339 text, which does not sort as time: the
+	// rows are ordered here. A period holds a few alerts per cap; 1,000 is a
+	// bound, not a page.
+	rows, err := d.conn.Query(`SELECT alert_key, customer_id, period, recorded_at, recorded_by
+		FROM customer_budget_alerts WHERE customer_id = ? AND (period = ? OR period = 'credit')
+		ORDER BY alert_key LIMIT 1000`, strings.TrimSpace(customerID), period)
+	if err != nil {
+		return nil, fmt.Errorf("statedb: list the budget alerts of %s: %w", customerID, classifyDriverErr(err))
+	}
+	defer rows.Close() //nolint:errcheck // read-only
+	var out []CustomerBudgetAlertRow
+	for rows.Next() {
+		var r CustomerBudgetAlertRow
+		var at string
+		if err := rows.Scan(&r.Key, &r.CustomerID, &r.Period, &at, &r.RecordedBy); err != nil {
+			return nil, fmt.Errorf("statedb: scan a budget alert: %w", classifyDriverErr(err))
+		}
+		r.RecordedAt = parseOptionalTime(at)
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("statedb: list the budget alerts of %s: %w", customerID, classifyDriverErr(err))
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].RecordedAt.After(out[j].RecordedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 // PruneCustomerBudgetAlerts deletes the alerts of budget periods before

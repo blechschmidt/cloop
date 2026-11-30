@@ -475,6 +475,14 @@ import (
 // terminal a running task's Attach opens, markup and code, to
 // deferred/attach.js: 1,265 B. 113,218 B after. The ceiling stays: 1,582 B of
 // slack.
+//
+// Task 20530 added the Billing tab: its two buttons, its <meta>, its place in
+// GLOBAL_TABS and DEFERRED_TABS, the billing case of the realtime handler and
+// the line that shows the tab when /api/me names a face — 264 B on a set that
+// measured 113,241 B. Its view and dialogs are deferred/billing.js. The task
+// asked that first paint not grow, so it paid by moving the Kanban board's own
+// rules, which only that tab's markup uses, out of app.css into
+// deferred/kanban.js: 112,956 B after. The ceiling stays: 1,844 B of slack.
 const eagerWireBudgetBytes = 114_800
 
 // eagerAsset is one member of the first-paint set.

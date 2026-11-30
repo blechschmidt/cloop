@@ -115,6 +115,9 @@ type sseClient struct {
 	// healthTold records that the stream was last sent the Hub health
 	// summary rather than told it may not read it (Task 20446).
 	healthTold atomic.Bool
+	// billingTold records that the stream was last sent billing figures
+	// rather than told they are withdrawn (Task 20530).
+	billingTold atomic.Bool
 }
 
 // sseClientBufferSize mirrors hubClientBufferSize for SSE consumers.
@@ -261,6 +264,9 @@ type hubClient struct {
 	// summary rather than told it may not read it (Task 20446): a socket
 	// whose identity stops being allowed to read the report is told so once.
 	healthTold atomic.Bool
+	// billingTold records that the socket was last sent billing figures
+	// rather than told they are withdrawn (Task 20530).
+	billingTold atomic.Bool
 }
 
 // hubClientBufferSize is the per-client outgoing buffer for WebSocket clients.
@@ -769,6 +775,9 @@ type Server struct {
 	// readersPush is what this member owes its dashboards of the readers
 	// lists' changes (Task 20503). See readers_push.go.
 	readersPush readersPushState
+	// billingPush is what this member owes its dashboards of the customers'
+	// billing figures (Task 20530). See billing_push.go.
+	billingPush billingPushState
 	// The spec-file reads this member is running, one per project, and the
 	// parses of what they read (Task 20459). See requirements_spec_api.go.
 	specReads  specReadJobs
@@ -1850,6 +1859,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// are not tracked by http.Server.Shutdown's wait, so without this step
 	// peers would see an abrupt TCP close once the process exits.
 	s.closeAllWebSocketsForShutdown(2 * time.Second)
+	// No billing push opens the control plane from here on (Task 20530).
+	s.stopBillingPushes()
 	// Stop probing before the process goes away, so a probe goroutine is not
 	// still writing health rows into a database handle that is about to be
 	// closed under it.
@@ -3307,6 +3318,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// As a socket does (handleWS): a page that may read the Hub health report
 	// reads its summary as the stream opens (Task 20446).
 	c.healthTold.Store(s.hubHealthMayRead(cred))
+	c.billingTold.Store(s.billingToldAtOpen(cred))
 	if s.streamJoinHook != nil {
 		s.streamJoinHook(c.workDir)
 	}
@@ -3616,6 +3628,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// socket starts as told, and a demotion before the next report is
 	// withdrawn from it too.
 	healthReader := s.hubHealthMayRead(cred)
+	// Whether the page may show billing figures, which it must be told of
+	// when they are withdrawn (Task 20530).
+	billingReader := s.billingToldAtOpen(cred)
 	if s.streamJoinHook != nil {
 		s.streamJoinHook(workDir)
 	}
@@ -3671,6 +3686,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		limited: limited,
 	}
 	hc.healthTold.Store(healthReader)
+	hc.billingTold.Store(billingReader)
 	if s.hubClients[workDir] == nil {
 		s.hubClients[workDir] = make(map[*hubClient]struct{})
 	}

@@ -615,17 +615,22 @@ func (s *Server) watchUsageLedger(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			usageLeaderPass()
+			// New usage in the ledger moves what the Billing tab shows
+			// (Task 20530): at most once a minute, on every member.
+			if usageLeaderPass() > 0 {
+				s.billingChanged()
+			}
 		}
 	}
 }
 
-// usageLeaderPass is one pass of watchUsageLedger.
-func usageLeaderPass() {
+// usageLeaderPass is one pass of watchUsageLedger. It returns how many
+// events it rolled up.
+func usageLeaderPass() (rolled int) {
 	defer recoverGoroutine("usage leader pass")
 	db, err := openUsageDB()
 	if err != nil {
-		return
+		return 0
 	}
 	defer func() { _ = db.Close() }()
 	l := usageLedger(db)
@@ -635,7 +640,8 @@ func usageLeaderPass() {
 	if _, err := l.RecordPoolStorage(currentUsageSettings().prices); err != nil {
 		usageDropped("record pool storage", err)
 	}
-	if _, err := l.RollUp(); err != nil {
+	rolled, err = l.RollUp()
+	if err != nil {
 		usageDropped("roll up usage", err)
 	}
 	// A pool revoked by an older hub process leaves its dedicated nodes'
@@ -643,6 +649,7 @@ func usageLeaderPass() {
 	if _, err := db.CloseRevokedPoolNodes(); err != nil {
 		usageDropped("close the node records of revoked executor pools", err)
 	}
+	return rolled
 }
 
 // ── what the relays, the egress proxy and helpers measured ──────────────────

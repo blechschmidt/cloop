@@ -409,6 +409,12 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		// identity; empty where there is none.
 		"identity": s.secretViewer(r).Identity,
 	}
+	// Whether the dashboard offers the Billing tab, and which face (Task
+	// 20530): "hub" for a hub administrator's Customers view, "customer" for
+	// a customer administrator's own Billing view; absent for everybody else.
+	if v := s.billingViewFor(r); v != "" {
+		body["billing"] = v
+	}
 	// The hub's state volume below its free-space floor (Task 20381), for the
 	// admin banner. Only for callers who may manage the hub: what it says is
 	// for the people who can act on it.

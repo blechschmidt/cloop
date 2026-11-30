@@ -139,6 +139,17 @@ Open **Executors** and click **+ Add Kubernetes pool**. The dialog asks for:
   [Keep a volume per project](#keep-a-volume-per-project). When you tick it,
   the dialog also asks for the volume size, the storage class, and what to do
   with volumes the pool no longer needs.
+- **Customer** (on a hub with customers, for a hub administrator): the
+  customer the pool belongs to, or **New customer…** to make one in the same
+  go. The pool is the customer's before its credential exists, and the
+  commands name the customer.
+- **Give the pool nodes of its own**: see
+  [Give a customer's pool nodes of its own](#give-a-customers-pool-nodes-of-its-own).
+  The dialog asks for the provisioner (an AKS agent pool the controller keeps,
+  or nodes you label yourself), the VM size, the fewest and most nodes, the
+  runners per node and the zones, and for AKS the cluster and the identity the
+  controller signs in to Azure as. The commands then start the controller with
+  that provisioner.
 
 Click **Create pool**. The dialog then names the pool's binding, `pool:<id>`,
 and shows the commands to run where `kubectl` and `helm` reach the cluster,

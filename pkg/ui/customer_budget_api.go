@@ -14,7 +14,9 @@ package ui
 // sets the provider's half. A customer's own administrators see it, and set
 // caps of their own that are never above it; nobody else in the customer sees
 // anything, and the boundary answers 404 for a customer outside the caller's
-// tenancy before these handlers run.
+// tenancy before these handlers run — the writes only a hub administrator
+// makes included (Task 20530), so a member of one customer cannot tell from a
+// 403 that another customer exists.
 
 import (
 	"errors"
@@ -38,11 +40,11 @@ func (s *Server) customerBudgetRoutes() []routeSpec {
 	)
 	return []routeSpec{
 		{Pattern: "GET /api/customers/{id}/budget", Handler: s.handleCustomerBudget, Perm: viewPrefs, Scope: scopeCustomer},
-		{Pattern: "PUT /api/customers/{id}/budget", Handler: s.handleCustomerBudgetSet, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "DELETE /api/customers/{id}/budget", Handler: s.handleCustomerBudgetClear, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
+		{Pattern: "PUT /api/customers/{id}/budget", Handler: s.handleCustomerBudgetSet, Perm: userMgmt, Scope: scopeCustomer, Sudo: sudoWrites},
+		{Pattern: "DELETE /api/customers/{id}/budget", Handler: s.handleCustomerBudgetClear, Perm: userMgmt, Scope: scopeCustomer, Sudo: sudoWrites},
 		{Pattern: "PUT /api/customers/{id}/budget/internal", Handler: s.handleCustomerBudgetInternal, Perm: viewPrefs, Scope: scopeCustomer, Sudo: sudoWrites},
-		{Pattern: "POST /api/customers/{id}/credit", Handler: s.handleCustomerCredit, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "PUT /api/customers/{id}/billing", Handler: s.handleCustomerBilling, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
+		{Pattern: "POST /api/customers/{id}/credit", Handler: s.handleCustomerCredit, Perm: userMgmt, Scope: scopeCustomer, Sudo: sudoWrites},
+		{Pattern: "PUT /api/customers/{id}/billing", Handler: s.handleCustomerBilling, Perm: userMgmt, Scope: scopeCustomer, Sudo: sudoWrites},
 	}
 }
 

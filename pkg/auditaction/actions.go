@@ -967,6 +967,9 @@ const (
 	// ActionCustomerBudgetThreshold records a customer's spend crossing one of
 	// its budget's alert thresholds, once per threshold, cap and period.
 	ActionCustomerBudgetThreshold Action = "customer.budget.threshold"
+	// ActionCustomerMarkupSet records a hub administrator setting the markup
+	// charged on a customer's cloud cost, or removing it (Task 20530).
+	ActionCustomerMarkupSet Action = "customer.markup.set"
 
 	// ── billing ────────────────────────────────────────────────────────────
 

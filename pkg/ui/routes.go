@@ -1627,6 +1627,9 @@ func (s *Server) routeTable() []routeSpec {
 	// Billing through a billing system (Task 20528): billing_api.go. Its
 	// webhook is public to the gate and authenticates Stripe's signature.
 	table = append(table, s.billingRoutes()...)
+	// The Billing tab's reads, its export and the markup (Task 20530):
+	// billing_dashboard.go.
+	table = append(table, s.billingDashboardRoutes()...)
 	table = append(table, s.inviteRoutes()...)
 	// The run-scoped knowledge search (Task 20472): public to the gate, the
 	// handlers authenticating a run's knowledge session token.

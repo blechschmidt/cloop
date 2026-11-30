@@ -103,6 +103,10 @@ func (s *Server) handlePoolControllerNodes(w http.ResponseWriter, r *http.Reques
 	}
 	if changes.Changed() {
 		s.notePoolDashboard(pool.ID)
+		// A customer's live nodes are on its Billing tab (Task 20530).
+		if pool.CustomerID != "" {
+			s.billingChanged(pool.CustomerID)
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	jsonOK(w, map[string]any{"ok": true, "pool_id": pool.ID, "recorded": changes.Recorded, "ready": changes.Ready,

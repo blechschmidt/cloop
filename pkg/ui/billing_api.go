@@ -123,8 +123,8 @@ func (s *Server) billingRoutes() []routeSpec {
 		{Pattern: "GET /api/billing/journal", Handler: s.handleBillingJournal, Perm: userMgmt, Scope: scopeGlobal},
 		{Pattern: "POST /api/billing/journal/resolve", Handler: s.handleBillingJournalResolve, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
 		{Pattern: "GET /api/customers/{id}/billing/account", Handler: s.handleCustomerBillingAccount, Perm: viewPrefs, Scope: scopeCustomer},
-		{Pattern: "POST /api/customers/{id}/billing/account", Handler: s.handleCustomerBillingLink, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
-		{Pattern: "DELETE /api/customers/{id}/billing/account", Handler: s.handleCustomerBillingUnlink, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
+		{Pattern: "POST /api/customers/{id}/billing/account", Handler: s.handleCustomerBillingLink, Perm: userMgmt, Scope: scopeCustomer, Sudo: sudoWrites},
+		{Pattern: "DELETE /api/customers/{id}/billing/account", Handler: s.handleCustomerBillingUnlink, Perm: userMgmt, Scope: scopeCustomer, Sudo: sudoWrites},
 		{Pattern: "GET /api/customers/{id}/billing/invoices", Handler: s.handleCustomerInvoices, Perm: viewPrefs, Scope: scopeCustomer},
 		{Pattern: "POST /api/customers/{id}/billing/checkout", Handler: s.handleCustomerCheckout, Perm: viewPrefs, Scope: scopeCustomer, Sudo: sudoWrites},
 		{Pattern: "POST /api/customers/{id}/billing/portal", Handler: s.handleCustomerPortal, Perm: viewPrefs, Scope: scopeCustomer, Sudo: sudoWrites},
@@ -282,6 +282,9 @@ func (s *Server) handleBillingWebhook(w http.ResponseWriter, r *http.Request, pr
 	if out.Applied.BillingChanged {
 		// The customer's billing status moved: hold or release its runs now.
 		s.nudgeBudgetWatch()
+	}
+	if out.Outcome == hubmetrics.BillingWebhookApplied && out.CustomerID != "" {
+		s.billingChanged(out.CustomerID)
 	}
 	if out.Outcome == hubmetrics.BillingWebhookApplied {
 		s.log().Info("billing", 0, "a customer's billing account changed", map[string]interface{}{
@@ -1208,21 +1211,6 @@ func (s *Server) handleCustomerBillingLink(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ref := strings.TrimSpace(req.ProviderCustomerID)
-	switch e.Provider().Name() {
-	case config.BillingStripe:
-		if ref != "" && (len(ref) > 255 || !strings.HasPrefix(ref, "cus_") || strings.ContainsAny(ref, "/?#% \t\n")) {
-			apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput,
-				"provider_customer_id is not a Stripe customer ID (cus_…)"))
-			return
-		}
-	case config.BillingPayPal:
-		if ref != "" && (len(ref) > 120 || strings.IndexFunc(ref, func(r rune) bool { return r < 0x21 || r > 0x7e }) >= 0) {
-			apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput,
-				"provider_customer_id is not a reference a PayPal invoice carries: up to 120 printable characters, "+
-					"no spaces"))
-			return
-		}
-	}
 	var from time.Time
 	if v := strings.TrimSpace(req.ReportFrom); v != "" {
 		from, err = time.Parse(time.RFC3339, v)
@@ -1230,34 +1218,21 @@ func (s *Server) handleCustomerBillingLink(w http.ResponseWriter, r *http.Reques
 			apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, "report_from is not an RFC 3339 time"))
 			return
 		}
-		now := s.billingNow()
-		if from.After(now.Add(24*time.Hour)) || from.Before(now.Add(-cfg.Billing.EffectiveUsageLookback())) {
-			apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, fmt.Sprintf(
-				"report_from must lie within the usage lookback (%s back) and at most a day ahead",
-				cfg.Billing.EffectiveUsageLookback())))
-			return
-		}
 	}
-	// Linked to another billing system that bills by invoice: what it has not
-	// invoiced yet goes on a closing invoice before the link moves, or the
-	// link does not. One the hub no longer bills through bills nothing more.
-	leaving := func(prev statedb.BillingAccount) error {
-		old, _, err := s.billingEngineFor(db, prev.Provider)
-		if err != nil {
-			return nil
-		}
-		_, err = old.CloseInvoice(prev.CustomerID)
-		return err
+	if err := s.checkBillingLink(e, cfg, ref, from); err != nil {
+		apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, err.Error()))
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), billingPageTimeout)
 	defer cancel()
 	a, err := e.Link(ctx, billing.LinkRequest{CustomerID: c.ID, ExistingRef: ref, ReportFrom: from,
-		By: s.auditActor(r), Via: "api", Leaving: leaving})
+		By: s.auditActor(r), Via: "api", Leaving: s.billingLeaving(db)})
 	if err != nil {
 		writeBillingError(w, err)
 		return
 	}
 	s.broadcastAuditAppend(string(auditaction.ActionBillingAccountLink))
+	s.billingChanged(c.ID)
 	if a.Linked() {
 		s.nudgeBilling()
 		s.nudgeBudgetWatch()
@@ -1269,6 +1244,46 @@ func (s *Server) handleCustomerBillingLink(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	jsonOK(w, v)
+}
+
+// checkBillingLink refuses a link request the billing system e could not
+// take: an existing account's reference in the wrong shape for it, or a first
+// reported hour outside the usage lookback. A zero from is now.
+func (s *Server) checkBillingLink(e *billing.Engine, cfg *config.Config, ref string, from time.Time) error {
+	switch e.Provider().Name() {
+	case config.BillingStripe:
+		if ref != "" && (len(ref) > 255 || !strings.HasPrefix(ref, "cus_") || strings.ContainsAny(ref, "/?#% \t\n")) {
+			return errors.New("provider_customer_id is not a Stripe customer ID (cus_…)")
+		}
+	case config.BillingPayPal:
+		if ref != "" && (len(ref) > 120 || strings.IndexFunc(ref, func(r rune) bool { return r < 0x21 || r > 0x7e }) >= 0) {
+			return errors.New("provider_customer_id is not a reference a PayPal invoice carries: up to 120 printable " +
+				"characters, no spaces")
+		}
+	}
+	if !from.IsZero() {
+		now := s.billingNow()
+		if from.After(now.Add(24*time.Hour)) || from.Before(now.Add(-cfg.Billing.EffectiveUsageLookback())) {
+			return fmt.Errorf("report_from must lie within the usage lookback (%s back) and at most a day ahead",
+				cfg.Billing.EffectiveUsageLookback())
+		}
+	}
+	return nil
+}
+
+// billingLeaving is what a link does to the billing system the customer is
+// linked to now: one that bills by invoice is sent a closing invoice of what
+// it has not invoiced yet before the link moves, or the link does not. One the
+// hub no longer bills through bills nothing more.
+func (s *Server) billingLeaving(db *statedb.DB) func(statedb.BillingAccount) error {
+	return func(prev statedb.BillingAccount) error {
+		old, _, err := s.billingEngineFor(db, prev.Provider)
+		if err != nil {
+			return nil
+		}
+		_, err = old.CloseInvoice(prev.CustomerID)
+		return err
+	}
 }
 
 // handleCustomerBillingUnlink serves DELETE /api/customers/{id}/billing/account.
@@ -1306,6 +1321,7 @@ func (s *Server) handleCustomerBillingUnlink(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.broadcastAuditAppend(string(auditaction.ActionBillingAccountUnlink))
+	s.billingChanged(c.ID)
 	v, err := s.customerBillingViewOf(db, customerViewOf(c, true, nil, ""), c.ID, customerManager{hub: true,
 		key: s.callerMemberKey(r)})
 	if err != nil {

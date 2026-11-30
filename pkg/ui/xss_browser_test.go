@@ -101,6 +101,8 @@ var hostileSweepStrings = sweepStrings{
 	UserAgent:    hostileName("agent"),
 	Source:       hostileName("source"),
 	SyncError:    hostile("syncerror"),
+	CustomerName: hostileShort("customer"),
+	NodeName:     hostileName("node"),
 }
 
 type xssCrawlScenario struct {

@@ -291,6 +291,9 @@ func (s *Server) handleExecutorPoolRevoke(w http.ResponseWriter, r *http.Request
 	}
 	s.finishPoolRevocation(rev, actor)
 	s.broadcastAuditAppend("executor_pool.revoke")
+	if p.CustomerID != "" {
+		s.billingChanged(p.CustomerID) // its pools are on its Billing tab (Task 20530)
+	}
 	runners := make([]string, 0, len(rev.Runners))
 	for _, rr := range rev.Runners {
 		runners = append(runners, rr.ExecutorID)

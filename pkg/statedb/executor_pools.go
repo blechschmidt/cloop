@@ -293,12 +293,41 @@ func (d *DB) CreateExecutorPool(row ExecutorPoolRow) error {
 // pool open to everyone because its access list was not written, and no name
 // taken by a pool nobody can use.
 func (d *DB) CreateExecutorPoolWith(row ExecutorPoolRow, audience []ExecutorAudienceEntry, cred *ExecutorPoolCredentialRow) error {
+	_, err := d.createExecutorPool(row, audience, cred, nil)
+	return err
+}
+
+// PoolOwner is the customer a pool is made for (Task 20530): By gives it,
+// and Audit, when not nil, returns the assignment's audit events, committed
+// with the pool.
+type PoolOwner struct {
+	CustomerID string
+	By         string
+	Audit      CustomerAudit
+}
+
+// CreateCustomerExecutorPool is CreateExecutorPoolWith for a pool made for a
+// customer (Task 20530): the pool is the customer's from the transaction
+// that makes it, together with its access list, its credential and the
+// assignment's audit events. No controller can start runners — placed on
+// nodes every customer shares — for a pool of nobody's in between, and a
+// refusal (a customer that does not exist, or is closed) leaves no pool and
+// no name taken.
+func (d *DB) CreateCustomerExecutorPool(row ExecutorPoolRow, audience []ExecutorAudienceEntry, cred *ExecutorPoolCredentialRow, owner PoolOwner) (CustomerAssignment, error) {
+	if strings.TrimSpace(owner.CustomerID) == "" {
+		return CustomerAssignment{}, errors.New("statedb: a customer's executor pool needs the customer")
+	}
+	return d.createExecutorPool(row, audience, cred, &owner)
+}
+
+func (d *DB) createExecutorPool(row ExecutorPoolRow, audience []ExecutorAudienceEntry, cred *ExecutorPoolCredentialRow, owner *PoolOwner) (CustomerAssignment, error) {
+	var assigned CustomerAssignment
 	if strings.TrimSpace(row.ID) == "" || strings.TrimSpace(row.Name) == "" {
-		return errors.New("statedb: an executor pool needs an id and a name")
+		return assigned, errors.New("statedb: an executor pool needs an id and a name")
 	}
 	labels, err := marshalLabelMap(row.Labels)
 	if err != nil {
-		return fmt.Errorf("statedb: marshal executor pool labels: %w", err)
+		return assigned, fmt.Errorf("statedb: marshal executor pool labels: %w", err)
 	}
 	caps := strings.TrimSpace(row.Capabilities)
 	if caps == "" {
@@ -313,19 +342,32 @@ func (d *DB) CreateExecutorPoolWith(row ExecutorPoolRow, audience []ExecutorAudi
 	for _, e := range audience {
 		kind := strings.ToLower(strings.TrimSpace(e.Kind))
 		if !validAudienceKinds[kind] || strings.TrimSpace(e.Value) == "" {
-			return fmt.Errorf("statedb: audience principal %q:%q is not one of user, group, role", e.Kind, e.Value)
+			return assigned, fmt.Errorf("statedb: audience principal %q:%q is not one of user, group, role", e.Kind, e.Value)
 		}
 	}
 	if cred != nil && (strings.TrimSpace(cred.ID) == "" || strings.TrimSpace(cred.SecretHash) == "") {
-		return errors.New("statedb: an executor pool credential needs an id and a secret hash")
+		return assigned, errors.New("statedb: an executor pool credential needs an id and a secret hash")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	tx, err := d.conn.Begin()
 	if err != nil {
-		return fmt.Errorf("statedb: create executor pool %q: %w", row.Name, classifyDriverErr(err))
+		return assigned, fmt.Errorf("statedb: create executor pool %q: %w", row.Name, classifyDriverErr(err))
 	}
 	defer func() { _ = tx.Rollback() }()
+	if owner != nil {
+		id := strings.TrimSpace(owner.CustomerID)
+		c, found, err := getCustomerTx(tx, id)
+		if err != nil {
+			return assigned, err
+		}
+		if !found {
+			return assigned, fmt.Errorf("%w: %s", ErrCustomerNotFound, id)
+		}
+		if c.Status == CustomerStatusClosed {
+			return assigned, fmt.Errorf("%w: %s takes on nothing new", ErrCustomerClosed, c.Slug)
+		}
+	}
 	if _, err := tx.Exec(`INSERT INTO executor_pools(`+executorPoolColumns+`)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		row.ID, row.Name, labels, caps, row.MaxRunners, row.Owner, row.WorkDirRoot,
@@ -333,9 +375,9 @@ func (d *DB) CreateExecutorPoolWith(row ExecutorPoolRow, audience []ExecutorAudi
 		formatOptionalTime(row.RevokedAt), row.RevokedBy,
 		formatOptionalTime(row.CordonedAt), row.CordonedBy, row.CordonReason); err != nil {
 		if isUniqueConstraintErr(err) {
-			return fmt.Errorf("%w: %q", ErrExecutorPoolNameTaken, row.Name)
+			return assigned, fmt.Errorf("%w: %q", ErrExecutorPoolNameTaken, row.Name)
 		}
-		return fmt.Errorf("statedb: create executor pool %q: %w", row.Name, classifyDriverErr(err))
+		return assigned, fmt.Errorf("statedb: create executor pool %q: %w", row.Name, classifyDriverErr(err))
 	}
 	for _, e := range audience {
 		if _, err := tx.Exec(`INSERT INTO executor_pool_audience(pool_id, principal_kind, principal_value, added_at, added_by)
@@ -343,19 +385,49 @@ func (d *DB) CreateExecutorPoolWith(row ExecutorPoolRow, audience []ExecutorAudi
 			ON CONFLICT(pool_id, principal_kind, principal_value) DO NOTHING`,
 			row.ID, strings.ToLower(strings.TrimSpace(e.Kind)), strings.TrimSpace(e.Value),
 			formatOptionalTime(row.CreatedAt), e.AddedBy); err != nil {
-			return fmt.Errorf("statedb: admit %s %q to executor pool %q: %w", e.Kind, e.Value, row.Name, classifyDriverErr(err))
+			return assigned, fmt.Errorf("statedb: admit %s %q to executor pool %q: %w", e.Kind, e.Value, row.Name, classifyDriverErr(err))
 		}
 	}
 	if cred != nil {
 		if _, err := tx.Exec(`INSERT INTO executor_pool_credentials(`+poolCredentialColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 			cred.ID, row.ID, cred.SecretHash, formatOptionalTime(row.CreatedAt), cred.CreatedBy, "", "", "", "", 0); err != nil {
-			return fmt.Errorf("statedb: put executor pool credential %q: %w", cred.ID, classifyDriverErr(err))
+			return assigned, fmt.Errorf("statedb: put executor pool credential %q: %w", cred.ID, classifyDriverErr(err))
+		}
+	}
+	if owner != nil {
+		id := strings.TrimSpace(owner.CustomerID)
+		// A pool made a moment ago pairs with nothing yet; the check is the
+		// one every assignment passes all the same.
+		conflicts, err := assignmentConflictsTx(tx, CustomerResourcePool, row.ID, id)
+		if err != nil {
+			return assigned, err
+		}
+		if len(conflicts) > 0 {
+			return assigned, &CustomerBoundaryError{Pairings: conflicts}
+		}
+		if _, err := tx.Exec(`UPDATE executor_pools SET customer_id = ? WHERE id = ?`, id, row.ID); err != nil {
+			return assigned, fmt.Errorf("statedb: give executor pool %q to %s: %w", row.Name, id, classifyDriverErr(err))
+		}
+		assigned = CustomerAssignment{Kind: CustomerResourcePool, ID: row.ID, CustomerID: id,
+			AssignedAt: row.CreatedAt.UTC(), AssignedBy: owner.By}
+		if owner.Audit != nil {
+			stored := assigned
+			evs, err := owner.Audit(CustomerChange{Assignment: &stored})
+			if err != nil {
+				return assigned, err
+			}
+			if len(evs) > 0 {
+				d.assertAuditHome(evs)
+				if err := appendAuditEventsTx(tx, evs); err != nil {
+					return assigned, err
+				}
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("statedb: create executor pool %q: commit: %w", row.Name, classifyDriverErr(err))
+		return CustomerAssignment{}, fmt.Errorf("statedb: create executor pool %q: commit: %w", row.Name, classifyDriverErr(err))
 	}
-	return nil
+	return assigned, nil
 }
 
 // GetExecutorPool returns one pool, or ErrExecutorPoolNotFound.

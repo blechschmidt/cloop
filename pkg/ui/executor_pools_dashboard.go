@@ -25,6 +25,8 @@ import (
 	"time"
 
 	"github.com/blechschmidt/cloop/deploy/helm"
+	"github.com/blechschmidt/cloop/pkg/auditaction"
+	"github.com/blechschmidt/cloop/pkg/customer"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executorpool"
 	"github.com/blechschmidt/cloop/pkg/kubecontroller"
@@ -44,6 +46,11 @@ type poolCreateRequest struct {
 	Credential bool `json:"credential,omitempty"`
 	// Kubernetes shapes those commands.
 	Kubernetes *poolInstallRequest `json:"kubernetes,omitempty"`
+	// Customer gives the pool to a customer — its ID or slug — as it is made
+	// (Task 20530): a hub administrator's request only. The pool is assigned
+	// before its credential is minted, so no controller ever runs it as
+	// nobody's, and the install commands name the customer.
+	Customer string `json:"customer,omitempty"`
 }
 
 // poolInstallRequest is how the controller's release is to be installed.
@@ -55,6 +62,58 @@ type poolInstallRequest struct {
 	MinRunners int `json:"min_runners,omitempty"`
 	// Persistence gives runners volumes that outlive them.
 	Persistence *poolPersistenceRequest `json:"persistence,omitempty"`
+	// DedicatedNodes gives the pool nodes of its own (Task 20530).
+	DedicatedNodes *poolNodesRequest `json:"dedicated_nodes,omitempty"`
+}
+
+// poolNodesRequest is the dedicated nodes a pool asks for: an AKS agent pool
+// the controller keeps, or nodes an operator labels and taints.
+type poolNodesRequest struct {
+	// Provisioner is aks or static.
+	Provisioner    string   `json:"provisioner"`
+	VMSize         string   `json:"vm_size,omitempty"`
+	MinNodes       int      `json:"min_nodes,omitempty"`
+	MaxNodes       int      `json:"max_nodes"`
+	RunnersPerNode int      `json:"runners_per_node,omitempty"`
+	ScaleDownDelay string   `json:"scale_down_delay,omitempty"`
+	Zones          []string `json:"zones,omitempty"`
+	// AKS and Azure are for the aks provisioner: the cluster the agent
+	// pools are made in, and how the controller signs in to Azure.
+	AKS   *poolAKSRequest   `json:"aks,omitempty"`
+	Azure *poolAzureRequest `json:"azure,omitempty"`
+}
+
+// poolAKSRequest names an AKS cluster.
+type poolAKSRequest struct {
+	SubscriptionID string `json:"subscription_id"`
+	ResourceGroup  string `json:"resource_group"`
+	ClusterName    string `json:"cluster_name"`
+}
+
+// poolAzureRequest is how the controller signs in to Azure Resource Manager:
+// workload-identity (the default) or managed-identity, never a secret.
+type poolAzureRequest struct {
+	Auth     string `json:"auth,omitempty"`
+	ClientID string `json:"client_id,omitempty"`
+	TenantID string `json:"tenant_id,omitempty"`
+}
+
+// installNodes is the plan's half of n.
+func (n *poolNodesRequest) installNodes() *kubecontroller.InstallNodes {
+	if n == nil {
+		return nil
+	}
+	out := &kubecontroller.InstallNodes{Provisioner: n.Provisioner, VMSize: n.VMSize, MinNodes: n.MinNodes,
+		MaxNodes: n.MaxNodes, RunnersPerNode: n.RunnersPerNode, ScaleDownDelay: n.ScaleDownDelay,
+		Zones: append([]string(nil), n.Zones...)}
+	if a := n.AKS; a != nil {
+		out.AKS = kubecontroller.InstallAKS{SubscriptionID: a.SubscriptionID, ResourceGroup: a.ResourceGroup,
+			ClusterName: a.ClusterName}
+	}
+	if a := n.Azure; a != nil {
+		out.Azure = kubecontroller.InstallAzure{Auth: a.Auth, ClientID: a.ClientID, TenantID: a.TenantID}
+	}
+	return out
 }
 
 // poolPersistenceRequest is the runner volumes' defaults.
@@ -179,6 +238,7 @@ func (s *Server) poolInstallPlan(r *http.Request, spec executorpool.Spec, custom
 			plan.Persistence = &kubecontroller.InstallPersistence{StorageClass: p.StorageClass, Size: p.Size,
 				ReclaimPolicy: p.ReclaimPolicy}
 		}
+		plan.Nodes = req.DedicatedNodes.installNodes()
 	}
 	return plan.Normalize()
 }
@@ -205,6 +265,21 @@ func (s *Server) poolInstall(r *http.Request, plan kubecontroller.InstallPlan, c
 		v.Notes = append(v.Notes, "This hub has no certificate of its own to pin (ui.tls), so the controller trusts "+
 			"whatever certificate the system store accepts for "+plan.HubURL+".")
 	}
+	if n := plan.Nodes; n != nil {
+		switch {
+		case n.Provisioner == kubecontroller.ProvisionerStatic:
+			v.Notes = append(v.Notes, "The pool's nodes are the ones you label and taint cloop.io/pool=<the pool's ID> "+
+				"(and cloop.io/customer=<the customer's ID>, NoSchedule): the controller starts no runner until one is.")
+		case n.Azure.Auth == kubecontroller.AzureAuthManagedIdentity:
+			v.Notes = append(v.Notes, "A managed identity is reachable from every Pod on a node that holds it: give it "+
+				"to nodes no runner runs on, and add --set networkPolicy.enabled=true so runners cannot reach the "+
+				"instance metadata service.")
+		default:
+			v.Notes = append(v.Notes, "The controller signs in to Azure with workload identity: the cluster needs the "+
+				"workload identity add-on, and the identity "+identityName(n.Azure.ClientID)+" a federated credential "+
+				"for the controller's ServiceAccount and Contributor on the cluster's agent pools.")
+		}
+	}
 	v.Notes = append(v.Notes,
 		"helm fetches the chart from this hub over HTTPS: a hub whose certificate the machine running helm does not "+
 			"trust needs --ca-file <the CA's PEM> on helm install, and --set-file pool.hubCABundle=<the same file> for "+
@@ -212,6 +287,14 @@ func (s *Server) poolInstall(r *http.Request, plan kubecontroller.InstallPlan, c
 		"Give the controller a namespace of its own: the commands hold it to the restricted Pod Security profile, "+
 			"and one controller serves one namespace.")
 	return v
+}
+
+// identityName names an Azure identity by its client ID in a note.
+func identityName(clientID string) string {
+	if clientID == "" {
+		return "the webhook's default"
+	}
+	return clientID
 }
 
 // handleExecutorPoolCreate serves POST /api/executor-pools.
@@ -234,15 +317,39 @@ func (s *Server) handleExecutorPoolCreate(w http.ResponseWriter, r *http.Request
 		jsonErr(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	// A pool made for a customer (Task 20530) is a hub administrator's to
+	// make: who keeps customers decides what each of them owns.
+	var owner customer.Customer
+	var customers *customer.Store
+	if strings.TrimSpace(req.Customer) != "" {
+		store, ok := s.customersManageable(w, r)
+		if !ok {
+			return
+		}
+		c, found := store.Get(strings.TrimSpace(req.Customer))
+		if !found {
+			jsonErr(w, "there is no customer "+strings.TrimSpace(req.Customer)+" on this hub", http.StatusNotFound)
+			return
+		}
+		if c.Status == customer.StatusClosed {
+			jsonErr(w, c.Label()+" is closed and takes on nothing new", http.StatusConflict)
+			return
+		}
+		owner, customers = c, store
+	}
 	var plan kubecontroller.InstallPlan
 	if req.Credential || req.Kubernetes != nil {
-		// A new pool belongs to no customer yet: assigning it is its own step.
-		plan = s.poolInstallPlan(r, spec, "", req.Kubernetes)
+		// The install names the customer the pool is made for, if any.
+		plan = s.poolInstallPlan(r, spec, owner.ID, req.Kubernetes)
+		// Over plain HTTP there is no install to show (poolInstall), but
+		// nodes asked for wrongly are still refused before anything is made.
+		check := plan.Nodes.Validate
 		if s.requestIsTLS(r) {
-			if err := plan.Validate(); err != nil {
-				jsonErr(w, "the controller's install: "+err.Error(), http.StatusBadRequest)
-				return
-			}
+			check = plan.Validate
+		}
+		if err := check(); err != nil {
+			jsonErr(w, "the controller's install: "+err.Error(), http.StatusBadRequest)
+			return
 		}
 	}
 	store, ok := s.poolStoreFor(w)
@@ -253,10 +360,37 @@ func (s *Server) handleExecutorPoolCreate(w http.ResponseWriter, r *http.Request
 	for _, a := range req.Audience {
 		audience = append(audience, executorpool.AudienceEntry{Kind: a.Kind, Value: a.Value})
 	}
-	// One transaction: the pool, its access list and its credential exist
-	// together or not at all.
-	made, err := store.CreateWith(req.Spec, s.auditActor(r), audience, req.Credential)
+	// One transaction: the pool, its access list, its credential and — for a
+	// customer's pool — its owner exist together or not at all. A controller
+	// never holds a credential for a pool of nobody's, whose runners it would
+	// place on nodes every customer shares, and a refusal takes no name.
+	actor := s.auditActor(r)
+	var (
+		made executorpool.Created
+		err  error
+	)
+	if owner.ID == "" {
+		made, err = store.CreateWith(req.Spec, actor, audience, req.Credential)
+	} else {
+		var a statedb.CustomerAssignment
+		made, a, err = store.CreateFor(req.Spec, actor, audience, req.Credential, owner.ID,
+			s.customerAudit(r, auditaction.ActionCustomerAssign, nil))
+		if err == nil {
+			if rerr := customers.Refresh(); rerr != nil {
+				s.log().Warn("executor_pool", 0, "the customers could not be re-read after a pool was made for one",
+					map[string]interface{}{"pool": made.Pool.ID, "error": rerr.Error()})
+			}
+			s.announceCustomersChange(a.CustomerID)
+			s.afterCustomerAssignment(a)
+			s.billingChanged(owner.ID)
+		}
+	}
 	if err != nil {
+		if errors.Is(err, statedb.ErrCustomerNotFound) || errors.Is(err, statedb.ErrCustomerClosed) ||
+			errors.Is(err, statedb.ErrCustomerBoundary) {
+			writeCustomerError(w, err)
+			return
+		}
 		writePoolErr(w, err)
 		return
 	}
@@ -326,6 +460,9 @@ func (s *Server) setPoolCordon(w http.ResponseWriter, r *http.Request, cordon bo
 		// every member hear of it: a controller stops starting runners at once.
 		s.refreshQueuedReasons(store, next)
 		s.poolChanged(p.ID)
+		if p.CustomerID != "" {
+			s.billingChanged(p.CustomerID) // its pools are on its Billing tab (Task 20530)
+		}
 	}
 	jsonOK(w, map[string]any{"ok": true, "changed": changed, "pool": s.newPoolView(store, next, false)})
 }

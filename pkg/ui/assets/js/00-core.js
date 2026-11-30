@@ -134,7 +134,7 @@ let selectedProjectPath = '';
 
 // The tabs that are about the hub, whichever project is open: the ones
 // index.html draws with class global-tab. Every other tab shows one project.
-const GLOBAL_TABS = ['projects', 'budget', 'executors', 'secrets', 'audit', 'quotas', 'telemetry', 'settings'];
+const GLOBAL_TABS = ['projects', 'budget', 'executors', 'secrets', 'audit', 'quotas', 'telemetry', 'billing', 'settings'];
 
 // noneOpen: no project is in view — a hub that lists several and has none of
 // them opened, or a page that has not read the list yet. Nothing per-project
@@ -966,6 +966,8 @@ let myGlobalPerms = null;
 let myRole = '';
 // Whether the hub has single sign-on: project sharing exists only there.
 let myOIDC = false;
+// Which face of the Billing tab /api/me offers: "hub", "customer" or none.
+let myBilling = '';
 
 function can(perm) {
   return myPerms === null || myPerms.indexOf(perm) !== -1;
@@ -1017,6 +1019,10 @@ function refreshPermissions() {
       myGlobalPerms = Array.isArray(me.global_permissions) ? me.global_permissions : null;
       myRole = me.role || '';
       myOIDC = !!me.oidc_enabled;
+      // The Billing tab is /api/me's to offer, not a permission's (Task 20530).
+      myBilling = me.billing || '';
+      ['tbtn-billing', 'mtbtn-billing'].forEach(id => { const b = document.getElementById(id); if (b) b.style.display = myBilling ? '' : 'none'; });
+      if (activeTab === 'billing') panelIf('billing', 'perms');
       applyPermissionGating();
       renderHubDisk(me.hub_disk);
       hubHealthPerms();

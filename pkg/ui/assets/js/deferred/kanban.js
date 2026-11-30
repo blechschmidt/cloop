@@ -198,7 +198,67 @@
       }).catch(() => toast('Request failed', 'err'));
     }
 
+    // The board's own styles came out of app.css with it (Task 20530): a
+    // session that never opens the board loads none of them.
     const p = h.mount({open: render, render, compact, drop}, 'kanban', `
+    <style>
+      .kanban-board {
+      display:grid; grid-template-columns:repeat(4,1fr); gap:12px;
+      align-items:start; padding-bottom:20px;
+      }
+      .kanban-col {
+      background:var(--surface); border:1px solid var(--border);
+      border-radius:var(--radius); display:flex; flex-direction:column; min-height:120px;
+      }
+      .kanban-col-header {
+      display:flex; align-items:center; justify-content:space-between;
+      padding:9px 12px 8px; border-bottom:1px solid var(--border); flex-shrink:0;
+      }
+      .kanban-col-title { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+      .kanban-col-count {
+      font-size:11px; font-weight:600; background:var(--bg);
+      border:1px solid var(--border); border-radius:10px; padding:1px 7px; color:var(--muted);
+      }
+      #kb-col-pending .kanban-col-header   { border-top:3px solid #8b949e; border-radius:var(--radius) var(--radius) 0 0; }
+      #kb-col-in_progress .kanban-col-header { border-top:3px solid var(--cyan); border-radius:var(--radius) var(--radius) 0 0; }
+      #kb-col-done .kanban-col-header      { border-top:3px solid var(--green); border-radius:var(--radius) var(--radius) 0 0; }
+      #kb-col-failed .kanban-col-header    { border-top:3px solid var(--red); border-radius:var(--radius) var(--radius) 0 0; }
+      .kanban-col-body {
+      padding:8px; display:flex; flex-direction:column; gap:6px;
+      flex:1; min-height:60px; transition:background .15s;
+      }
+      .kanban-col-body.kb-drag-over {
+      background:rgba(88,166,255,.06); border-radius:0 0 var(--radius) var(--radius);
+      outline:2px dashed rgba(88,166,255,.4); outline-offset:-4px;
+      }
+      .kb-card.kb-dragging { opacity:.35; transform:scale(.97); cursor:grabbing; }
+      .kb-card.kb-compact .kb-card-desc,
+      .kb-card.kb-compact .kb-card-tags,
+      .kb-card.kb-compact .kb-card-meta { display:none; }
+      .kb-card.kbp1 { border-left-color:var(--red); }
+      .kb-card.kbp2 { border-left-color:var(--yellow); }
+      .kb-card.kbp3 { border-left-color:var(--cyan); }
+      .kb-card-header { display:flex; align-items:flex-start; gap:6px; }
+      .kb-card-title { font-size:12px; font-weight:500; flex:1; line-height:1.4; }
+      .kb-avatar {
+      width:22px; height:22px; border-radius:50%; background:var(--accent);
+      color:#fff; font-size:9px; font-weight:700; display:flex; align-items:center;
+      justify-content:center; flex-shrink:0; text-transform:uppercase;
+      }
+      .kb-card-desc { font-size:11px; color:var(--muted); margin-top:4px; line-height:1.4;
+      display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+      .kb-card-tags { display:flex; flex-wrap:wrap; gap:3px; margin-top:5px; }
+      .kb-chip { font-size:10px; padding:1px 5px; border-radius:3px; background:rgba(88,166,255,.12);
+      color:var(--accent); border:1px solid rgba(88,166,255,.2); }
+      .kb-card-meta { display:flex; align-items:center; gap:6px; margin-top:6px; flex-wrap:wrap; }
+      .kb-deadline { font-size:10px; padding:1px 5px; border-radius:3px;
+      background:rgba(248,81,73,.12); color:var(--red); border:1px solid rgba(248,81,73,.2); }
+      .kb-deadline.kb-due-soon { background:rgba(210,153,34,.12); color:var(--yellow); border-color:rgba(210,153,34,.2); }
+      .kb-deadline.kb-ok { background:rgba(63,185,80,.08); color:var(--green); border-color:rgba(63,185,80,.2); }
+      .kb-taskid { font-size:10px; color:var(--muted); margin-left:auto; }
+      @media (max-width:900px) { .kanban-board { grid-template-columns:repeat(2,1fr); } }
+      @media (max-width:560px) { .kanban-board { grid-template-columns:1fr; } }
+    </style>
     <div class="kanban-toolbar">
       <span class="section-title" style="margin:0">Kanban Board</span>
       <button class="btn" id="kanbanCompactBtn" style="padding:3px 10px;font-size:11px" data-act="compact">Compact</button>

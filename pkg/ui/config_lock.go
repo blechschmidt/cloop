@@ -19,8 +19,15 @@ type hubConfigLock struct {
 
 // Lock takes the mutex, then the file lock.
 func (l *hubConfigLock) Lock() {
+	l.LockDir(controlPlaneDir())
+}
+
+// LockDir is Lock for the hub serving dir, for a writer that runs outside
+// any hub process (`cloop customer billing markup`, Task 20530), where no
+// control plane directory is set: it takes the file lock every hub process
+// serving dir takes before it writes the hub's configuration.
+func (l *hubConfigLock) LockDir(dir string) {
 	l.mu.Lock()
-	dir := controlPlaneDir()
 	if dir == "" {
 		return
 	}
