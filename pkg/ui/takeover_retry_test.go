@@ -219,6 +219,11 @@ func TestAnUndecidedLeaseTakeoverIsRetriedUntilItIsHeld(t *testing.T) {
 	waitFor(t, 5*time.Second, "the takeover to be forgotten", func() bool {
 		return pendingTakeovers.get(takeoverRun, leaseID) == nil
 	})
+	// endTakeover forgets it first and rewrites the owner row after, so the
+	// row may still name it for a moment.
+	waitFor(t, 5*time.Second, "the owner row to name the takeover no more", func() bool {
+		return len(runOwnerOf(t, node, r.dir).Takeovers) == 0
+	})
 	meta = runOwnerOf(t, node, r.dir)
 	if len(meta.Leases) != 1 || meta.Leases[0] != leaseID || len(meta.Takeovers) != 0 {
 		t.Fatalf("the owner row after the takeover names leases %v and undecided %+v", meta.Leases, meta.Takeovers)

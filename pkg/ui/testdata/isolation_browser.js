@@ -184,10 +184,16 @@ async function main() {
     }
     const card = `(() => { for (const c of document.querySelectorAll('#execList .exec-card')) {
         if (c.textContent.indexOf(${JSON.stringify(EXEC_ID)}) >= 0) return c; } return null; })()`;
-    // Selected again on every poll: the dashboard's own boot may still pick
-    // the tab it restores after this driver picked Executors, and a chip drawn
-    // on a hidden tab is drawn but not seen.
-    out.chip_drawn = await waitFor(cdp, `(() => { window.switchTab('executors'); const c = ${card};
+    // Selected again whenever the tab is another: the dashboard's own boot may
+    // still pick the tab it restores after this driver picked Executors, and a
+    // chip drawn on a hidden tab is drawn but not seen. Only then, though:
+    // switchTab loads the tab afresh, and once a poll it stacked requests that
+    // the hub, under -race, answered seconds late, until loadExecutors() below
+    // waited behind them past the 20 s a command gets.
+    out.chip_drawn = await waitFor(cdp, `(() => {
+      const tab = document.getElementById('tab-executors');
+      if (!tab || !tab.classList.contains('active')) window.switchTab('executors');
+      const c = ${card};
       const chip = c && c.querySelector('[data-iso]'); return !!(chip && chip.getClientRects().length); })()`);
     Object.assign(out, await cdp.eval(`(() => {
       const c = ${card};
