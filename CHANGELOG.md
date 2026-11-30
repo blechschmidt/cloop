@@ -403,6 +403,27 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **The Helm chart can autoscale the hub.** With `autoscaling.enabled`, a
+  HorizontalPodAutoscaler sets the number of hub replicas between
+  `autoscaling.minReplicas` and `autoscaling.maxReplicas` (2 and 4 by default)
+  from the Pods' CPU use, aiming at 75% of their request by default. A memory
+  target, further `autoscaling/v2` metrics and the scaling pace are values too.
+  The replicas it adds are hub cluster members like `replicaCount`'s: they run
+  on the volume's node, upgrades roll, and the chart refuses them without
+  persistence. It scales in slowly by default, one replica every five minutes
+  after ten minutes of lower use, because each replica that leaves hands its
+  runs over. Where Helm talks to the cluster, the chart renders the replica
+  count the Deployment has at the time (`minReplicas` on a first install), so
+  neither turning the autoscaler on for a running release, nor a later upgrade,
+  nor a rollback drops the hub to one replica, as it would if the chart left
+  the count out. The chart refuses an autoscaler that cannot work: no replica,
+  nothing to scale on, a CPU or memory utilization target while a container in
+  the hub Pod has neither a request nor a limit for it, a count or target that
+  is not a whole number, or a misspelled `autoscaling` key. It needs the
+  cluster's resource metrics API (metrics-server), and the volume's node needs
+  room for `maxReplicas` + 1 hub Pods. Chart 0.6.0 → 0.7.0. See
+  deploy/README.md, "Autoscaling" (Task 20532).
+
 - **A guide to running a hub for customers, and an end-to-end proof of it.**
   `docs/guides/service-provider.md` walks a service provider through the whole
   setup in order: single sign-on, customers with their people and teams, the

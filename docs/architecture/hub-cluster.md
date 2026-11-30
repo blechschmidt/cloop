@@ -106,6 +106,12 @@ sets `CLOOP_CLUSTER_ADVERTISE_HOST` to each Pod's IP, switches the Deployment
 to a rolling update that starts a replacement before a member leaves, and
 refuses to render more than one replica without persistence.
 
+Or set `autoscaling.enabled`, and a HorizontalPodAutoscaler chooses the number
+of replicas between `autoscaling.minReplicas` and `autoscaling.maxReplicas`
+from the Pods' CPU use ([Autoscaling](../../deploy/README.md#autoscaling)).
+The replicas it adds join the cluster and are pinned to the same node, and a
+replica it removes hands its runs over as any member stopped with SIGTERM does.
+
 ### Checking it
 
 ```console
@@ -732,7 +738,10 @@ Readiness doesn't depend on leadership, because every member serves.
   on. Part of the `hub-cluster` job.
 - The chart job in CI installs the Helm chart into a kind cluster, scales it to
   three replicas, and checks for one cluster with one leader on one node,
-  before and after a rolling restart that replaces every member.
+  before and after a rolling restart that replaces every member. Then
+  [`tests/kube`](../../tests/kube/README.md#the-hub-autoscales-on-one-node)
+  turns on the chart's autoscaler, which scales the cluster out to four members
+  and in to two, and checks for one cluster with one leader after each.
 - [`tests/upgrade`](../../tests/upgrade/main_test.go): a rolling upgrade from
   the latest published release, verified against the release identity before
   it runs. Two release members and a release agent's device run with its lease

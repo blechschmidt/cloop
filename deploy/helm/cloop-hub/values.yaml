@@ -43,13 +43,83 @@ fullnameOverride: ""
 # With more than one replica the Deployment rolls: a replacement joins before a
 # member leaves, and a leaving member hands its runs over on SIGTERM. With one
 # it recreates, unless strategy.type is RollingUpdate — see `strategy` below.
+#
+# Ignored while autoscaling.enabled is true: the autoscaler sets the count.
 replicaCount: 1
 
-# The Deployment's update strategy. Empty derives it from replicaCount:
-# Recreate for one replica, RollingUpdate (maxSurge 1, maxUnavailable 0) for
-# more. Set type: RollingUpdate with one replica for upgrades without downtime;
-# the chart then pins the surge Pod to the node holding the volume too.
+# The Deployment's update strategy. Empty derives it from the replicas there
+# can be: Recreate for one, RollingUpdate (maxSurge 1, maxUnavailable 0) for
+# more — replicaCount above 1, or an autoscaler whose maxReplicas is. Set type:
+# RollingUpdate with one replica for upgrades without downtime; the chart then
+# pins the surge Pod to the node holding the volume too.
 strategy: {}
+
+# Let a HorizontalPodAutoscaler set the number of replicas, between
+# minReplicas and maxReplicas, from what the hub Pods use.
+#
+# Each replica it adds is a member of the hub cluster described above, with
+# the same constraints: the chart refuses it without persistence, pins it to
+# the node holding the volume and rolls updates. So the ceiling is that node,
+# which must hold maxReplicas + 1 of them beside everything else on it (an
+# update starts one more before it stops one). A replica it has no room for
+# stays Pending, and a cluster autoscaler cannot help, because no other node
+# may run it. To run more work, add executors; those scale across the cluster.
+#
+# The autoscaler reads the Pods' use from the cluster's resource metrics API,
+# which metrics-server serves. AKS and GKE run it; on EKS, kind and most
+# bare-metal clusters you install it. Without it the replica count stays where
+# it is, and `kubectl describe hpa` says why.
+#
+# Helm and the autoscaler share the Deployment's replica count. Where Helm
+# talks to the cluster, the chart renders the count the Deployment has now
+# (within the bounds below), or minReplicas on a first install, so neither
+# turning this on for a running release, nor a later upgrade, nor a rollback
+# drops the hub to one replica, as Helm removing the field would. A rollback
+# does restore the count its revision had, which the autoscaler then corrects.
+# Rendered without the cluster (`helm template`, Argo CD) the count is left
+# out, as an autoscaled Deployment's should be; such a tool removes the field
+# from a running Deployment when you turn this on, so expect one drop to a
+# single replica then, until the autoscaler raises it.
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 4
+  # The average CPU use to aim for, as a percentage of what each Pod requests.
+  # The hub requests 100m by default (resources below), so 75 means 75
+  # millicores per replica: set resources.requests.cpu to what one member uses
+  # under your usual load, or the hub scales out at the first busy minute.
+  # Kubernetes computes the percentage over every container in the Pod, so each
+  # must request CPU, or have a CPU limit, which then counts as its request
+  # (the KMS plugin's has both by default); the chart refuses a Pod where one
+  # has neither. A whole number; 0 turns this off.
+  targetCPUUtilizationPercentage: 75
+  # The same for memory. 0, the default, turns it off: Go gives memory back to
+  # the system slowly, so a memory target scales out readily and back in
+  # rarely.
+  targetMemoryUtilizationPercentage: 0
+  # Further autoscaling/v2 metrics, added as written: a Pods or Object metric
+  # from a custom-metrics adapter (prometheus-adapter, say), an External one.
+  # The hub has no per-replica load metric of its own to offer here; the
+  # Ingress's request rate is the usual choice, under whatever name your
+  # adapter gives it:
+  metrics: []
+  #  - type: Object
+  #    object:
+  #      metric: {name: requests_per_second}
+  #      describedObject: {apiVersion: networking.k8s.io/v1, kind: Ingress, name: cloop-cloop-hub}
+  #      target: {type: AverageValue, averageValue: "50"}
+  # The autoscaler's behavior (autoscaling/v2), per direction. A direction set
+  # here replaces the chart's; one left out keeps it:
+  #   scaleUp:   once a minute of higher demand agrees, at most two replicas a
+  #              minute;
+  #   scaleDown: once ten minutes of lower demand agree, one replica every five
+  #              minutes.
+  # Scaling in is slow on purpose: a replica that goes hands its runs to the
+  # others, and its edge agents and dashboards reconnect to them.
+  behavior: {}
+  #  scaleDown:
+  #    stabilizationWindowSeconds: 300
+  #    policies: [{type: Pods, value: 1, periodSeconds: 120}]
 
 # ── HTTP ────────────────────────────────────────────────────────────────────
 service:

@@ -43,15 +43,67 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{/*
-cloop-hub.coexist is "true" when two hub Pods can run at once: more than one
-replica, or a rolling update that starts the new Pod before stopping the old.
-Both then have to reach the same SQLite database, which is what the storage
-refusals in _validate.tpl and the co-location term in deployment.yaml key on.
+cloop-hub.multiReplica is "true" when the Deployment may be asked for more than
+one replica: replicaCount above 1, or an autoscaler whose maxReplicas is. The
+strategy deployment.yaml derives keys on it.
 */}}
-{{- define "cloop-hub.coexist" -}}
-{{- if or (gt (int .Values.replicaCount) 1) (eq (toString (dig "type" "" (default dict .Values.strategy))) "RollingUpdate") -}}
+{{- define "cloop-hub.multiReplica" -}}
+{{- $as := include "cloop-hub.autoscaling" . | fromJson -}}
+{{- if $as.enabled -}}
+{{- if gt (int $as.maxReplicas) 1 }}true{{ end -}}
+{{- else if gt (int .Values.replicaCount) 1 -}}
 true
 {{- end -}}
+{{- end -}}
+
+{{/*
+cloop-hub.coexist is "true" when two hub Pods can run at once: more than one
+replica (cloop-hub.multiReplica), or a rolling update that starts the new Pod
+before stopping the old. Both then have to reach the same SQLite database,
+which is what the storage refusals in _validate.tpl and the co-location term in
+deployment.yaml key on.
+*/}}
+{{- define "cloop-hub.coexist" -}}
+{{- if or (include "cloop-hub.multiReplica" .) (eq (toString (dig "type" "" (default dict .Values.strategy))) "RollingUpdate") -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+The autoscaling block with every default filled in, as JSON (read with
+`include … | fromJson`), for the reason the monitors' are below: `helm upgrade
+--reuse-values` renders with the previous release's chart defaults, so on a
+release installed from a chart before 0.7.0 .Values.autoscaling holds only
+what the command line sets — `--set autoscaling.enabled=true` and nothing
+else — and a direct read of a key it lacks is a nil-pointer error or a zero.
+The defaults are values.yaml's, so that command scales on 75% CPU there as it
+would on a fresh install. A target is turned off with 0, which the merge keeps;
+a null is dropped by Helm and so means the default.
+*/}}
+{{- define "cloop-hub.autoscaling" -}}
+{{- $v := default dict .Values.autoscaling -}}
+{{- if not (kindIs "map" $v) -}}
+{{- fail (printf "autoscaling must be a map of settings (enabled, minReplicas, maxReplicas, …), not a %s." (kindOf $v)) -}}
+{{- end -}}
+{{- $d := dict "enabled" false "minReplicas" 2 "maxReplicas" 4 "targetCPUUtilizationPercentage" 75 "targetMemoryUtilizationPercentage" 0 "metrics" (list) "behavior" (dict) -}}
+{{- toJson (mergeOverwrite $d (deepCopy $v)) -}}
+{{- end -}}
+
+{{/*
+The autoscaler's behavior: the chart's for each direction autoscaling.behavior
+does not set, the operator's for each it does. Scaling in is slow because a
+replica that goes hands its runs to the others, and its edge agents and
+dashboards reconnect to them.
+*/}}
+{{- define "cloop-hub.autoscalingBehavior" -}}
+{{- $as := include "cloop-hub.autoscaling" . | fromJson -}}
+{{- $b := dict
+  "scaleUp" (dict "stabilizationWindowSeconds" 60 "selectPolicy" "Max" "policies" (list (dict "type" "Pods" "value" 2 "periodSeconds" 60)))
+  "scaleDown" (dict "stabilizationWindowSeconds" 600 "selectPolicy" "Max" "policies" (list (dict "type" "Pods" "value" 1 "periodSeconds" 300))) -}}
+{{- range $direction, $v := (default dict $as.behavior) -}}
+{{- $_ := set $b $direction $v -}}
+{{- end -}}
+{{- toJson $b -}}
 {{- end -}}
 
 {{- define "cloop-hub.serviceAccountName" -}}

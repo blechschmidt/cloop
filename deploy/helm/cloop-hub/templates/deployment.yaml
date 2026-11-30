@@ -6,6 +6,7 @@
 {{- $kms := include "cloop-hub.kms" . | fromJson }}
 {{- $kmsSocket := and $kms.enabled (eq $kms.provider "kmsv2") }}
 {{- $kmsTransit := and $kms.enabled (eq $kms.provider "transit") }}
+{{- $as := include "cloop-hub.autoscaling" . | fromJson }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,11 +15,36 @@ metadata:
   labels:
     {{- include "cloop-hub.labels" . | nindent 4 }}
 spec:
+  {{- if not $as.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- else }}
+  {{- /*
+    The HorizontalPodAutoscaler (hpa.yaml) sets the count. A fixed one here
+    would be put back by every `helm upgrade`, and none at all is no better:
+    Helm removes a field the previous manifest had, and the Deployment falls
+    to one replica, handing the runs of the others over, until the autoscaler
+    raises it again. That happens on the upgrade that turns the autoscaler on,
+    and on any `helm rollback` (or --atomic) to a revision stored without the
+    field. So the count is always rendered where Helm talks to the cluster:
+    on an upgrade the one the Deployment has now, held within the autoscaler's
+    bounds, which leaves Helm nothing to change; on a first install
+    minReplicas, so that no stored revision lacks it. Rendered without the
+    cluster (`helm template`, Argo CD) both lookups find nothing and the field
+    is left out, as an autoscaled Deployment's should be. The second lookup,
+    which needs `list` on Deployments here, runs only when the first finds no
+    Deployment.
+  */}}
+  {{- $live := lookup "apps/v1" "Deployment" .Release.Namespace (include "cloop-hub.fullname" .) }}
+  {{- if $live }}
+  replicas: {{ max (int $as.minReplicas) (min (int (dig "spec" "replicas" 1 $live)) (int $as.maxReplicas)) }}
+  {{- else if lookup "apps/v1" "Deployment" .Release.Namespace "" }}
+  replicas: {{ int $as.minReplicas }}
+  {{- end }}
+  {{- end }}
   strategy:
     {{- if .Values.strategy }}
     {{- toYaml .Values.strategy | nindent 4 }}
-    {{- else if gt (int .Values.replicaCount) 1 }}
+    {{- else if include "cloop-hub.multiReplica" . }}
     # A replacement joins the hub cluster before a member leaves, and the
     # leaving member hands its runs and agents over on SIGTERM — so an upgrade
     # never has zero members serving.

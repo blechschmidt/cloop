@@ -490,7 +490,8 @@ on one replica too.
 
 To run more work, move it to executors (`executor.kubernetes.enabled`), which
 scale out across the cluster. Replicas share one node's CPU and memory, so size
-the node for all of them.
+the node for all of them. To have the number of replicas follow the load, see
+[Autoscaling](#autoscaling).
 
 Upgrading from a chart version before 0.2.0: the old Pod holds the
 control-plane lease as a pre-cluster hub, and `Recreate` stops it before the
@@ -498,6 +499,92 @@ new Pod starts, so the new Pod leads. Raise `replicaCount` after the upgrade.
 
 The PVC carries `helm.sh/resource-policy: keep`, so `helm uninstall` doesn't
 delete your database.
+
+### Autoscaling
+
+The chart can let a HorizontalPodAutoscaler set the number of replicas:
+
+```bash
+helm upgrade cloop deploy/helm/cloop-hub -n cloop --reuse-values \
+  --set autoscaling.enabled=true \
+  --set autoscaling.minReplicas=2 --set autoscaling.maxReplicas=4
+kubectl -n cloop get hpa cloop-cloop-hub
+```
+
+The autoscaler adds a replica when the hub Pods' average CPU use is above
+`autoscaling.targetCPUUtilizationPercentage` of what they request (75% by
+default), and removes one when it falls below. `replicaCount` is ignored while
+it is on. Each replica it adds is a hub cluster member like the ones above: it
+runs on the volume's node, upgrades roll, and the chart refuses to render it
+without persistence.
+
+Check three things before you turn it on:
+
+- **The cluster serves resource metrics.** The autoscaler reads CPU use from
+  metrics-server. AKS and GKE run it; on EKS, kind and most bare-metal clusters
+  you install it. Without it, `kubectl get hpa` shows `<unknown>` under
+  TARGETS and the replica count stays where it is.
+- **The node has room for `maxReplicas` + 1.** Every replica runs on the node
+  that holds the volume, and an update starts one more before it stops one. A
+  replica that doesn't fit stays Pending, and a cluster autoscaler can't help,
+  because no other node may run it. At the ceiling, an upgrade would wait on it
+  until `helm upgrade --wait` gives up.
+- **The requests match what a member uses.** The target is a percentage of
+  `resources.requests`, and the chart requests 100m of CPU per replica. Set
+  `resources.requests.cpu` to what one member uses under your usual load, or
+  the hub scales out at the first busy minute. Kubernetes computes the
+  percentage over every container in the Pod, taking a container's limit as
+  its request when it sets none, so the chart refuses a KMS plugin or an extra
+  container with neither.
+
+The autoscaler scales out quickly and in slowly. By default it adds at most two
+replicas a minute, once a minute of higher use agrees, and removes one replica
+every five minutes, once ten minutes of lower use agree. A replica that leaves
+hands its runs to the others, and its edge agents and dashboards reconnect to
+them, so scaling in often means handing over often.
+`autoscaling.behavior.scaleUp` and `scaleDown` take the HorizontalPodAutoscaler's
+own format; a direction you set replaces the chart's.
+
+| Value | Default | Notes |
+| --- | --- | --- |
+| `autoscaling.minReplicas`, `maxReplicas` | `2`, `4` | At least 1, and `maxReplicas` no lower than `minReplicas`. |
+| `autoscaling.targetCPUUtilizationPercentage` | `75` | A whole number. `0` turns it off. |
+| `autoscaling.targetMemoryUtilizationPercentage` | `0` | Off. Go returns memory to the system slowly, so a memory target scales out easily and rarely scales back in. |
+| `autoscaling.metrics` | `[]` | More `autoscaling/v2` metrics, added as written. The hub has no per-replica load metric of its own; your Ingress's request rate through a custom-metrics adapter is the usual choice. A CPU or memory utilization target here gets the same request check. |
+| `autoscaling.behavior` | `{}` | The chart's pace, above. |
+
+**The replica count and Helm.** The autoscaler owns the Deployment's replica
+count, but the chart still renders one whenever Helm talks to the cluster: on
+`helm upgrade` the count the Deployment has at that moment (kept between
+`minReplicas` and `maxReplicas`), so the upgrade leaves it alone, and on a
+first install `minReplicas`. If the chart left the count out, Helm would remove
+the field the previous revision set, and the Deployment would drop to one
+replica until the autoscaler raised it again: on the upgrade that turns the
+autoscaler on, and on any `helm rollback` (or `--atomic` failure) to a revision
+stored without it. A rollback still restores the count its revision had,
+which the autoscaler then corrects. To find the count, the chart reads the
+Deployment (`get`) and, on a first install, lists the namespace's Deployments
+(`list`); the account running Helm needs both.
+
+Tools that render with `helm template` and apply the result, such as Argo CD,
+get no count, which is right for an autoscaled Deployment. When you turn the
+autoscaler on for a running release that way, the tool removes the count it
+applied before, and the Deployment drops to one replica once, until the
+autoscaler raises it. The Kubernetes documentation on migrating Deployments to
+horizontal autoscaling explains how to avoid that.
+
+Turning the autoscaler off sets the Deployment back to `replicaCount`. Helm
+deletes the HorizontalPodAutoscaler only after it has updated the Deployment,
+so if the autoscaler acts in that moment, the count it chose stays. Run the
+upgrade again to set `replicaCount`.
+
+**Draining and node autoscalers.** The chart sets no PodDisruptionBudget.
+Every replica runs on one node, so draining that node has to evict all of them,
+and a budget would make the drain wait for replacements that can only start on
+the node being drained. A cluster autoscaler that empties the hub's node moves
+the hub the same way, restarting every member. To keep the hub where it is, add
+`cluster-autoscaler.kubernetes.io/safe-to-evict: "false"` (Cluster Autoscaler)
+or `karpenter.sh/do-not-disrupt: "true"` (Karpenter) to `podAnnotations`.
 
 ### In-cluster execution
 
@@ -677,6 +764,7 @@ moving off a KMS, `kms.previous` takes a `secrets.kms_previous` block, and
 | `secrets.create` | `false` | Evaluation only: values end up in the release manifest and in `helm get manifest`. |
 | `persistence.enabled` | `true` | `false` means an emptyDir: every restart discards all projects, tasks and sealed secrets. |
 | `kms.enabled` | `false` | Hold the secret store's keys in a KMS (above). The chart refuses a plugin sidecar with no image, Transit with no way to authenticate, and a KMS whose config can't reach the hub. |
+| `autoscaling.enabled` | `false` | A HorizontalPodAutoscaler sets the number of replicas ([Autoscaling](#autoscaling)). |
 
 ### Refusals
 
@@ -693,8 +781,14 @@ which is always included, so turning off an optional template can't remove one.
 | `oidc.enabled` with `config.fromConfigMap=false` | No OIDC settings would reach the hub, so the release would report SSO and serve token auth. |
 | `executor.kubernetes` RBAC with no named ServiceAccount | The RoleBinding would target `default`, granting Pod create/delete to every Pod in the namespace that does not name an account. |
 | `persistence.existingClaim` with `enabled=false` | The claim would be ignored, and the hub would run on an emptyDir while appearing to use your volume. |
-| More than one replica (or `strategy.type=RollingUpdate`) without persistence | Each Pod would run on its own emptyDir: separate hubs with separate databases behind one Service. |
+| More than one replica (`replicaCount` or an autoscaler's `maxReplicas` above 1, or `strategy.type=RollingUpdate`) without persistence | Each Pod would run on its own emptyDir: separate hubs with separate databases behind one Service. |
 | More than one replica with `persistence.accessMode=ReadWriteOncePod` | Only one Pod could mount the volume; the others would never start. |
+| An autoscaler whose `minReplicas` is below 1, or whose `maxReplicas` is below `minReplicas` | A hub with no replica answers nothing. |
+| An autoscaler with no CPU or memory target and no `metrics` | Kubernetes would quietly scale on 80% CPU, which the values don't say. |
+| A CPU or memory utilization target (in `autoscaling` or its `metrics`) while a container in the hub Pod has neither a request nor a limit for it | The autoscaler can't compute the percentage. It keeps the replica count where it is and says why only in its events. |
+| A utilization metric of a container the hub Pod doesn't run | Same: there is nothing to compute it from. |
+| A replica count or target that isn't a whole number | The autoscaler takes integers; `0.5` or `75%` would reach it as something else, or be refused by the API server at install. |
+| An `autoscaling` key the chart doesn't know, a metric whose `type` isn't one of autoscaling/v2's, or a `behavior` direction other than `scaleUp` and `scaleDown` | A misspelled key would be ignored without a word. |
 | `ingress.host` ≠ the host in `config.externalURL` | The login would loop back to the sign-in page without an error. |
 | A monitor with no certificate, or two certificate sources (`auto`, `existingSecret`, `selfSigned`) | The session token travels with every request, so the hub won't start a monitor without TLS, and exactly one source decides which certificate it serves. |
 | `auto` with `caBundle`, `workloadCAConfigMap` or `publiclyTrusted` | The hub issues the certificate and delivers its own CA, so each would describe one that isn't in use. |
@@ -871,7 +965,17 @@ can't run under. It runs the artifacts:
    trusting the hub's CA for its URL only, and runs `kubectl` through the
    Kubernetes access monitor, and the test then checks the forge, the audit
    trail and the cluster.
-9. Lints and renders the executor controller chart, installs it on the kind
+9. Runs `deploy/helm/hub_chart_test.go`, which renders the chart's autoscaler
+   and checks the HorizontalPodAutoscaler, the Deployment it drives and the
+   reason for each refusal. Then installs metrics-server on the kind cluster
+   and runs [`tests/kube`](../tests/kube/README.md#the-hub-autoscales-on-one-node)'s
+   autoscaling tests. Against the three replicas: turning the autoscaler on
+   keeps all three, it reads the Pods' CPU, scales the hub out to four members
+   and in to two, each time one cluster with one leader, and a later
+   `helm upgrade` leaves its count alone. Then a second release, installed with
+   the autoscaler on, is rolled back to that install without dropping below
+   its floor.
+10. Lints and renders the executor controller chart, installs it on the kind
    cluster in a namespace that enforces the restricted Pod Security profile and
    waits for both replicas. It asserts with `kubectl auth can-i` that the
    controller's account holds exactly the verbs it calls in its namespace and

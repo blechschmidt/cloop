@@ -6,7 +6,7 @@ type: application
 # Chart version tracks the chart's own shape. appVersion follows the cloop
 # release the default image tag points at; overriding image.tag without
 # overriding this is fine and expected.
-version: 0.6.0
+version: 0.7.0
 appVersion: "dev"
 
 home: https://github.com/blechschmidt/cloop
@@ -21,6 +21,7 @@ keywords:
 annotations:
   # Replicas form one hub cluster over one SQLite database, so they scale out
   # across processes on one node, not across nodes: the chart pins them to the
-  # node holding the ReadWriteOnce volume. Capacity to run work scales out
-  # through executors instead.
+  # node holding the ReadWriteOnce volume, whether replicaCount or the
+  # HorizontalPodAutoscaler (autoscaling.enabled) sets their number. Capacity
+  # to run work scales out through executors instead.
   cloop.dev/replicas: "one node; see docs/architecture/hub-cluster.md"

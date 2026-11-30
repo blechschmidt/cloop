@@ -104,6 +104,98 @@ Everything here fails the render rather than warning. A warning during
 {{- fail "executor.kubernetes.enabled is true but serviceAccount.automountServiceAccountToken is false. In-cluster mode authenticates with the projected token; without it the executor cannot start anything." }}
 {{- end }}
 
+{{/* --- autoscaling (Task 20532) ---------------------------------------
+  A HorizontalPodAutoscaler that cannot do its job fails quietly: it holds the
+  Deployment where it is and says why only in its own events. Each refusal
+  here is a value set that would install one like that, or one that would act
+  on something other than what the values say.
+*/}}
+{{- $as := include "cloop-hub.autoscaling" . | fromJson }}
+{{- $asKeys := list "enabled" "minReplicas" "maxReplicas" "targetCPUUtilizationPercentage" "targetMemoryUtilizationPercentage" "metrics" "behavior" }}
+{{- range $k, $_ := (default dict .Values.autoscaling) }}
+{{- if not (has $k $asKeys) }}
+{{- fail (printf "autoscaling.%s is not a setting of this chart, which knows %s. A misspelt key would be ignored without a word, and the autoscaler would run on the default it was meant to change." $k (join ", " $asKeys)) }}
+{{- end }}
+{{- end }}
+{{- if $as.enabled }}
+{{- range $k := list "minReplicas" "maxReplicas" "targetCPUUtilizationPercentage" "targetMemoryUtilizationPercentage" }}
+{{- if not (regexMatch "^[0-9]+$" (toString (get $as $k))) }}
+{{- fail (printf "autoscaling.%s is %q; it must be a whole number, 0 or more. The autoscaler takes integers, and a value Helm reads otherwise would reach it as something else." $k (toString (get $as $k))) }}
+{{- end }}
+{{- end }}
+{{- $min := int $as.minReplicas }}
+{{- $max := int $as.maxReplicas }}
+{{- if lt $min 1 }}
+{{- fail (printf "autoscaling.minReplicas is %d. The autoscaler never goes below it, and a hub with no replica answers nothing: no dashboard, no edge agent, no run's git proxy. Set it to 1 or more." $min) }}
+{{- end }}
+{{- if lt $max $min }}
+{{- fail (printf "autoscaling.maxReplicas (%d) is below autoscaling.minReplicas (%d)." $max $min) }}
+{{- end }}
+{{- if and (eq (int $as.targetCPUUtilizationPercentage) 0) (eq (int $as.targetMemoryUtilizationPercentage) 0) (empty $as.metrics) }}
+{{- fail "autoscaling.enabled is true with nothing to scale on: targetCPUUtilizationPercentage and targetMemoryUtilizationPercentage are 0 and metrics is empty. Kubernetes would quietly scale on 80% CPU instead, which is not what these values say.\nSet a target, or list a metric." }}
+{{- end }}
+{{- range $direction, $_ := (default dict $as.behavior) }}
+{{- if not (has $direction (list "scaleUp" "scaleDown")) }}
+{{- fail (printf "autoscaling.behavior.%s is not a direction; the autoscaler's behavior has scaleUp and scaleDown." $direction) }}
+{{- end }}
+{{- end }}
+{{- /*
+  A Utilization target is a percentage of what the Pod requests, which
+  Kubernetes sums over every container in it (or reads from one, for a
+  ContainerResource metric) and cannot compute when a container has none: the
+  autoscaler then holds the replicas where they are and says why only in its
+  events. A container's limit counts, because Kubernetes takes it as the
+  request when none is set. The containers are the hub, the KMS plugin when
+  it runs, and any added beside it.
+*/}}
+{{- $containers := list (dict "name" "hub" "path" "resources" "resources" (default dict .Values.resources)) }}
+{{- if and $kms.enabled (eq $kms.provider "kmsv2") $kms.plugin.enabled }}
+{{- $containers = append $containers (dict "name" "kms-plugin" "path" "kms.plugin.resources" "resources" (default dict $kms.plugin.resources)) }}
+{{- end }}
+{{- range $i, $c := $kms.plugin.extraContainers }}
+{{- $containers = append $containers (dict "name" (toString (default "" (get (default dict $c) "name"))) "path" (printf "kms.plugin.extraContainers[%d].resources" $i) "resources" (default dict (get (default dict $c) "resources"))) }}
+{{- end }}
+{{- /* Each target: what it reads, from which containers ("" for all). */}}
+{{- $percentages := list }}
+{{- range $res, $pct := dict "cpu" (int $as.targetCPUUtilizationPercentage) "memory" (int $as.targetMemoryUtilizationPercentage) }}
+{{- if gt $pct 0 }}
+{{- $percentages = append $percentages (dict "resource" $res "container" "" "what" (printf "autoscaling targets %s at %d%% of what the Pod requests" $res $pct)) }}
+{{- end }}
+{{- end }}
+{{- range $i, $m := $as.metrics }}
+{{- if not (and (kindIs "map" $m) (has (toString (get $m "type")) (list "Resource" "Pods" "Object" "External" "ContainerResource"))) }}
+{{- fail (printf "autoscaling.metrics[%d] is not an autoscaling/v2 metric: each entry is a map whose type is Resource, Pods, Object, External or ContainerResource, with the matching section beside it." $i) }}
+{{- end }}
+{{- $t := get $m "type" }}
+{{- if has $t (list "Resource" "ContainerResource") }}
+{{- $spec := default dict (get $m (ternary "resource" "containerResource" (eq $t "Resource"))) }}
+{{- if eq (toString (dig "target" "type" "" $spec)) "Utilization" }}
+{{- $res := toString (default "" (get $spec "name")) }}
+{{- $percentages = append $percentages (dict "resource" $res "container" (toString (default "" (get $spec "container"))) "what" (printf "autoscaling.metrics[%d] targets %s utilization" $i $res)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $p := $percentages }}
+{{- $matched := false }}
+{{- range $c := $containers }}
+{{- if or (eq $p.container "") (eq $p.container $c.name) }}
+{{- $matched = true }}
+{{- $amount := or (get (default dict (get $c.resources "requests")) $p.resource) (get (default dict (get $c.resources "limits")) $p.resource) }}
+{{- if not $amount }}
+{{- fail (printf "%s, and %s has neither requests.%s nor limits.%s. Kubernetes computes the percentage of what each container requests, and with none the autoscaler cannot: it holds the replicas where they are and reports FailedGetResourceMetric in its events.\nSet %s.requests.%s (a LimitRange's default is invisible to the chart, so state it here)." $p.what $c.path $p.resource $p.resource $c.path $p.resource) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not $matched }}
+{{- $names := list }}
+{{- range $c := $containers }}
+{{- $names = append $names $c.name }}
+{{- end }}
+{{- fail (printf "%s of container %q, which the hub Pod does not run; its containers are %s." $p.what $p.container (join ", " $names)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{/* --- replicas -------------------------------------------------------
   Every replica is a member of one hub cluster serving one SQLite database
   (docs/architecture/hub-cluster.md). What makes that work is the shared
@@ -111,10 +203,11 @@ Everything here fails the render rather than warning. A warning during
   separate hub with a separate database, and a volume only one Pod may mount
   leaves the others unable to start. SQLite's WAL additionally needs every
   process on one kernel; deployment.yaml pins the replicas to one node for that.
+  An autoscaler that may add replicas counts as more than one.
 */}}
 {{- if include "cloop-hub.coexist" . }}
 {{- if not .Values.persistence.enabled }}
-{{- fail "more than one hub Pod can run at once (replicaCount > 1, or strategy.type=RollingUpdate), but persistence.enabled is false — each Pod would get its own emptyDir and so its own database: separate hubs behind one Service, each showing a different set of projects and runs.\nEnable persistence so the replicas share one volume." }}
+{{- fail "more than one hub Pod can run at once (replicaCount > 1, an autoscaler whose maxReplicas is above 1, or strategy.type=RollingUpdate), but persistence.enabled is false — each Pod would get its own emptyDir and so its own database: separate hubs behind one Service, each showing a different set of projects and runs.\nEnable persistence so the replicas share one volume." }}
 {{- end }}
 {{- if eq .Values.persistence.accessMode "ReadWriteOncePod" }}
 {{- fail "more than one hub Pod can run at once, but persistence.accessMode is ReadWriteOncePod: only one of them could mount the volume, and the rest would never start.\nUse ReadWriteOnce — the replicas are pinned to one node, which is what ReadWriteOnce allows." }}

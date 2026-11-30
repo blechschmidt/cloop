@@ -1,6 +1,6 @@
 # Git proxy and kube guard on Kubernetes, end to end
 
-Three tests, on a real cluster:
+Six tests, on a real cluster:
 
 - [`TestGitProxyAndKubeGuardOnKubernetes`](#what-it-builds) runs a workload Pod
   through both monitors on the hub the Helm chart installed — the rest of this
@@ -14,8 +14,11 @@ Three tests, on a real cluster:
 - [`TestAPodRunsTheDigestItsTagResolvedTo`](#a-pod-runs-the-digest-its-tag-resolved-to)
   serves a registry in the cluster and shows a Pod running the digest its
   image's tag named at dispatch, after the tag has moved, and a signed image
-  admitted and an unsigned one refused under `require_signature` (Task 20457) —
-  the last section.
+  admitted and an unsigned one refused under `require_signature` (Task 20457);
+- [`TestTheHubAutoscalesOnOneNode`](#the-hub-autoscales-on-one-node) turns on
+  the chart's HorizontalPodAutoscaler and has it scale the hub cluster out and
+  back in, and `TestRollingBackAnAutoscaledInstallKeepsItsFloor` rolls an
+  autoscaled release back to its install (Task 20532) — the last section.
 
 `kube_test.go` runs a workload Pod through the git interception proxy and the
 Kubernetes access monitor on a hub that `deploy/helm/cloop-hub` installed, and
@@ -321,3 +324,63 @@ Each test's state helper Pod has a name of its own and a one-second grace
 period. One shared name let a test adopt the previous test's helper while it was
 still terminating, since `sleep` as PID 1 ignores SIGTERM. The test then lost the
 helper half-way through, which is how this test's second CI run failed.
+
+## The hub autoscales on one node
+
+`autoscale_test.go` holds two tests of the chart's HorizontalPodAutoscaler
+(`autoscaling.enabled`, [deploy/README.md](../../deploy/README.md#autoscaling)),
+checking what only a cluster shows. They build no image and dispatch no run, so
+together they take about two minutes once the metrics API answers.
+
+`TestTheHubAutoscalesOnOneNode` turns the autoscaler on for the installed
+release:
+
+1. Waits until `kubectl top pods` reports the hub's Pods: the autoscaler reads
+   the same resource metrics API.
+2. Upgrades the release with the autoscaler on, between 2 replicas and one more
+   than the release runs, with a CPU target of 1%, which every hub exceeds idle,
+   and both scaling directions made fast. A `kubectl get --watch` of the
+   Deployment's replica count runs across the upgrade, and no count it sees may
+   fall below the one the release had. A chart that left the count out would
+   drop the hub to one replica here, and one that rendered `minReplicas` would
+   drop it to two; both fail. The release's manifest must carry the live count.
+3. Waits for the autoscaler's `ScalingActive` condition and a CPU reading, which
+   proves the chart's requests let it compute a percentage.
+4. Waits for the ceiling: every replica running and ready, all of them live
+   members of one hub cluster with one leader (`cloop hub cluster status
+   --json` in a Pod), all on one node.
+5. Runs `helm upgrade` again with nothing changed, watching the count: it must
+   stay at the ceiling.
+6. Raises the target to 10000%, which nothing reaches, and waits for the floor
+   of two, again one cluster with one leader.
+7. Turns the autoscaler off. The HorizontalPodAutoscaler must be gone and the
+   release back at the replicas it had. Helm updates the Deployment before it
+   deletes the autoscaler, so if the autoscaler acts in between, the test runs
+   the upgrade again, as `deploy/README.md` tells an operator to. This step also
+   runs when the test fails, within the test's nine minutes.
+
+The autoscaling values it set stay in the release's values, as everything a test
+sets with `--reuse-values` does, but they do nothing while `autoscaling.enabled`
+is false.
+
+`TestRollingBackAnAutoscaledInstallKeepsItsFloor` installs a second release,
+`e2e-as-<stamp>` in `cloop-e2e-autoscale-<stamp>`, with the autoscaler on from
+the start and the installed release's image. The install must store
+`minReplicas` as its replica count. Once the autoscaler has raised it to its
+ceiling and an upgrade has stored that, `helm rollback` to the install, which
+applies the stored revision without rendering it, must not take the count below
+the floor; an install stored without a count dropped it to one in the same
+test. The test uninstalls the release and deletes the namespace afterwards,
+unless `CLOOP_KUBE_E2E_KEEP` is set.
+
+Both need the cluster to serve resource metrics. CI installs metrics-server on
+its kind cluster with `--kubelet-insecure-tls`, which kind's self-signed kubelet
+certificates need; k3s runs a metrics-server of its own. The first needs the
+release to keep a volume (`persistence.enabled`, the default). On a cluster of
+one node, as kind's and k3s's are here, "all on one node" cannot fail, and the
+tests say so; `deploy/helm/hub_chart_test.go` checks the co-location term.
+
+```bash
+CLOOP_KUBE_E2E_KUBECONFIG=/tmp/kubeconfig go test ./tests/kube/ \
+  -run '^(TestTheHubAutoscalesOnOneNode|TestRollingBackAnAutoscaledInstallKeepsItsFloor)$' -count=1 -v -timeout 30m
+```

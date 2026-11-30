@@ -1,0 +1,42 @@
+{{- /*
+The HorizontalPodAutoscaler for the hub Deployment (autoscaling.enabled).
+
+Every replica it adds joins the one hub cluster, on the node holding the volume
+(deployment.yaml's co-location term), so it scales a control plane's request,
+WebSocket and agent load within one node; _validate.tpl refuses what would make
+that unsafe or make the autoscaler silently do nothing.
+*/}}
+{{- $as := include "cloop-hub.autoscaling" . | fromJson }}
+{{- if $as.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "cloop-hub.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cloop-hub.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "cloop-hub.fullname" . }}
+  minReplicas: {{ int $as.minReplicas }}
+  maxReplicas: {{ int $as.maxReplicas }}
+  metrics:
+    {{- /* _validate.tpl holds each target to a whole number, 0 for none. */}}
+    {{- range $res, $pct := dict "cpu" (int $as.targetCPUUtilizationPercentage) "memory" (int $as.targetMemoryUtilizationPercentage) }}
+    {{- if gt $pct 0 }}
+    - type: Resource
+      resource:
+        name: {{ $res }}
+        target:
+          type: Utilization
+          averageUtilization: {{ $pct }}
+    {{- end }}
+    {{- end }}
+    {{- with $as.metrics }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  behavior:
+    {{- include "cloop-hub.autoscalingBehavior" . | fromJson | toYaml | nindent 4 }}
+{{- end }}
