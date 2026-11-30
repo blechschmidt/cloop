@@ -558,7 +558,11 @@ What each customer used, over any period, is in the usage ledger
 (`pkg/metering`): every hub process records the model spend, executor time,
 pool storage and egress it observes, each fact once, and the cluster leader
 rolls it up by the hour and the day
-([usage and billing data](../guides/usage-ledger.md)).
+([usage and billing data](../guides/usage-ledger.md)). The leader also passes
+Azure's bill for customer-dedicated nodes through to the same ledger
+(`pkg/cloudcost`): estimated as the nodes run, then replaced by what Azure
+billed, with cost it cannot attribute kept as the provider's overhead
+([cloud costs](../guides/cloud-costs.md)).
 
 **Joining and leaving.** A person gets an account by signing in or through SCIM
 provisioning (`pkg/scim`, `pkg/provision`). They ask for access with grant
@@ -973,6 +977,7 @@ each one is for.
 | `pkg/quota` | quotas and admission |
 | `pkg/quotastore` | per-identity quotas and overrides in the hub database |
 | `pkg/metering` | the per-customer usage ledger: what the hub records of model spend, executor time, pool storage and egress, each fact once under an id derived from it, the runtime meter a run is timed with, the hourly and daily rollups, and `cloop usage report` |
+| `pkg/cloudcost` | passing a cloud's bill for customer-dedicated nodes through to the customers: each node-hour estimated at Azure's public price, Azure's billed cost read daily from Cost Management and attributed by tags checked against the hub's record, the reversals that replace estimates, the provider overhead, and `cloop cost cloud` |
 | `pkg/approvalnotify` | telling approvers that a request or a token is waiting for them |
 | `pkg/claudecodeauth` | Claude Code sign-in per identity, driven from the browser |
 | `pkg/copilotauth` | keeping each person's Copilot CLI separate from everyone else's |

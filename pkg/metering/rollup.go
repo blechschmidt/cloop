@@ -73,10 +73,20 @@ type PruneResult struct {
 	// Nodes are dedicated nodes' records (Task 20525), kept as long as the
 	// hourly rollups: they are what a cloud bill is attributed by.
 	Nodes int
+	// CloudCost is rows of the cloud cost record (Task 20526): estimates,
+	// billed lines, postings, synced days and nodes' estimate cursors.
+	CloudCost int
 }
 
 // Rows is every row the pass deleted.
-func (r PruneResult) Rows() int { return r.Events + r.Hourly + r.Meters + r.Nodes }
+func (r PruneResult) Rows() int { return r.Events + r.Hourly + r.Meters + r.Nodes + r.CloudCost }
+
+// CloudCostMinKeep is the shortest time the cloud cost record is kept, however
+// short the raw window: longer than any day a sync or an estimate asks about
+// again (pkg/cloudcost's MaxBackfillDays and its estimate horizon), because the
+// record is what makes each of those steps happen once — a day whose record
+// was gone would be posted, or its estimates replaced, a second time.
+const CloudCostMinKeep = 70 * 24 * time.Hour
 
 // Prune applies r to db at now. It deletes only events the cluster leader has
 // folded into the rollups already: an event not folded yet is never deleted,
@@ -95,6 +105,17 @@ func Prune(db *statedb.DB, r Retention, now time.Time, dryRun bool) (PruneResult
 		}
 		n, err = db.PruneUsageMeters(now.Add(-r.RawMaxAge), dryRun)
 		res.Meters = n
+		if err != nil {
+			errs = append(errs, err)
+		}
+		// The cloud cost record goes with the raw events, but never inside
+		// the days a sync may still ask about.
+		keep := r.RawMaxAge
+		if keep < CloudCostMinKeep {
+			keep = CloudCostMinKeep
+		}
+		n, err = db.PruneCloudCost(now.Add(-keep), dryRun)
+		res.CloudCost = n
 		if err != nil {
 			errs = append(errs, err)
 		}

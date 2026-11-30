@@ -109,7 +109,10 @@ func BuildReport(db *statedb.DB, q Query, now time.Time) (Report, error) {
 	if err != nil {
 		return Report{}, fmt.Errorf("metering: read usage: %w", err)
 	}
-	names := map[string][2]string{ProviderBucket: {ProviderBucket, "Provider (usage no customer owns)"}}
+	names := map[string][2]string{
+		ProviderBucket: {ProviderBucket, "Provider (usage no customer owns)"},
+		OverheadBucket: {OverheadBucket, "Provider overhead (cloud cost attributed to no customer)"},
+	}
 	if rows, err := db.ListCustomers(); err == nil {
 		for _, c := range rows {
 			names[c.ID] = [2]string{c.Slug, c.Name}
@@ -148,9 +151,9 @@ func BuildReport(db *statedb.DB, q Query, now time.Time) (Report, error) {
 	}
 	sort.Slice(rep.Customers, func(i, j int) bool {
 		a, b := rep.Customers[i], rep.Customers[j]
-		// The provider's own usage last.
-		if (a.CustomerID == ProviderBucket) != (b.CustomerID == ProviderBucket) {
-			return b.CustomerID == ProviderBucket
+		// The provider's own usage last, its overhead after it.
+		if ra, rb := bucketRank(a.CustomerID), bucketRank(b.CustomerID); ra != rb {
+			return ra < rb
 		}
 		if a.Slug != b.Slug {
 			return a.Slug < b.Slug
@@ -161,6 +164,18 @@ func BuildReport(db *statedb.DB, q Query, now time.Time) (Report, error) {
 		rep.Customers = []CustomerUsage{}
 	}
 	return rep, nil
+}
+
+// bucketRank orders customers before the provider's own usage, and that
+// before the provider's overhead.
+func bucketRank(customerID string) int {
+	switch customerID {
+	case ProviderBucket:
+		return 1
+	case OverheadBucket:
+		return 2
+	}
+	return 0
 }
 
 // addKind adds t to the matching kind of usage.

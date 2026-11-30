@@ -237,6 +237,12 @@ Seven pages, best read in order. They are also listed on the
   about each customer's usage (model spend, executor time, pool storage and
   egress), `cloop usage report`, setting prices, how long the records are kept,
   and how they stay exact when hub processes restart or fail over.
+- **[Cloud costs of dedicated nodes](guides/cloud-costs.md)**: passing Azure's
+  bill for executor pools' dedicated nodes through to the customers: an
+  estimate of each node-hour as the nodes run, replaced once a day by what
+  Azure billed, attributed by tags the hub checks against its own records, with
+  an optional markup and a provider overhead bucket. Covers the Azure setup,
+  `cloop cost cloud sync` and `report`, and watching the sync.
 - **[SCIM provisioning](guides/scim-provisioning.md)**: letting Microsoft Entra
   ID or Okta keep the hub's users and groups up to date at `/scim/v2`, so that
   disabling someone there also locks them out of the hub: their sessions,

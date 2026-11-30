@@ -2492,6 +2492,55 @@ hour) at load, and `cloop config set` refuses it. How long the ledger is kept
 is under [Disk retention](#disk-retention) (`usage_event_days`,
 `usage_hourly_days`).
 
+### Cloud costs (`cloud_cost`)
+
+`cloud_cost:` passes Azure's bill for executor pools' dedicated nodes through to
+the customers whose nodes they are, in the
+[usage ledger](../guides/usage-ledger.md): an estimate of each node-hour as the
+nodes run, replaced once a day by what Azure billed. It is off unless
+`provider` is set. [Cloud costs of dedicated nodes](../guides/cloud-costs.md)
+explains how it works and how to set it up. Hub scope: `cloop ui` reads it with
+its instance overlay merged in.
+
+```yaml
+cloud_cost:
+  provider: azure
+  azure:
+    scope: /subscriptions/00000000-0000-0000-0000-000000000000
+    auth: client-secret                  # or workload-identity
+    tenant_id: 11111111-1111-1111-1111-111111111111
+    client_id: 22222222-2222-2222-2222-222222222222
+    client_secret_ref: azure-cost#AZURE_CLIENT_SECRET
+  sync_interval: 24h
+  requery_days: 3
+  backfill_days: 31
+  markup_percent:
+    acme: 12.5
+```
+
+| Key | Default | Range | What it does |
+| --- | --- | --- | --- |
+| `provider` | off | `azure` | Turns the pass-through on. |
+| `estimates` | `true` | — | Records an estimate of each node-hour until Azure's figures for its day arrive. |
+| `azure.scope` | — | a Cost Management scope | The subscription (`/subscriptions/<id>`), a resource group in it (`/subscriptions/<id>/resourceGroups/<name>`), a management group (`/providers/Microsoft.Management/managementGroups/<id>`) or a billing account (`/providers/Microsoft.Billing/billingAccounts/<id>`) whose cost is read. Required. |
+| `azure.auth` | — | `client-secret`, `workload-identity` | How the hub signs in. Required. |
+| `azure.tenant_id` | `AZURE_TENANT_ID` for workload identity | a GUID or domain | The Entra tenant. Required for `client-secret`. |
+| `azure.client_id` | `AZURE_CLIENT_ID` for workload identity | a GUID | The application or identity the hub signs in as. Required for `client-secret`. |
+| `azure.client_secret_ref` | — | a secret name, or `name#KEY` | The shared env secret holding the client secret. Required for `client-secret`. A `client_secret:` in the file is refused, with the section. |
+| `azure.token_file` | `AZURE_FEDERATED_TOKEN_FILE` | an absolute path | The federated token for workload identity. |
+| `azure.arm_endpoint`, `azure.authority_host`, `azure.prices_endpoint` | Azure's public cloud | `https` URLs | Another cloud's endpoints, such as a sovereign cloud's. |
+| `azure.api_version` | `2025-03-01` | an API version | The Cost Management API version. |
+| `azure.cost_type` | `ActualCost` | `ActualCost`, `AmortizedCost` | `AmortizedCost` spreads reservation and savings plan purchases over the days they cover. |
+| `sync_interval` | `24h` | `1h`–`24h` | How often the cluster leader asks for Azure's billed figures. A failed sync is tried again an hour later, and one Azure throttled when it said. |
+| `requery_days` | `3` | `1`–`14` | How many past days each sync asks about again, since Azure revises them. |
+| `backfill_days` | `31` | `1`–`62` | How far back the first sync looks. |
+| `markup_percent` | none | `0`–`1000` per customer | A markup charged on a customer's billed cloud cost as a line of its own, keyed by the customer's slug or ID. A customer two keys name at different percentages is charged none. |
+
+A section that fails these checks is switched off at load, and `cloop hub
+doctor` reports it under `cloudcost.config`. A markup naming no customer of the
+hub's, or one customer twice at different percentages, is logged and charged to
+nobody.
+
 ### Disk retention
 
 `retention:` controls the janitor the hub runs on a timer to keep `.cloop` from

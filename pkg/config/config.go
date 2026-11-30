@@ -430,6 +430,13 @@ type Config struct {
 	// metering.go.
 	Metering MeteringConfig `yaml:"metering,omitempty"`
 
+	// CloudCost passes a cloud's bill for customer-dedicated nodes through to
+	// the customers' usage: estimated as the nodes run, replaced by the
+	// cloud's billed figures once a day (Task 20526). Off unless a provider
+	// is named. Hub-scope: read by `cloop ui` with its per-instance overlay
+	// merged in. See cloudcost.go.
+	CloudCost CloudCostConfig `yaml:"cloud_cost,omitempty"`
+
 	// envShadow records what the file held for each credential the
 	// environment overrode, so Save can write the file's own value back
 	// instead of committing a secret that was deliberately kept out of it.
@@ -3831,6 +3838,10 @@ func (c *Config) validateAndClamp(path string) {
 	// sends no chunk text anywhere.
 	c.clampEmbeddings(path, warn)
 	c.clampMetering(warn)
+	// Cloud cost pass-through (Task 20526): a section with a secret in it, a
+	// scope that is no Cost Management scope, or an endpoint that is not
+	// https is switched off — off asks no cloud anything.
+	c.clampCloudCost(path, warn)
 	// Retention janitor: zero means "use the package default" for every
 	// field, so an out-of-range value falls back to zero and the hub runs the
 	// default policy. That is the conservative reading here — the opposite of
@@ -4079,6 +4090,8 @@ func (c *Config) sectionEnabled(key string) bool {
 		return c.Executors.ModelRelay.Enabled && c.Executors.ModelRelay.Broken == ""
 	case "knowledge.embeddings":
 		return c.Knowledge.Embeddings.Enabled
+	case "cloud_cost":
+		return c.CloudCost.Enabled()
 	}
 	return false
 }
@@ -4160,6 +4173,9 @@ func (c *Config) ValidateNumeric() error {
 	}
 	if err := ValidateMetering(c.Metering); err != nil {
 		return err
+	}
+	if err := ValidateCloudCost(c.CloudCost); err != nil {
+		return fmt.Errorf("cloud_cost: %w", err)
 	}
 	if c.Retention.IntervalHours != 0 && (c.Retention.IntervalHours < RetentionIntervalHoursLower || c.Retention.IntervalHours > RetentionIntervalHoursUpper) {
 		return fmt.Errorf("retention.interval_hours must be between %d and %d (or 0 for the default) (got %d)",

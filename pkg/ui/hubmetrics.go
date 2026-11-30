@@ -227,6 +227,11 @@ func registerHubCollectors() {
 			Collect:  withScrape(collectExecutorPools),
 		},
 		hubmetrics.CollectorSpec{
+			Name:     "cloud_cost",
+			Families: []*hubmetrics.Metric{hubmetrics.CloudCostSyncAge, hubmetrics.CloudCostUnattributed},
+			Collect:  withScrape(collectCloudCost),
+		},
+		hubmetrics.CollectorSpec{
 			Name: "knowledge_index",
 			Families: []*hubmetrics.Metric{hubmetrics.KnowledgeIndexDocuments, hubmetrics.KnowledgeIndexChunks,
 				hubmetrics.KnowledgeIndexBytes, hubmetrics.KnowledgeIndexVectors},

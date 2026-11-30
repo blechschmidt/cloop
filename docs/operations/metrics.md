@@ -169,6 +169,7 @@ cloop_hub_ca_rotation_phase               cloop_hub_ca_rotation_step_age_seconds
 cloop_hub_ca_runs_blocking                cloop_hub_ca_members_behind
 cloop_knowledge_index_documents           cloop_knowledge_index_chunks
 cloop_knowledge_index_bytes               cloop_knowledge_index_vectors
+cloop_cloud_cost_sync_age_seconds         cloop_cloud_cost_unattributed
 ```
 
 So `sum()` and `max()` over the cluster both give the right answer. A
@@ -1228,6 +1229,51 @@ here. Every dropped event is usage that no customer is billed for.
 
 ```promql
 sum by (kind, reason) (increase(cloop_usage_events_dropped_total[1h])) > 0
+```
+
+### Cloud cost
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `cloop_cloud_cost_sync_age_seconds` | gauge | `cloud` |
+| `cloop_cloud_cost_unattributed` | gauge | `cloud`, `currency` |
+| `cloop_cloud_cost_syncs_total` | counter | `cloud`, `outcome` |
+| `cloop_cloud_cost_throttled_total` | counter | `cloud`, `api` |
+
+With `cloud_cost` on, the cluster leader passes the cloud's bill for
+customer-dedicated nodes through to the usage ledger (see
+[Cloud costs](../guides/cloud-costs.md)). The ledger events it writes are
+counted in `cloop_usage_events_recorded_total` with the kinds
+`cloud_compute_estimate`, `cloud_cost_actual` and `cloud_cost_markup` and the
+sources `cloud_estimate` and `cloud_billing`.
+
+`cloop_cloud_cost_sync_age_seconds` is the time since the last sync of the
+cloud's billed figures finished, or since the first attempt when none has. The
+estimates keep coming whatever the cloud's billing does, so this is the gauge
+that tells you the customers' figures stopped being what the cloud billed.
+`cloop hub doctor` fails above 48 hours. `cloop_cloud_cost_unattributed` is the
+cost billed this UTC month that no customer could be attributed, in the
+currency billed: untagged resources, tags naming no customer or pool the hub
+knows, and tags that contradict the hub's own record of a pool. The provider
+carries it. Both gauges come from the leader only and are absent while
+`cloud_cost` is off.
+
+`cloop_cloud_cost_syncs_total` counts the syncs a member ran, by `outcome`:
+`ok`, `error` (tried again within the hour) or `throttled` (the cloud asked for
+a longer wait than the hub waits; tried again when it said).
+`cloop_cloud_cost_throttled_total` counts answers that told the hub to wait
+(HTTP 429), by `api`: `cost_query`, `retail_prices` or `token`.
+
+**The billed cost is not being synced**
+
+```promql
+max(cloop_cloud_cost_sync_age_seconds) > 172800
+```
+
+**Cost is landing on nobody**
+
+```promql
+max by (currency) (cloop_cloud_cost_unattributed) > 100
 ```
 
 ## Disk

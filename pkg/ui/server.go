@@ -754,6 +754,9 @@ type Server struct {
 	// the leader's schedule and the syncs people ask this member for. See
 	// knowledge_sync.go.
 	knowledgeSync knowledgeSyncState
+	// cloudCost is the cloud whose bill cloud_cost passes through, made
+	// when the leader first needs it (Task 20526). See cloudcost.go.
+	cloudCost cloudCostState
 	// knowledgeEmbed is the embedding client knowledge.embeddings names
 	// (Task 20471), kept while the section is unchanged.
 	knowledgeEmbed knowledgeEmbedState
@@ -1684,6 +1687,10 @@ func (s *Server) Run(ctx context.Context) error {
 	// See usage_ledger.go.
 	go s.watchUsage(watcherCtx)
 	s.runLeaderDuty(watcherCtx, "usage-ledger", s.watchUsageLedger)
+	// Passes the cloud's bill for customer-dedicated nodes through to the
+	// ledger (Task 20526): the leader estimates the nodes' hours and, once a
+	// day, replaces them with the cloud's billed figures. See cloudcost.go.
+	s.runLeaderDuty(watcherCtx, "cloud-cost", s.watchCloudCost)
 	go s.watchKubeGuardUpstreams(watcherCtx)
 	// The daily isolation probe of every executor's runtime (Task 20439), on
 	// every member: each probes the devices whose sockets it holds, and the

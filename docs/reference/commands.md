@@ -2196,7 +2196,7 @@ cloop usage report --customer provider --json          # what no customer owns
 
 | Flag | What it does |
 | --- | --- |
-| `--customer` | A customer's slug or id, or `provider` for usage no customer owns. Default: every customer |
+| `--customer` | A customer's slug or id, `provider` for usage no customer owns, or `provider-overhead` for cloud cost attributed to nobody. Default: every customer |
 | `--from` | Start of the period: a date (midnight UTC) or an RFC 3339 time. Default: the start of this month |
 | `--to` | End of the period, exclusive. Default: now |
 | `--json` | Machine-readable output |
@@ -2205,6 +2205,33 @@ cloop usage report --customer provider --json          # what no customer owns
 The period is read to whole hours. The report gives each customer's total per
 kind of usage, the amount in USD at the prices recorded with each event, and the
 same per project.
+
+### `cloop cost cloud`
+
+Pass Azure's bill for executor pools' dedicated nodes through to the customers
+(see [Cloud costs of dedicated nodes](../guides/cloud-costs.md)). The hub's
+cluster leader does this on its own once `cloud_cost` is configured; these
+commands run it now, and show what it recorded. Both read the control-plane
+database directly, so run them on the hub host, in the hub's directory or with
+`--workdir`. `sync` signs in to Azure with the hub's own credential, from the
+hub's secret store.
+
+```bash
+cloop cost cloud sync --dry-run          # read and attribute Azure's billed cost, write nothing
+cloop cost cloud sync                    # estimate new node-hours and record the billed cost now
+cloop cost cloud report --customer acme --from 2026-11-01 --to 2026-12-01
+```
+
+| Flag | Command | What it does |
+| --- | --- | --- |
+| `--days` | `sync` | Ask about this many past days. Default: the last sync's window, from three days back |
+| `--dry-run` | `sync` | Read and attribute the billed cost, print it, and write nothing |
+| `--customer` | `report` | A customer's slug or id, `provider` or `provider-overhead`. Default: every customer and the overhead |
+| `--from`, `--to` | `report` | The period in whole UTC days. Default: this month to the end of today |
+| `--lines` | `report` | How many of the overhead's largest lines to list (default 20) |
+| `--port` | both | Read the configuration of the hub on this port, merging its instance overlay |
+| `--json` | both | Machine-readable output |
+| `--workdir` | both | Hub directory holding `.cloop/state.db` |
 ### `cloop hub telemetry`
 
 Read the diagnostic trail that the dashboard and the display-glasses page

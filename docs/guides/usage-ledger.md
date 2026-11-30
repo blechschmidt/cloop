@@ -20,6 +20,15 @@ was recorded, and where the hub measured it.
 | `executor_seconds` | seconds | from a run's dispatch to its end, and each dashboard helper call |
 | `storage_gb_hours` | gb_hours | the volume capacity of an executor pool, by the hour |
 | `egress_bytes` | bytes | what a run sent and received through the hub's egress proxy |
+| `cloud_compute_estimate` | node_hours | each hour of a customer's dedicated node, priced at Azure's public rate, until Azure's figure for the day arrives |
+| `cloud_cost_actual` | the currency billed (`eur`, `usd`, …) | what Azure billed for a customer's resources each day |
+| `cloud_cost_markup` | the currency billed | a markup charged on that, as a line of its own |
+
+The three cloud kinds are recorded only with `cloud_cost` on; see
+[Cloud costs of dedicated nodes](cloud-costs.md). They are the only kinds that
+can be negative: when Azure's figure for a day arrives, the hub reverses the
+day's estimates with events of the opposite quantity rather than changing them,
+and a revised figure reverses the one before it.
 
 Where the numbers come from:
 
@@ -68,7 +77,8 @@ cloop usage report --customer provider --json
 ```
 
 `--from` and `--to` take a date (midnight UTC) or an RFC 3339 time and are read
-to whole hours. `--customer` takes a slug, an id or `provider`. The report
+to whole hours. `--customer` takes a slug, an id, `provider`, or
+`provider-overhead` for cloud cost attributed to no customer. The report
 lists each customer's total per kind, the amount in USD at the prices recorded,
 and the same per project. `--json` prints the same data for scripts.
 

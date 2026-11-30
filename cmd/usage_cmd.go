@@ -20,6 +20,7 @@ import (
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 
+	"github.com/blechschmidt/cloop/pkg/cloudcost"
 	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/janitor"
 	"github.com/blechschmidt/cloop/pkg/metering"
@@ -50,8 +51,9 @@ price as the hub recorded it, and the same per project.
 
 --from and --to take a date (2026-11-01, midnight UTC) or an RFC 3339 time, and are
 read to whole hours. --from defaults to the start of this month and --to to now.
---customer takes a customer's slug or id, or "provider" for the usage no customer owns;
-without it every customer is shown.`,
+--customer takes a customer's slug or id, "provider" for the usage no customer owns, or
+"provider-overhead" for cloud cost attributed to nobody; without it every customer is
+shown.`,
 	Args: cobra.NoArgs,
 	RunE: runUsageReport,
 }
@@ -82,7 +84,7 @@ func parseUsageTime(flag, v string) (time.Time, error) {
 // usageCustomerID resolves --customer to the id the ledger records.
 func usageCustomerID(db *statedb.DB, v string) (string, error) {
 	v = strings.TrimSpace(v)
-	if v == "" || v == metering.ProviderBucket {
+	if v == "" || v == metering.ProviderBucket || v == metering.OverheadBucket {
 		return v, nil
 	}
 	rows, err := db.ListCustomers()
@@ -204,9 +206,10 @@ func usageUSD(v float64) string {
 	return fmt.Sprintf("$%.2f", v)
 }
 
-// usagePriced renders a kind's amount, or nothing for one with no price.
+// usagePriced renders a kind's amount, or nothing for one with no price or
+// whose quantity is the amount itself.
 func usagePriced(k metering.KindUsage) string {
-	if k.AmountUSD == 0 || k.Kind == metering.KindModelCostUSD {
+	if k.AmountUSD == 0 || k.Kind == metering.KindModelCostUSD || (metering.InCurrency(k.Kind) && k.Unit == metering.UnitUSD) {
 		return ""
 	}
 	return usageUSD(k.AmountUSD)
@@ -229,6 +232,8 @@ func usageQuantity(unit string, q float64) string {
 		return fmt.Sprintf("%.0f s", q)
 	case metering.UnitGBHours:
 		return fmt.Sprintf("%.2f GiB-h", q)
+	case metering.UnitNodeHours:
+		return fmt.Sprintf("%.1f node-h", q)
 	case metering.UnitBytes:
 		const k = 1024.0
 		switch {
@@ -240,6 +245,9 @@ func usageQuantity(unit string, q float64) string {
 			return fmt.Sprintf("%.1f KiB", q/k)
 		}
 		return fmt.Sprintf("%.0f B", q)
+	}
+	if metering.IsCurrencyUnit(unit) {
+		return cloudcost.FormatMoney(unit, q)
 	}
 	return fmt.Sprintf("%g %s", q, unit)
 }

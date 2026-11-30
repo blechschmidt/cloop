@@ -181,6 +181,12 @@ func steps(dir string, cfg *config.Config, opts Options, wal walSample, rep *Rep
 		step{"knowledge.embeddings", "Knowledge embeddings", func(_ context.Context, add addFn) {
 			checkKnowledgeEmbeddings(dir, cfg, add)
 		}},
+		// Beside it: the other cloud the hub asks on its own behalf — the
+		// prices and billed cost of customers' dedicated nodes, and whether
+		// the daily sync of the billed cost keeps up (Task 20526).
+		step{"cloudcost", "Cloud cost pass-through", func(_ context.Context, add addFn) {
+			checkCloudCost(dir, cfg, add)
+		}},
 		// Beside the storage the projects live in: whether any registered
 		// project's directory overlaps what the hub must never bind (Task 20418).
 		step{"projects.confinement", "Project directories", func(_ context.Context, add addFn) {

@@ -88,30 +88,35 @@ const (
 )
 
 // ProviderBucket is the customer id of usage no customer owns: the projects,
-// pools and CI rules of the hub's provider.
+// pools and CI rules of the hub's provider. Cloud cost the hub could not
+// attribute at all is OverheadBucket's instead.
 const ProviderBucket = "provider"
 
-// kindUnits is the unit each kind is recorded in.
+// kindUnits is the unit each kind is recorded in. The kinds in the currency a
+// cloud billed in (InCurrency) have no fixed unit: each event names its own.
 var kindUnits = map[string]string{
-	KindModelTokens:     UnitTokens,
-	KindModelCostUSD:    UnitUSD,
-	KindExecutorSeconds: UnitSeconds,
-	KindStorageGBHours:  UnitGBHours,
-	KindEgressBytes:     UnitBytes,
+	KindModelTokens:          UnitTokens,
+	KindModelCostUSD:         UnitUSD,
+	KindExecutorSeconds:      UnitSeconds,
+	KindStorageGBHours:       UnitGBHours,
+	KindEgressBytes:          UnitBytes,
+	KindCloudComputeEstimate: UnitNodeHours,
 }
 
 // Kinds returns every kind, in the order reports list them.
 func Kinds() []string {
-	return []string{KindModelCostUSD, KindModelTokens, KindExecutorSeconds, KindStorageGBHours, KindEgressBytes}
+	return []string{KindModelCostUSD, KindModelTokens, KindExecutorSeconds, KindStorageGBHours, KindEgressBytes,
+		KindCloudCostActual, KindCloudCostMarkup, KindCloudComputeEstimate}
 }
 
 // Sources returns every source.
 func Sources() []string {
 	return []string{SourceModelRelay, SourceCIRelay, SourceRunOutcome, SourceRunMeter, SourceHelper,
-		SourcePoolStorage, SourceEgressProxy}
+		SourcePoolStorage, SourceEgressProxy, SourceCloudEstimate, SourceCloudBilling}
 }
 
-// UnitOf returns the unit kind is recorded in, "" for an unknown kind.
+// UnitOf returns the unit kind is recorded in: "" for an unknown kind, and
+// for a kind in the currency a cloud billed in, whose events each name theirs.
 func UnitOf(kind string) string { return kindUnits[kind] }
 
 // Bucket returns the customer id usage of a resource owned by customerID is
@@ -186,20 +191,37 @@ func (e Event) Validate() error {
 	switch {
 	case strings.TrimSpace(e.ID) == "":
 		return fmt.Errorf("%w: no id", ErrInvalidEvent)
-	case UnitOf(e.Kind) == "":
+	case !KnownKind(e.Kind):
 		return fmt.Errorf("%w: unknown kind %q", ErrInvalidEvent, e.Kind)
-	case e.Unit != "" && e.Unit != UnitOf(e.Kind):
+	case InCurrency(e.Kind) && !IsCurrencyUnit(e.Unit):
+		return fmt.Errorf("%w: %s is recorded in the currency billed, an ISO 4217 code in lower case, not %q",
+			ErrInvalidEvent, e.Kind, e.Unit)
+	case !InCurrency(e.Kind) && e.Unit != "" && e.Unit != UnitOf(e.Kind):
 		return fmt.Errorf("%w: %s is recorded in %s, not %s", ErrInvalidEvent, e.Kind, UnitOf(e.Kind), e.Unit)
 	case !knownSource(e.Source):
 		return fmt.Errorf("%w: unknown source %q", ErrInvalidEvent, e.Source)
 	case e.OccurredAt.IsZero():
 		return fmt.Errorf("%w: no time", ErrInvalidEvent)
-	case math.IsNaN(e.Quantity) || math.IsInf(e.Quantity, 0) || e.Quantity < 0:
+	case math.IsNaN(e.Quantity) || math.IsInf(e.Quantity, 0) || (e.Quantity < 0 && !Signed(e.Kind)):
+		// Only a cloud cost may be negative: the reversal of an estimate or
+		// a figure the cloud revised, or a credit it billed.
 		return fmt.Errorf("%w: quantity %v", ErrInvalidEvent, e.Quantity)
 	case math.IsNaN(e.UnitPrice) || math.IsInf(e.UnitPrice, 0) || e.UnitPrice < 0:
 		return fmt.Errorf("%w: unit price %v", ErrInvalidEvent, e.UnitPrice)
 	}
 	return nil
+}
+
+// Row turns e into the ledger's row, recorded now by by, for a caller that
+// writes it in a transaction of its own (pkg/cloudcost); Validate it first.
+func (e Event) Row(now time.Time, by string) statedb.UsageEvent { return e.row(now, by) }
+
+// Count counts what a write of events did, inserted saying which of them it
+// wrote, as Record counts its own.
+func Count(events []Event, inserted []bool) Result {
+	var r Result
+	r.add(events, inserted)
+	return r
 }
 
 // row turns e into the ledger's row, recorded now by by.
@@ -322,7 +344,7 @@ func (r *Result) add(events []Event, inserted []bool) {
 
 // dropped counts usage that was not recorded.
 func dropped(kind, reason string) {
-	if UnitOf(kind) == "" {
+	if !KnownKind(kind) {
 		// The label is a closed set: whatever an invalid event named is
 		// counted as one more value, never as itself.
 		kind = "unknown"

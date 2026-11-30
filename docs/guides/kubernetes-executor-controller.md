@@ -651,7 +651,9 @@ taints above. It is tagged `cloop-customer` (the customer ID, or `provider` for
 a pool no customer owns), `cloop-pool`, `cloop-hub` (the hub's own ID), and
 `cloop-namespace` and `cloop-executorpool`, which say which ExecutorPool keeps
 it. AKS puts the agent pool's tags on its scale set, so Cost Management can
-split the nodes' cost by customer, pool and hub.
+split the nodes' cost by customer, pool and hub. With `cloud_cost` set, the
+hub does that split itself and records each customer's share in its usage
+([cloud costs of dedicated nodes](cloud-costs.md)).
 
 The controller calls Azure Resource Manager directly. It needs these actions on
 the managed cluster, and nothing else in Azure:

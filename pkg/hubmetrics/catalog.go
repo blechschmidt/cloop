@@ -892,13 +892,15 @@ var (
 // another member wrote first is written once and counted once, by that member.
 //
 // kind is pkg/metering's Kind* (model_tokens, model_cost_usd,
-// executor_seconds, storage_gb_hours, egress_bytes), source its Source*
-// (model_relay, ci_relay, run_outcome, run_meter, helper, pool_storage,
-// egress_proxy), reason one of the UsageDropped* values below.
+// executor_seconds, storage_gb_hours, egress_bytes, and the cloud costs
+// cloud_compute_estimate, cloud_cost_actual, cloud_cost_markup), source its
+// Source* (model_relay, ci_relay, run_outcome, run_meter, helper, pool_storage,
+// egress_proxy, cloud_estimate, cloud_billing), reason one of the
+// UsageDropped* values below.
 var (
 	UsageEventsRecorded = Default.MustRegister(Definition{
 		Name:   "cloop_usage_events_recorded_total",
-		Help:   "Usage events this hub process wrote to the usage ledger, by kind (model_tokens, model_cost_usd, executor_seconds, storage_gb_hours, egress_bytes) and source (model_relay, ci_relay, run_outcome, run_meter, helper, pool_storage, egress_proxy). An event another hub process had already written is not counted again.",
+		Help:   "Usage events this hub process wrote to the usage ledger, by kind (model_tokens, model_cost_usd, executor_seconds, storage_gb_hours, egress_bytes, cloud_compute_estimate, cloud_cost_actual, cloud_cost_markup) and source (model_relay, ci_relay, run_outcome, run_meter, helper, pool_storage, egress_proxy, cloud_estimate, cloud_billing). An event another hub process had already written is not counted again.",
 		Type:   TypeCounter,
 		Labels: []string{"kind", "source"},
 	})
@@ -915,6 +917,57 @@ var (
 const (
 	UsageDroppedStoreError = "store_error"
 	UsageDroppedInvalid    = "invalid"
+)
+
+// Cloud cost pass-through (Task 20526): what the cloud bills for customers'
+// dedicated nodes, estimated as they run and replaced by the cloud's billed
+// figures once a day (pkg/cloudcost). The cluster leader syncs; the gauges
+// describe the shared database, so only the leader exports them, and the
+// counters are per process.
+//
+// `cloud` is the provider whose bill is passed through (azure). `outcome` is
+// CloudCostSync* below, `api` CloudCostAPI* below. `currency` is the ISO 4217
+// code the cloud billed in, a handful at most.
+var (
+	CloudCostSyncAge = Default.MustRegister(Definition{
+		Name:   "cloop_cloud_cost_sync_age_seconds",
+		Help:   "Seconds since the cloud's billed figures were last synced, by cloud: since the last sync that finished, or, for one that never has, since the first attempt. cloop hub doctor fails above 48 hours. Exported by the cluster leader only.",
+		Type:   TypeGauge,
+		Labels: []string{"cloud"},
+	})
+
+	CloudCostUnattributed = Default.MustRegister(Definition{
+		Name:      "cloop_cloud_cost_unattributed",
+		Help:      "Cloud cost billed this UTC month that no customer could be attributed — untagged resources, tags naming no customer or pool the hub knows, tags the hub's record of the pool contradicts — in the currency billed, by cloud and currency. The provider carries it; it is never spread over the customers. Exported by the cluster leader only.",
+		Type:      TypeGauge,
+		Labels:    []string{"cloud", "currency"},
+		MaxSeries: 16,
+	})
+
+	CloudCostSyncs = Default.MustRegister(Definition{
+		Name:   "cloop_cloud_cost_syncs_total",
+		Help:   "Syncs of the cloud's billed figures this hub process ran, by cloud and outcome: ok, error (the cloud or the database failed; tried again within the hour), throttled (the cloud asked the hub to wait longer than it waits; tried again when it said).",
+		Type:   TypeCounter,
+		Labels: []string{"cloud", "outcome"},
+	})
+
+	CloudCostThrottled = Default.MustRegister(Definition{
+		Name:   "cloop_cloud_cost_throttled_total",
+		Help:   "Answers from a cloud API that told this hub process to wait (HTTP 429), by cloud and API: cost_query (Cost Management), retail_prices, token (the sign-in). Each was waited out, up to ten minutes, or ended the sync for later.",
+		Type:   TypeCounter,
+		Labels: []string{"cloud", "api"},
+	})
+)
+
+// CloudCostSyncs outcomes and CloudCostThrottled APIs.
+const (
+	CloudCostSyncOK        = "ok"
+	CloudCostSyncError     = "error"
+	CloudCostSyncThrottled = "throttled"
+
+	CloudCostAPICostQuery    = "cost_query"
+	CloudCostAPIRetailPrices = "retail_prices"
+	CloudCostAPIToken        = "token"
 )
 
 // Disk (Task 20381). Per process, not per cluster: each member reports the

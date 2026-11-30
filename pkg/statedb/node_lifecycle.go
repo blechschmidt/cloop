@@ -465,3 +465,74 @@ func (d *DB) PruneNodeLifecycle(cutoff time.Time, dryRun bool) (int, error) {
 	return d.pruneUsageBatches(`node_lifecycle`, `rowid IN (SELECT rowid FROM node_lifecycle
 		WHERE deleted_at > 0 AND deleted_at < ? ORDER BY deleted_at LIMIT ?)`, usageMicros(cutoff), dryRun)
 }
+
+// NodeLifecycleCursor is a position in ListNodeLifecyclePage's order: by
+// creation, then pool, then node.
+type NodeLifecycleCursor struct {
+	CreatedAt time.Time
+	PoolID    string
+	NodeUID   string
+}
+
+// ListNodeLifecyclePage returns up to limit node rows live at some time in
+// [from, to) — created before to and not gone by from — after the cursor, in
+// creation order, for a reader that must see every one (pkg/cloudcost): unlike
+// ListNodeLifecycle, a long window is read whole, page by page. limit 0 is
+// 2,000.
+func (d *DB) ListNodeLifecyclePage(from, to time.Time, after NodeLifecycleCursor, limit int) ([]PoolNodeRow, error) {
+	if limit <= 0 || limit > 10000 {
+		limit = 2000
+	}
+	where := []string{"(created_at > ? OR (created_at = ? AND (pool_id > ? OR (pool_id = ? AND node_uid > ?))))"}
+	at := usageMicros(after.CreatedAt)
+	args := []any{at, at, after.PoolID, after.PoolID, after.NodeUID}
+	if !to.IsZero() {
+		where, args = append(where, "created_at < ?"), append(args, usageMicros(to))
+	}
+	if !from.IsZero() {
+		where, args = append(where, "(deleted_at = 0 OR deleted_at > ?)"), append(args, usageMicros(from))
+	}
+	args = append(args, limit)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	rows, err := d.conn.Query(`SELECT `+poolNodeColumns+` FROM node_lifecycle WHERE `+strings.Join(where, " AND ")+
+		` ORDER BY created_at, pool_id, node_uid LIMIT ?`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("statedb: page node lifecycle: %w", classifyDriverErr(err))
+	}
+	defer rows.Close()
+	var out []PoolNodeRow
+	for rows.Next() {
+		r, err := scanPoolNode(rows)
+		if err != nil {
+			return nil, fmt.Errorf("statedb: scan node lifecycle: %w", classifyDriverErr(err))
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("statedb: page node lifecycle: %w", classifyDriverErr(err))
+	}
+	return out, nil
+}
+
+// EachNodeLifecycle calls fn with every node row live at some time in
+// [from, to), in creation order, reading them a page at a time.
+func (d *DB) EachNodeLifecycle(from, to time.Time, fn func(PoolNodeRow) error) error {
+	var after NodeLifecycleCursor
+	for {
+		page, err := d.ListNodeLifecyclePage(from, to, after, 0)
+		if err != nil {
+			return err
+		}
+		for _, r := range page {
+			if err := fn(r); err != nil {
+				return err
+			}
+		}
+		if len(page) < 2000 {
+			return nil
+		}
+		last := page[len(page)-1]
+		after = NodeLifecycleCursor{CreatedAt: last.CreatedAt, PoolID: last.PoolID, NodeUID: last.NodeUID}
+	}
+}

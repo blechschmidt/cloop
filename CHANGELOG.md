@@ -403,6 +403,36 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **Azure's bill for customers' dedicated nodes is passed through to them.**
+  The hub recorded which customer each dedicated node belonged to, but not what
+  Azure charged for it, so a provider had to split its Azure invoice by hand.
+  With `cloud_cost` set, the cluster leader now prices every node-hour from
+  Azure's Retail Prices API (read once a day) and records it in the customer's
+  usage as `cloud_compute_estimate`. Once a day it asks the Cost Management
+  Query API what Azure billed, per resource and by the `cloop-customer` and
+  `cloop-pool` tags, and records each customer's figure as `cloud_cost_actual`
+  in the currency Azure billed, exactly as reported, with Azure's own USD
+  conversion where the account gives one. A pool's billed figure replaces its
+  estimates of the day by reversing them, since the ledger never changes an
+  event, and a day's last re-query replaces the estimates nothing matched; a
+  day Azure revises later (each sync asks about the last three days again) is
+  reversed and recorded anew, so nothing is counted twice, whichever hub
+  process syncs and whichever scope it asks. A scale set the hub recorded a
+  pool's nodes on bills that pool's customer whatever its tags say; other
+  resources are attributed by tags the hub's record of the pool must not
+  contradict, and cost nobody can be given (untagged resources, unknown
+  customers or pools, contradicting tags) goes to a `provider-overhead` bucket,
+  reported and never spread. An optional per-customer markup (`markup_percent`) is a
+  separate `cloud_cost_markup` line. The hub signs in with workload identity or
+  a client secret held in its secret store; a secret in the configuration file
+  is refused. Throttling (HTTP 429 with Retry-After or Cost Management's own
+  headers) is waited out up to ten minutes, pages are followed only on the same
+  host, and `cloop cost cloud sync|report --customer` runs a sync or shows the
+  figures. `cloop hub doctor` fails a sync older than 48 hours, and
+  `cloop_cloud_cost_sync_age_seconds` and `cloop_cloud_cost_unattributed` are
+  exported. Tested against a stand-in for Azure's APIs, not yet against a live
+  subscription. (Task 20526)
+
 - **A customer's executor pool can have nodes of its own.** On a shared
   Kubernetes cluster every pool's runners could land on any node, so one
   customer's runs shared machines with another's. An ExecutorPool can now ask
