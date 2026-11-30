@@ -67,6 +67,8 @@ var demoNeedsNoFixture = map[string]string{
 	"/api/customers/{id}/members":     noCustomerAccounts,
 	"/api/customers/{id}/teams":       noCustomerAccounts,
 	"/api/customers/{id}/invitations": noCustomerAccounts,
+	"/api/customers/{id}/budget": "one customer's budget, credit and billing standing; the demo hub keeps no " +
+		"customer accounts (hub/customers.json lists none), so nothing asks",
 }
 
 // noCustomerAccounts is why the demo answers no one customer's reads: they are

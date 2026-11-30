@@ -66,6 +66,33 @@ type Access interface {
 	Customer(projectPath string) (string, error)
 }
 
+// HoldReader is the part of Access that says whether a pool's customer is
+// held (Task 20527): its budget, credit or billing standing stops its runs.
+// Optional: an Access without it holds no pool.
+type HoldReader interface {
+	// CustomerHold returns the hold on customerID's runs, nil for none. An
+	// error means the hub cannot say, which holds the pool: its controller
+	// starts nothing it cannot be sure the customer may pay for.
+	CustomerHold(customerID string) (*PoolHold, error)
+}
+
+// PoolHold is a hold on a pool's customer, as its controller is told it.
+type PoolHold struct {
+	// Code is the hold's most severe reason: budget_cap, credit_exhausted,
+	// billing_past_due, billing_suspended — or unreadable when the hub could
+	// not read the customer's standing.
+	Code string `json:"code"`
+	// Reason is one sentence for the pool's people and the ExecutorPool's
+	// conditions.
+	Reason string `json:"reason"`
+	// ResumesAt is when the hold lifts by itself, when it does.
+	ResumesAt time.Time `json:"resumes_at,omitzero"`
+}
+
+// HoldUnreadable is the PoolHold code of a customer whose standing the hub
+// could not read.
+const HoldUnreadable = "unreadable"
+
 // Verdict is whether a queued run is visible to a pool.
 type Verdict struct {
 	Visible bool
@@ -300,6 +327,13 @@ type Snapshot struct {
 	// anything, and find a runner it minted and never started. Only the
 	// pool's own runners, which its controller minted.
 	RunnerStates []RunnerState `json:"runner_states"`
+	// Hold says the pool's customer is held (Task 20527): its budget, its
+	// credit or its billing account stops its runs. Like a cordon, Demand,
+	// Wanted and Spare are then zero and Waiting says how many runs wait; a
+	// controller keeps busy runners, starts none, and lets the pool's
+	// dedicated nodes go — below minNodes too — once they have idled. Nil
+	// for a pool whose customer may run.
+	Hold *PoolHold `json:"hold,omitempty"`
 	// Owner says whose the pool is (Task 20525): the customer that owns it,
 	// "" for none, and the hub's own ID. A controller that keeps dedicated
 	// nodes labels, taints and tags them with these, and acts on the hub's
@@ -412,6 +446,16 @@ func ComputeSnapshot(pool Pool, runners []statedb.ExecutorPoolRunnerRow, queue [
 	}
 	snap.Runners = snap.Busy + snap.Idle + snap.Pending
 	snap.Waiting = snap.Demand
+	if !snap.Revoked && pool.CustomerID != "" {
+		if hr, ok := access.(HoldReader); ok {
+			hold, err := hr.CustomerHold(pool.CustomerID)
+			if err != nil {
+				hold = &PoolHold{Code: HoldUnreadable, Reason: "the hub cannot read whether the pool's customer may " +
+					"run: " + err.Error()}
+			}
+			snap.Hold = hold
+		}
+	}
 	switch {
 	case snap.Revoked:
 		snap.Demand, snap.Waiting = 0, 0
@@ -420,6 +464,11 @@ func ComputeSnapshot(pool Pool, runners []statedb.ExecutorPoolRunnerRow, queue [
 		// Held: the controller is told of no demand and no room, so it starts
 		// nothing and lets idle runners go; the runs still wait.
 		snap.Cordoned = true
+		snap.Demand = 0
+		snap.QueuedProjects = []ProjectDemand{}
+	case snap.Hold != nil:
+		// The customer is held (Task 20527): the same, and its controller
+		// also lets the pool's dedicated nodes go.
 		snap.Demand = 0
 		snap.QueuedProjects = []ProjectDemand{}
 	default:
@@ -446,8 +495,12 @@ func (s Snapshot) revision(pool Pool) string {
 	if s.Owner != nil {
 		owner = s.Owner.Customer + "@" + s.Owner.Hub
 	}
-	key := fmt.Sprintf("%s|%t|%t|%d|%d|%d|%d|%d|%d|%d|%s|%s|%s", s.PoolID, s.Revoked, s.Cordoned, s.MaxRunners, s.Demand,
-		s.Waiting, s.Busy, s.Idle, s.Pending, s.Wanted, spec, states.String(), owner)
+	hold := ""
+	if s.Hold != nil {
+		hold = s.Hold.Code
+	}
+	key := fmt.Sprintf("%s|%t|%t|%d|%d|%d|%d|%d|%d|%d|%s|%s|%s|%s", s.PoolID, s.Revoked, s.Cordoned, s.MaxRunners,
+		s.Demand, s.Waiting, s.Busy, s.Idle, s.Pending, s.Wanted, spec, states.String(), owner, hold)
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:8])
 }

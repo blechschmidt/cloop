@@ -93,11 +93,11 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-416 endpoints, by the permission each one requires:
+423 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `public` (no permission) | 81 |
+| `public` (no permission) | 82 |
 | `audit.read` | 5 |
 | `config.write` | 19 |
 | `executor.manage` | 51 |
@@ -116,8 +116,8 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `session.admin` | 2 |
 | `task.mutate` | 43 |
 | `token.admin` | 6 |
-| `user.manage` | 36 |
-| `view.prefs` | 18 |
+| `user.manage` | 40 |
+| `view.prefs` | 20 |
 
 | Method | Path | Permission | Scope |
 |--------|------|------------|-------|
@@ -181,7 +181,13 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | POST | `/api/customers/assign` | `user.manage` | global |
 | GET | `/api/customers/{id}` | `view.prefs` | global |
 | PATCH | `/api/customers/{id}` | `user.manage` | global |
+| PUT | `/api/customers/{id}/billing` | `user.manage` | global |
+| GET | `/api/customers/{id}/budget` | `view.prefs` | customer |
+| PUT | `/api/customers/{id}/budget` | `user.manage` | global |
+| DELETE | `/api/customers/{id}/budget` | `user.manage` | global |
+| PUT | `/api/customers/{id}/budget/internal` | `view.prefs` | customer |
 | POST | `/api/customers/{id}/close` | `user.manage` | global |
+| POST | `/api/customers/{id}/credit` | `user.manage` | global |
 | GET | `/api/customers/{id}/invitations` | `view.prefs` | customer |
 | POST | `/api/customers/{id}/invitations` | `view.prefs` | customer |
 | DELETE | `/api/customers/{id}/invitations/{inv}` | `view.prefs` | customer |
@@ -409,6 +415,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/risk-matrix` | `project.read` | project |
 | POST | `/api/run` | `run.start` | project |
 | POST | `/api/run/adopt-build` | `run.start` | project |
+| POST | `/api/run/knowledge/budget` | `public` | global |
 | POST | `/api/run/knowledge/citations` | `public` | global |
 | POST | `/api/run/knowledge/get` | `public` | global |
 | POST | `/api/run/knowledge/inputs` | `public` | global |

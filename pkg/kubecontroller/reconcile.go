@@ -328,6 +328,19 @@ func (c *Controller) reconcile(ctx context.Context, key string) (result, error) 
 		// after scaleDownDelay; nothing is started until it is uncordoned.
 		minRunners = 0
 	}
+	if snap != nil && snap.Hold != nil && fresh {
+		// The hub holds the pool's customer (Task 20527): its budget, its
+		// credit or its billing account stops its runs. As for a cordon, no
+		// idle target and nothing started — and the pool's dedicated nodes
+		// grow no further and go, minNodes or not, once they have idled
+		// (dedicated.go). Busy runners finish their runs, which stop at their
+		// next task boundary.
+		minRunners = 0
+		st.degrade(ReasonCustomerHeld, "the hub holds the pool's customer: "+snap.Hold.Reason)
+		c.events.record(ctx, pool, EventNormal, ReasonCustomerHeld, fmt.Sprintf("the hub holds the pool's customer (%s): "+
+			"no runner is started and no node added; idle runners and nodes go after their scale-down delays",
+			snap.Hold.Code))
+	}
 	in := demandInput{minRunners: minRunners, maxRunners: maxRunners, busy: st.busy, waiting: waiting,
 		demand: st.queued}
 	if affinity {

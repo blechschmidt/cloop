@@ -110,6 +110,12 @@ const (
 	// whose events name it (optInEvents): a channel set up for approvals is
 	// not told about a project's tests unless it asks.
 	NotifyEventRequirementRegression = "requirement.regression"
+	// NotifyEventBudgetThreshold is a customer whose spend this budget
+	// period crossed one of its budget's alert thresholds (Task 20527): sent
+	// once per threshold, cap and period, to every webhook that does not
+	// leave it out — a provider's administrators hear of it — and to the
+	// webhooks whose customers name the customer.
+	NotifyEventBudgetThreshold = "budget.threshold"
 )
 
 // optInEvents are sent only to a webhook whose events name them; a webhook
@@ -122,7 +128,7 @@ func NotificationEvents() []string {
 	return []string{
 		NotifyEventRequestFiled, NotifyEventRequestReminder, NotifyEventRequestApproved,
 		NotifyEventRequestDenied, NotifyEventRequestWithdrawn, NotifyEventRequestLapsed,
-		NotifyEventTokenWaiting, NotifyEventRequirementRegression,
+		NotifyEventTokenWaiting, NotifyEventRequirementRegression, NotifyEventBudgetThreshold,
 	}
 }
 
@@ -184,6 +190,32 @@ type NotificationWebhook struct {
 	// Timeout bounds one POST, as a Go duration. Empty means
 	// NotificationTimeoutDefault.
 	Timeout string `yaml:"timeout,omitempty"`
+
+	// Customers makes the webhook a channel of those customers' (Task
+	// 20527): their slugs or IDs. It is then sent only notices about one of
+	// them — a customer's budget alerts, to a channel its administrators
+	// read — and none of the hub's approvals. Empty is a channel of the
+	// hub's, sent every notice.
+	Customers []string `yaml:"customers,omitempty"`
+}
+
+// notificationMaxCustomers bounds customers per webhook.
+const notificationMaxCustomers = 32
+
+// ForCustomers reports whether the webhook is a channel of particular
+// customers' rather than the hub's.
+func (w NotificationWebhook) ForCustomers() bool { return len(w.Customers) > 0 }
+
+// NamesCustomer reports whether the webhook's customers name the customer
+// with this ID or slug.
+func (w NotificationWebhook) NamesCustomer(id, slug string) bool {
+	for _, c := range w.Customers {
+		c = strings.TrimSpace(c)
+		if c != "" && (c == strings.TrimSpace(id) || strings.EqualFold(c, strings.TrimSpace(slug))) {
+			return true
+		}
+	}
+	return false
 }
 
 // Wants reports whether the webhook is sent event.
@@ -322,6 +354,20 @@ func ValidateNotificationWebhook(w NotificationWebhook) error {
 			return fmt.Errorf("event %q is listed twice", e)
 		}
 		seen[name] = true
+	}
+	if len(w.Customers) > notificationMaxCustomers {
+		return fmt.Errorf("customers lists %d entries, at most %d", len(w.Customers), notificationMaxCustomers)
+	}
+	seenCustomer := map[string]bool{}
+	for _, c := range w.Customers {
+		c = strings.ToLower(strings.TrimSpace(c))
+		if c == "" || len(c) > 64 || strings.ContainsAny(c, " \t\r\n/") {
+			return fmt.Errorf("customers: %q is not a customer's slug or ID", c)
+		}
+		if seenCustomer[c] {
+			return fmt.Errorf("customers: %q is listed twice", c)
+		}
+		seenCustomer[c] = true
 	}
 	if len(w.AllowAddresses) > notificationMaxAllowAddresses {
 		return fmt.Errorf("allow_addresses lists %d entries, at most %d", len(w.AllowAddresses), notificationMaxAllowAddresses)

@@ -241,6 +241,20 @@ func (s *Server) poolAccessFor(store *executorpool.Store) executorpool.Access {
 	return poolAccess{s: s, db: store.DB()}
 }
 
+// CustomerHold implements executorpool.HoldReader (Task 20527): the hold on a
+// pool's customer, through this process's short cache — the feed is computed
+// on every controller poll.
+func (a poolAccess) CustomerHold(customerID string) (*executorpool.PoolHold, error) {
+	if a.s == nil {
+		return nil, nil
+	}
+	hold, err := a.s.cachedCustomerHold(customerID)
+	if err != nil || hold == nil {
+		return nil, err
+	}
+	return &executorpool.PoolHold{Code: string(hold.Code), Reason: hold.Detail, ResumesAt: hold.ResumesAt}, nil
+}
+
 // identityMayReadProject reports whether the person whose owner key is key —
 // a lowercased email, or "sub:<subject>" — may read the project at workDir,
 // under the policy a request of theirs would be judged by: with no claims

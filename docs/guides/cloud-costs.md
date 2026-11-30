@@ -8,6 +8,9 @@ that bill through to the customer the nodes were for: it records the cost in
 the customer's [usage](usage-ledger.md), first as an estimate while the nodes
 run, then as the figure Azure actually billed once Azure's billing has it.
 
+A customer's [budget](customer-budgets.md) can cap this spend, with the
+`cloud` scope or the total.
+
 Nothing is passed through until you configure it. With it on, the hub asks two
 things of Azure: the public Retail Prices API for the price of a VM size, and
 the Cost Management Query API for what a subscription or resource group was

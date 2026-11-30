@@ -71,6 +71,9 @@ type fakeHub struct {
 	// cordoned answers as a hub whose pool an administrator holds (Task
 	// 20486): no demand, no room.
 	cordoned bool
+	// hold answers as a hub holding the pool's customer (Task 20527): no
+	// demand, no room, and the hold on the feed.
+	hold *executorpool.PoolHold
 	// userAgents and protocols are what the controller named itself as.
 	userAgents map[string]bool
 	protocols  map[string]bool
@@ -166,13 +169,19 @@ func (h *fakeHub) snapshotLocked() executorpool.Snapshot {
 		s.Cordoned, s.Demand, s.Spare, s.Wanted = true, 0, 0, 0
 		s.QueuedProjects = []executorpool.ProjectDemand{}
 	}
+	if h.hold != nil {
+		hold := *h.hold
+		s.Hold, s.Demand, s.Spare, s.Wanted = &hold, 0, 0, 0
+		s.QueuedProjects = []executorpool.ProjectDemand{}
+	}
 	b, _ := json.Marshal(struct {
 		D, M     int
 		C        bool
 		States   []executorpool.RunnerState
 		Projects []executorpool.ProjectDemand
 		Owner    *executorpool.PoolOwner
-	}{s.Demand, s.MaxRunners, s.Cordoned, s.RunnerStates, s.QueuedProjects, s.Owner})
+		Hold     *executorpool.PoolHold
+	}{s.Demand, s.MaxRunners, s.Cordoned, s.RunnerStates, s.QueuedProjects, s.Owner, s.Hold})
 	sum := sha256.Sum256(b)
 	s.Revision = hex.EncodeToString(sum[:8])
 	return s
@@ -212,6 +221,8 @@ func (h *fakeHub) route(w http.ResponseWriter, r *http.Request) {
 		h.handleFeed(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == hubRunnersPath && h.isCordoned():
 		writeHubJSON(w, 409, map[string]any{"error": "executor pool k8s is cordoned", "code": "executor_pool_cordoned"})
+	case r.Method == http.MethodPost && r.URL.Path == hubRunnersPath && h.isHeld():
+		writeHubJSON(w, 409, map[string]any{"error": "the pool's customer is held", "code": "executor_pool_customer_held"})
 	case r.Method == http.MethodPost && r.URL.Path == hubRunnersPath:
 		h.handleMint(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == hubRetirePath:
@@ -549,6 +560,12 @@ func (h *fakeHub) mintedCount() int {
 }
 
 func (h *fakeHub) set(fn func(h *fakeHub)) { h.change(func() { fn(h) }) }
+
+func (h *fakeHub) isHeld() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.hold != nil
+}
 
 // url is the hub's base URL.
 func (h *fakeHub) url() string { return h.srv.URL }

@@ -387,6 +387,23 @@ func (s *Server) handlePoolControllerRunners(w http.ResponseWriter, r *http.Requ
 			http.StatusBadRequest)
 		return
 	}
+	// A held customer's pool (Task 20527) is refused any scale-up: its feed
+	// says so, and a controller that asks anyway — an older one keeping
+	// minRunners — gets the 409 a cordon gets. A hold the hub cannot read
+	// refuses too: nothing is started that the customer may not pay for.
+	if pool.CustomerID != "" {
+		if hold, herr := s.cachedCustomerHold(pool.CustomerID); herr != nil || hold != nil {
+			hubmetrics.ExecutorPoolMintRefusals.Inc(hubmetrics.ExecutorPoolRefusalCustomerHeld)
+			msg := fmt.Sprintf("executor pool %s's customer is held: it starts no runner until the hold lifts", pool.Name)
+			if hold != nil {
+				msg = hold.Detail
+			} else {
+				msg += " (the hub could not read the customer's standing: " + herr.Error() + ")"
+			}
+			writeJSONStatus(w, http.StatusConflict, map[string]any{"error": msg, "code": "executor_pool_customer_held"})
+			return
+		}
+	}
 	holds := req.Holds
 	if !s.poolStorageSupported() {
 		// Recorded as holding nothing, and echoed so: the controller does not

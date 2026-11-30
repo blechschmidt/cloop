@@ -872,6 +872,11 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 	// and its project's cost rows from here on — passed over when the relay
 	// records its spend instead.
 	openRunUsage(runID, ex, handle.ID, workDir, spec, dispatchedAt, costFrom, identity, relaySession != "")
+	// A run of the project is going again (Task 20527): a stop its customer's
+	// hold made is answered, whoever started it, and nothing resumes it later.
+	if isRunArgv(argv) {
+		clearBudgetStopped(workDir)
+	}
 	return ex, handle, nil
 }
 

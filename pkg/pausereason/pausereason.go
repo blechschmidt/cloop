@@ -136,6 +136,17 @@ const (
 	// now at once. The detail names the tasks. Like a readers change it
 	// carries ResumesAt, set to the moment the run came back.
 	CodeWorkAdded Code = "work_added"
+	// CodeCustomerBudget is a run its customer's standing holds (Task 20527):
+	// the customer reached a monthly budget cap that stops runs, its prepaid
+	// credit is used up, or its billing account is past due or suspended. A
+	// run that was going stops at its next task boundary rather than in the
+	// middle of a task; a run that was about to start is refused. The detail
+	// names the customer and every cause. A hold made of reached caps alone
+	// lifts when the budget period ends, so its pause carries ResumesAt — the
+	// period's end — and the hub resumes it then, as it does a usage cap; the
+	// hub also resumes it as soon as the hold lifts earlier, when a cap is
+	// raised, credit is added or the account is settled.
+	CodeCustomerBudget Code = "customer_budget"
 )
 
 // ExitStateNotPersisted is the exit status of a `cloop run` that stopped for
@@ -169,6 +180,7 @@ var codeLabels = map[Code]string{
 	CodePoolCapacity:       "waiting for pool capacity",
 	CodeReadersChanged:     "a project it reads stopped listing it",
 	CodeWorkAdded:          "work was added while it ran",
+	CodeCustomerBudget:     "held by its customer's budget",
 }
 
 // Known reports whether c is a code this package defines. The persistence
@@ -188,7 +200,7 @@ func Codes() []Code {
 		CodeIdle, CodeOperator, CodeStale, CodeStateNotPersisted,
 		CodeUncommittedWork, CodeDiskLow, CodeExecutorLost, CodeDiskLimit,
 		CodeStarterUnavailable, CodePoolCapacity, CodeReadersChanged,
-		CodeWorkAdded,
+		CodeWorkAdded, CodeCustomerBudget,
 	}
 }
 
@@ -202,9 +214,10 @@ type Reason struct {
 	Detail string `json:"detail,omitempty"`
 	// ResumesAt is when the condition lifts on its own, for the pauses where
 	// that instant is actually known: CodeUsageCap, whose window's reset the
-	// OAuth usage API reports, and CodeReadersChanged and CodeWorkAdded,
-	// which lift at once. The hub resumes each without a human. Nil means
-	// "nobody knows; a human decides".
+	// OAuth usage API reports, CodeReadersChanged and CodeWorkAdded, which
+	// lift at once, and CodeCustomerBudget, whose hold of reached caps lifts
+	// when the budget period ends. The hub resumes each without a human. Nil
+	// means "nobody knows; a human decides".
 	ResumesAt *time.Time `json:"resumes_at,omitempty"`
 	// TaskID is the task the pause is about, when it is about one: the human
 	// review gate the run stopped at (Task 20477), or the task whose
@@ -279,26 +292,29 @@ func (r *Reason) Summary(loc *time.Location) string {
 // AutoResumable reports whether this pause has cleared by now and can be
 // restarted without asking a human.
 //
-// Only CodeUsageCap, CodeReadersChanged and CodeWorkAdded qualify. Every
-// other code either needs a decision (a declined approval, a raised budget)
-// or describes a run that was not meant to continue at all (plan-only,
-// operator stop) — resuming those on a timer would override the very intent
-// that stopped them. A readers change stopped the run only so that the next
-// task starts in a run given what the readers lists name now, and work added
-// while a run was out is work it would have carried on with had it seen it.
+// Only CodeUsageCap, CodeReadersChanged, CodeWorkAdded and CodeCustomerBudget
+// qualify. Every other code either needs a decision (a declined approval, a
+// raised budget) or describes a run that was not meant to continue at all
+// (plan-only, operator stop) — resuming those on a timer would override the
+// very intent that stopped them. A readers change stopped the run only so that
+// the next task starts in a run given what the readers lists name now, work
+// added while a run was out is work it would have carried on with had it seen
+// it, and a customer budget pause carries ResumesAt only when its hold lifts by
+// itself at the end of the budget period — the hub checks the hold again
+// before it resumes one.
 func (r *Reason) AutoResumable(now time.Time) bool {
 	return r.ResumedByHub() && !now.Before(*r.ResumesAt)
 }
 
 // ResumedByHub reports whether the hub restarts this pause by itself once its
-// ResumesAt has come: a usage cap, a readers change or work added while the
-// run was out, that knows when it lifts.
+// ResumesAt has come: a usage cap, a readers change, work added while the run
+// was out or a customer budget hold, that knows when it lifts.
 func (r *Reason) ResumedByHub() bool {
 	if r == nil || r.ResumesAt == nil {
 		return false
 	}
 	switch r.Code {
-	case CodeUsageCap, CodeReadersChanged, CodeWorkAdded:
+	case CodeUsageCap, CodeReadersChanged, CodeWorkAdded, CodeCustomerBudget:
 		return true
 	}
 	return false

@@ -3369,6 +3369,105 @@ var registry = []Entry{
 			"after it, and `previous_role` the one they held by name before, when they did. An invitation is used once.",
 	},
 
+	// Per-customer cost control (Task 20527): budgets, credit, billing status
+	// and the hold the hub keeps on a held customer's runs. The writes are
+	// committed in the transaction of the change they record; the hold's
+	// starts and ends are the cluster leader's, recorded once however many
+	// members evaluate the same change. entity_id is the customer's id, or a
+	// project's hub path for a run held.
+	{
+		Action:    ActionCustomerBudgetSet,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator sets a customer's budget — its monthly caps, mode, alert thresholds and currency — or clears its caps.",
+		Payload:   customerBudgetPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`caps` are the provider's caps by scope (total, model, compute, cloud) in `currency`; `previous` holds the " +
+			"budget as it was, absent for a new one. `mode` is hard_stop or allow_overage. Only a hub administrator, " +
+			"from a recent sign-in, or the operator's CLI writes this half.",
+	},
+	{
+		Action:    ActionCustomerBudgetInternalSet,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A customer's administrator, or a hub administrator for them, sets the caps the customer keeps for itself.",
+		Payload:   customerBudgetPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`internal_caps` are at or below the provider's caps on each scope and on the total, and always stop runs " +
+			"when reached, whatever `mode` says.",
+	},
+	{
+		Action:    ActionCustomerCreditGrant,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator grants a customer prepaid credit, or corrects an earlier grant with a negative amount.",
+		Payload:   customerBudgetPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "`amount` is in `currency`, the budget's. `grant` is the grant's id. Credit is drawn down by every spend from the first grant on.",
+	},
+	{
+		Action:    ActionCustomerBillingSet,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A customer's billing status changes: active, past_due or suspended.",
+		Payload:   customerBudgetPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`source` says who set it: api, cli, or the billing system. past_due and suspended hold the customer's runs " +
+			"until the status is active again; `previous_status` is the status before.",
+	},
+	{
+		Action:    ActionCustomerBudgetHold,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "The hub starts holding a customer's runs, or goes on holding them for other reasons than before.",
+		Payload:   customerBudgetPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`code` is the most severe reason (billing_suspended, billing_past_due, credit_exhausted, budget_cap) and " +
+			"`reasons` every one. From this row on new runs of the customer's projects are refused, runs that are going " +
+			"stop at their next task boundary, and the customer's executor pools start no runner and grow no node. " +
+			"`resumes_at` is set for a hold of reached caps alone: the end of the budget `period`.",
+	},
+	{
+		Action:    ActionCustomerBudgetRelease,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hold on a customer's runs lifts: the budget period ended, a cap was raised, credit was added or the billing account was settled.",
+		Payload:   customerBudgetPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "`previous` is the hold that lifted. The hub resumes the customer's projects its hold paused.",
+	},
+	{
+		Action:    ActionCustomerBudgetRunHeld,
+		Home:      HomeControlPlane,
+		Entity:    "project",
+		Trigger:   "A run of a held customer's project is refused before it starts, or stops at a task boundary.",
+		Payload:   customerBudgetPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`outcome` is refused (the dispatch was turned down and the project paused customer_budget), paused (the " +
+			"run was told at a task boundary and stops there), stopped (the hub stopped a run that could not be told, " +
+			"or that had not stopped within an hour of the hold) or killed (a stopped run that did not exit). `project` " +
+			"is the project's directory on the hub.",
+	},
+	{
+		Action:    ActionCustomerBudgetThreshold,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A customer's spend this period crosses one of its budget's alert thresholds.",
+		Payload:   customerBudgetPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "Once per threshold, cap and period, as the notice to the notifier's webhooks is recorded: `source` is " +
+			"provider, internal or credit, `scope` the cap's, `threshold` the percentage and `spent` the spend that " +
+			"crossed it, in `currency`.",
+	},
+
 	// ── audit ──────────────────────────────────────────────────────────────
 	// The trail's record of itself. A row that could not be appended leaves
 	// no trace in a hash chain — the next append links to the last one that
@@ -3584,4 +3683,9 @@ var (
 	// 20523).
 	customerInvitationPayload = []string{"customer", "invitation", "email", "role", "expires_at", "superseded",
 		"identity", "previous_role", "via", "reason", "os_user"}
+
+	// customerBudgetPayload is what the budget rows carry (Task 20527).
+	customerBudgetPayload = []string{"customer", "slug", "currency", "mode", "caps", "internal_caps", "thresholds",
+		"previous", "amount", "grant", "note", "status", "previous_status", "source", "code", "reasons", "detail",
+		"period", "resumes_at", "project", "outcome", "scope", "threshold", "cap", "spent", "via", "reason", "os_user"}
 )

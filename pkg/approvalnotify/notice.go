@@ -82,6 +82,27 @@ type Notice struct {
 	TaskTitle        string `json:"task_title,omitempty"`
 	Commit           string `json:"commit,omitempty"`
 	WasCommit        string `json:"was_commit,omitempty"`
+
+	// The budget alert, for budget.threshold (Task 20527): the customer, the
+	// cap whose threshold its spend crossed this period, and whom the alert
+	// is for. AlertKey makes it unique — once per threshold, cap and period.
+	// Amounts are in Currency. Nothing of what was spent on what travels.
+	AlertKey     string  `json:"alert_key,omitempty"`
+	CustomerID   string  `json:"customer_id,omitempty"`
+	Customer     string  `json:"customer,omitempty"`
+	CustomerName string  `json:"customer_name,omitempty"`
+	Period       string  `json:"period,omitempty"`
+	BudgetSource string  `json:"budget_source,omitempty"`
+	BudgetScope  string  `json:"budget_scope,omitempty"`
+	BudgetMode   string  `json:"budget_mode,omitempty"`
+	Threshold    int     `json:"threshold,omitempty"`
+	Cap          float64 `json:"cap,omitempty"`
+	Spent        float64 `json:"spent,omitempty"`
+	Currency     string  `json:"currency,omitempty"`
+	// Recipients are the customer's administrators, by member key: who the
+	// alert is for beside the hub's administrators, for a receiver that
+	// routes by person.
+	Recipients []string `json:"recipients,omitempty"`
 }
 
 // Key is the notice's outbox key: the event and what it is about. Unique, so a
@@ -93,8 +114,34 @@ func (n Notice) Key() string {
 		id = n.TokenID
 	case n.Event == config.NotifyEventRequirementRegression:
 		id = n.ProjectKey + ":" + strconv.FormatInt(n.CheckID, 10)
+	case n.Event == config.NotifyEventBudgetThreshold:
+		id = n.AlertKey
 	}
 	return n.Event + ":" + id
+}
+
+// AboutCustomer returns the customer a notice is about, by ID and slug, and
+// false for a notice about no customer — every approval.
+func (n Notice) AboutCustomer() (id, slug string, ok bool) {
+	if n.Event == config.NotifyEventBudgetThreshold && n.CustomerID != "" {
+		return n.CustomerID, n.Customer, true
+	}
+	return "", "", false
+}
+
+// SentTo reports whether webhook w is sent notice n: an event it wants, and —
+// for a webhook of particular customers' (config.NotificationWebhook's
+// Customers) — a notice about one of them. A channel of the hub's hears of
+// every customer.
+func SentTo(w config.NotificationWebhook, n Notice) bool {
+	if !w.Wants(n.Event) {
+		return false
+	}
+	if !w.ForCustomers() {
+		return true
+	}
+	id, slug, ok := n.AboutCustomer()
+	return ok && w.NamesCustomer(id, slug)
 }
 
 // TokenInfo is an API token waiting for an administrator's approval, as the

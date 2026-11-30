@@ -233,6 +233,9 @@ var publicRouteAllowlist = map[string]string{
 	"POST /api/run/knowledge/inputs/file": knowledgeRunPublicReason,
 	// The files a seeded run's tasks attach (Task 20513), with the same session.
 	"POST /api/run/knowledge/results": knowledgeRunPublicReason,
+	// Whether a run's customer's budget holds it (Task 20527), with the same
+	// session.
+	"POST /api/run/knowledge/budget": knowledgeRunPublicReason,
 
 	// Executor pool controllers (Task 20482): one justification for both.
 	"GET /api/pool-controller/feed":            poolControllerPublicReason,

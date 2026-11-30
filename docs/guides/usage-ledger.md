@@ -3,9 +3,10 @@
 A hub that runs work for several customers records what each of them used:
 model spend, executor time, storage and egress. You read it with
 `cloop usage report`, per customer and per project, over any period. The
-records are the input for invoices and for cost limits, so the hub measures
-everything itself and records each fact once, even when several hub processes
-see it or a process restarts half-way.
+records are the input for invoices and for cost limits
+([customer budgets](customer-budgets.md)), so the hub measures everything
+itself and records each fact once, even when several hub processes see it or a
+process restarts half-way.
 
 ## What is recorded
 

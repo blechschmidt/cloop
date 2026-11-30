@@ -195,3 +195,58 @@ func TestReportedNodesAreThePoolsCustomersAsTheHubRecordsIt(t *testing.T) {
 		t.Fatalf("a revoked pool's report: %v", err)
 	}
 }
+
+// heldAccess is access whose pools' customers are held (Task 20527).
+type heldAccess struct {
+	access
+	hold *executorpool.PoolHold
+	err  error
+}
+
+func (a heldAccess) CustomerHold(string) (*executorpool.PoolHold, error) { return a.hold, a.err }
+
+// TestAHeldCustomersPoolIsToldNoDemandAndNoRoom (Task 20527): while the hub
+// holds a pool's customer its feed carries the hold and asks for nothing —
+// no demand, no spare room, nothing wanted — and its revision moves, so a
+// long-polling controller hears of it; the runs still count as waiting. A
+// hold the hub cannot read holds the pool too.
+func TestAHeldCustomersPoolIsToldNoDemandAndNoRoom(t *testing.T) {
+	s, db, _ := newStore(t)
+	p := mustCreate(t, s, executorpool.Spec{Name: "acme-nodes", MaxRunners: 4})
+	assignPool(t, db, p.ID, "cus_aaaaaaaaaaaaaaaaaaaaaaaa")
+	p, _ = s.Get(p.ID)
+	base := access{bindings: map[string]string{"/srv/acme": p.Binding()},
+		customers: map[string]string{"/srv/acme": "cus_aaaaaaaaaaaaaaaaaaaaaaaa"}}
+	if err := db.EnqueuePoolRun(statedb.PoolQueueRow{ID: "q1", PoolID: p.ID, ProjectPath: "/srv/acme"}); err != nil {
+		t.Fatal(err)
+	}
+	free, _, err := s.Snapshot(p, heldAccess{access: base})
+	if err != nil || free.Hold != nil || free.Demand != 1 || free.Wanted != 1 || free.Spare != 4 {
+		t.Fatalf("not held: %+v, %v", free, err)
+	}
+	held, verdicts, err := s.Snapshot(p, heldAccess{access: base, hold: &executorpool.PoolHold{Code: "budget_cap",
+		Reason: "acme reached its cap"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Hold == nil || held.Hold.Code != "budget_cap" || held.Demand != 0 || held.Wanted != 0 || held.Spare != 0 ||
+		held.Waiting != 1 || len(held.QueuedProjects) != 0 {
+		t.Fatalf("held: %+v", held)
+	}
+	if !verdicts["q1"].Visible {
+		t.Fatalf("the waiting run is no longer the pool's: %+v", verdicts["q1"])
+	}
+	if held.Revision == free.Revision {
+		t.Fatal("the revision did not move with the hold")
+	}
+	broken, _, err := s.Snapshot(p, heldAccess{access: base, err: errors.New("database is locked")})
+	if err != nil || broken.Hold == nil || broken.Hold.Code != executorpool.HoldUnreadable || broken.Wanted != 0 {
+		t.Fatalf("an unreadable hold: %+v, %v", broken, err)
+	}
+	// A pool no customer owns is never held.
+	shared := mustCreate(t, s, executorpool.Spec{Name: "shared", MaxRunners: 1})
+	if snap, _, err := s.Snapshot(shared, heldAccess{access: base, hold: &executorpool.PoolHold{Code: "budget_cap"}}); err != nil ||
+		snap.Hold != nil {
+		t.Fatalf("the shared pool: %+v, %v", snap.Hold, err)
+	}
+}

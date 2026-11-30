@@ -276,7 +276,8 @@ func (f failedInputs) Open(context.Context, attachments.TaskRef, attachments.Inp
 // the run's own: the review gate's push hold and the task's outbox.
 //
 // It also takes back the variables a seeded run exchanges its tasks' files
-// with the hub by (Tasks 20511, 20513), which are the orchestrator's to use:
+// with the hub by (Tasks 20511, 20513), and the one a customer's run asks
+// about its budget with (Task 20527), which are the orchestrator's to use:
 // the agent finds its input files in its inbox and puts its own in its outbox,
 // and a cloop the agent starts — a test of its own project — must neither
 // fetch this run's tasks' input files nor send its files to this run's hub.
@@ -291,6 +292,11 @@ func agentEnv(g *gateRun, b *taskOutbox) []string {
 	}
 	if os.Getenv(knowledgerun.EnvInputsToken) != "" {
 		env = append(env, knowledgerun.EnvInputsURL+"=", knowledgerun.EnvInputsToken+"=")
+	}
+	// The budget question (Task 20527) is the orchestrator's to ask between
+	// tasks: a cloop the agent starts is no run of this project's.
+	if os.Getenv(knowledgerun.EnvBudgetToken) != "" {
+		env = append(env, knowledgerun.EnvBudgetURL+"=", knowledgerun.EnvBudgetToken+"=")
 	}
 	if len(env) == 0 {
 		return nil

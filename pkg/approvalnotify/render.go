@@ -197,12 +197,62 @@ func compose(n Notice, link string, now time.Time) message {
 		m.facts = []fact{{"Project", project}, {"Requirement", req}, {"Task", task},
 			{"Failing at", orDash(shortCommit(clean(n.Commit)))}, {"Passed at", orDash(shortCommit(clean(n.WasCommit)))}}
 		m.color = 0xef4444
+	case config.NotifyEventBudgetThreshold:
+		who := orDash(clean(n.Customer))
+		if name := clean(n.CustomerName); name != "" && name != who {
+			who = name + " (" + who + ")"
+		}
+		cap := budgetCapName(n)
+		money := func(v float64) string {
+			return strconv.FormatFloat(v, 'f', 2, 64) + " " + strings.ToUpper(clean(n.Currency))
+		}
+		m.title = fmt.Sprintf("Budget alert: %s reached %d%% of %s (%s of %s)", who, n.Threshold, cap,
+			money(n.Spent), money(n.Cap))
+		follows := "runs stop when the cap is reached"
+		switch {
+		case n.BudgetSource == "credit":
+			follows = "runs stop when the credit is used up"
+		case n.BudgetSource == "provider" && n.BudgetMode == "allow_overage":
+			follows = "overage is allowed: runs go on past the cap"
+		}
+		recipients := make([]string, 0, len(n.Recipients))
+		for _, r := range n.Recipients {
+			if c := clean(r); c != "" {
+				recipients = append(recipients, c)
+			}
+		}
+		forWhom := "the hub's administrators"
+		if len(recipients) > 0 {
+			forWhom = strings.Join(recipients, ", ") + " and the hub's administrators"
+		}
+		period := orDash(clean(n.Period))
+		if n.BudgetSource == "credit" {
+			period = "the prepaid credit"
+		}
+		m.facts = []fact{{"Customer", who}, {"Budget", cap}, {"Spent", money(n.Spent)}, {"Of", money(n.Cap)},
+			{"Period", period}, {"Then", follows}, {"For", forWhom}}
+		m.color = 0xf59e0b
+		if n.Threshold >= 100 {
+			m.color = 0xef4444
+		}
 	case EventTest:
 		m.title = "Test notification from cloop: this webhook will be told when an access request or an API token waits on an approver"
 	default:
 		m.title = "cloop: " + orDash(clean(n.Event))
 	}
 	return m
+}
+
+// budgetCapName names the cap a budget alert is about.
+func budgetCapName(n Notice) string {
+	scope := clean(n.BudgetScope)
+	switch n.BudgetSource {
+	case "credit":
+		return "its prepaid credit"
+	case "internal":
+		return "its own monthly " + scope + " budget"
+	}
+	return "its monthly " + scope + " budget"
 }
 
 // shortCommit abbreviates a commit id.
@@ -460,6 +510,27 @@ func renderJSON(n Notice, m message) ([]byte, error) {
 			tok["expires_at"] = d
 		}
 		out["token"] = tok
+	case n.AlertKey != "":
+		out["kind"] = "budget"
+		recipients := make([]string, 0, len(n.Recipients))
+		for _, r := range n.Recipients {
+			recipients = append(recipients, clean(r))
+		}
+		out["budget"] = map[string]any{
+			"key":         clean(n.AlertKey),
+			"customer_id": clean(n.CustomerID),
+			"customer":    clean(n.Customer),
+			"name":        clean(n.CustomerName),
+			"period":      clean(n.Period),
+			"source":      clean(n.BudgetSource),
+			"scope":       clean(n.BudgetScope),
+			"mode":        clean(n.BudgetMode),
+			"threshold":   n.Threshold,
+			"cap":         n.Cap,
+			"spent":       n.Spent,
+			"currency":    clean(n.Currency),
+			"recipients":  recipients,
+		}
 	}
 	return marshal(out)
 }

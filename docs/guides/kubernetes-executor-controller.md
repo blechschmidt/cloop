@@ -888,6 +888,17 @@ there is no demand. Busy runners finish, idle ones are retired after
 `cloop executor pool uncordon gpu`. Runs waiting for the pool say it is
 cordoned.
 
+**A held customer.** When the pool's customer is held by its
+[budget](customer-budgets.md) (a cap that stops runs reached, prepaid credit
+used up, a billing account past due or suspended), the hub's feed carries a
+`hold` and tells the controller there is no demand and no room. The controller
+then works as for a cordon, and also lets the pool's dedicated nodes go: it asks
+the provisioner for no node, and removes each node once it has held no runner
+for the node scale-down delay, even below `minNodes`. The `Degraded` condition
+says `CustomerHeld`, and the pool grows again once the hold lifts. A controller
+older than the hub keeps its `minRunners` idle target, and the hub refuses its
+runner requests with `409 executor_pool_customer_held`.
+
 **The cluster's own limits.** Give the namespace a ResourceQuota. When the API
 server refuses a runner Pod, the controller records the refusal as a
 `PodRefused` Event and condition, and asks the hub for no further runners in
@@ -1024,6 +1035,7 @@ answers, and `True` with the reason `Serving` when all is well.
 | `PoolRevoked` | The hub revoked the pool. Its node pool is deleted if the hub names the pool this ExecutorPool served | Remove the ExecutorPool |
 | `RunnersUnschedulable` | A runner Pod waited more than a minute for one of the pool's nodes; the message quotes the scheduler | Check the nodes' labels and taints, and that a node has room for the runner's requests |
 | `OwnerUnrecognized` | The hub's answer names a pool, customer or hub ID that is not one, so no node is labelled or tagged with it | Check that `hubURL` is your hub |
+| `CustomerHeld` | The hub holds the pool's customer: its budget, credit or billing stops its runs. No runner starts, no node is added, and idle nodes are removed after their delay | Raise the customer's cap, add credit or settle its account ([customer budgets](customer-budgets.md)); the pool grows again once the hold lifts |
 
 Some reasons appear only as Events: `ScaledUp`, `ScaledDown`,
 `OrphanCollected` (the controller removed a Pod or Secret left without its

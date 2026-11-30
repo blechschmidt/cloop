@@ -329,6 +329,10 @@ type knowledgeScope struct {
 	// attach (Task 20513): minted, like Inputs, for every run seeded into its
 	// sandbox with a network, whose attachments land in its own copy.
 	Results bool `json:"results,omitempty"`
+	// Budget says the session asks about the run's customer's budget at each
+	// task boundary (Task 20527): minted for every run of a project a
+	// customer owns.
+	Budget bool `json:"budget,omitempty"`
 }
 
 // applyKnowledgeSession gives a run of a project with knowledge sources bound
@@ -381,7 +385,16 @@ func applyRunSession(spec executor.Spec, ex executor.Executor, workDir, runID, i
 	// what the run did not (Task 20515): without the session those come back
 	// only in the run's result, as far as its one frame has room for them.
 	results := inputs
-	if !has && len(readOnly) == 0 && !inputs && !results {
+	// A run of a customer's project asks at each task boundary whether its
+	// customer's budget holds it (Task 20527).
+	budget := runOfCustomerProject(db, workDir)
+	if budget && specHasNoNetwork(spec) {
+		budget = false
+		noteBudget(workDir, "This project belongs to a customer, but this run has no network to ask the hub "+
+			"with whether the customer's budget holds it: if a hold starts while it runs, the hub stops it at once "+
+			"rather than at its next task boundary.")
+	}
+	if !has && len(readOnly) == 0 && !inputs && !results && !budget {
 		return spec, nil
 	}
 	base, why := knowledgeRouteFor(ex)
@@ -395,6 +408,11 @@ func applyRunSession(spec executor.Spec, ex executor.Executor, workDir, runID, i
 			noteKnowledge(workDir, fmt.Sprintf("Input files are attached to tasks of this project, but its runs on %s "+
 				"cannot reach this hub to fetch them: %s. The run's agents get none of them.", ex.ID(), why))
 		}
+		if budget {
+			noteBudget(workDir, fmt.Sprintf("This project belongs to a customer, but its runs on %s cannot reach "+
+				"this hub to ask whether the customer's budget holds them: %s. If a hold starts while one runs, the "+
+				"hub stops it at once rather than at its next task boundary.", ex.ID(), why))
+		}
 		return spec, nil
 	}
 	id, token, err := newKnowledgeToken()
@@ -404,7 +422,7 @@ func applyRunSession(spec executor.Spec, ex executor.Executor, workDir, runID, i
 		return spec, nil
 	}
 	scope, _ := json.Marshal(knowledgeScope{WorkDir: workDir, ReadOnly: readOnly, Knowledge: has, Inputs: inputs,
-		Results: results})
+		Results: results, Budget: budget})
 	now := time.Now().UTC()
 	if err := db.PutProxySession(statedb.ProxySessionRow{
 		Kind: statedb.ProxySessionKnowledge, SessionID: id, TokenSHA256: tokenSHA256(token),
@@ -432,6 +450,10 @@ func applyRunSession(spec executor.Spec, ex executor.Executor, workDir, runID, i
 	if results {
 		vars[knowledgerun.EnvResultsURL], vars[knowledgerun.EnvResultsToken] = base, token
 		sensitive = append(sensitive, knowledgerun.EnvResultsToken)
+	}
+	if budget {
+		vars[knowledgerun.EnvBudgetURL], vars[knowledgerun.EnvBudgetToken] = base, token
+		sensitive = append(sensitive, knowledgerun.EnvBudgetToken)
 	}
 	spec = withSensitiveEnv(spec, ex, vars, sensitive)
 	return spec, &runKnowledge{id: id, workDir: workDir, base: base}
@@ -647,6 +669,12 @@ func renewKnowledgeSessions() {
 			}
 		}
 	}
+}
+
+// noteBudget writes a customer budget row to the project's journal (Task
+// 20527).
+func noteBudget(workDir, msg string) {
+	state.LogEvent(workDir, state.EventRow{Type: state.EventCustomerBudget, Step: state.NoStep, Message: msg})
 }
 
 // noteKnowledge writes a knowledge row to the project's journal.

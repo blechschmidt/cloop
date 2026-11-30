@@ -338,6 +338,18 @@ func (c *Controller) planNodes(ctx context.Context, pool *ExecutorPool, f *feed,
 	group := NodeGroup{Name: nodeGroupName(snap.PoolID), PoolID: snap.PoolID, Customer: customer, Hub: snap.Owner.Hub,
 		Namespace: pool.Metadata.Namespace, ExecutorPool: pool.Metadata.Name, VMSize: dn.VMSize,
 		Zones: dn.Zones, Count: dn.NodesFor(desired)}
+	// A held customer (Task 20527) is refused any scale-up: the group is
+	// asked for no node — Ensure never shrinks one, so what stands stays
+	// until it idles — and its floor is nothing, so idle nodes go below
+	// minNodes too. Each would bill the customer for capacity it may not use.
+	held := snap.Hold != nil
+	shrinkSpec := dn
+	if held {
+		group.Count = 0
+		cp := *dn
+		cp.MinNodes = 0
+		shrinkSpec = &cp
+	}
 	all, _ := nodeCounts(nodes)
 	usable := usableNodes(nodes, place, pool.Spec.Template.NodeSelector, removing)
 	status := &NodesStatus{Provisioner: prov.Name(), Desired: group.Count, Nodes: all, Ready: len(usable)}
@@ -414,7 +426,11 @@ func (c *Controller) planNodes(ctx context.Context, pool *ExecutorPool, f *feed,
 	used := dedicatedRunners(live, created, snap.PoolID)
 	out.capacity = max(0, len(usable)*max(1, dn.RunnersPerNode)-used)
 	if prov.Scales() && !wantStarts && len(created) == 0 {
-		c.shrinkNodes(ctx, pool, group, gs, nodes, live, dn, res, now)
+		c.shrinkNodes(ctx, pool, group, gs, nodes, live, shrinkSpec, res, now)
+	}
+	if held {
+		// Nothing starts on them meanwhile.
+		out.capacity = 0
 	}
 	return out
 }

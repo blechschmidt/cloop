@@ -81,6 +81,8 @@ const (
 	EventRequirementRegression = statedb.EventRequirementRegression
 	// Task 20477.
 	EventReviewGate = statedb.EventReviewGate
+	// Task 20527.
+	EventCustomerBudget = statedb.EventCustomerBudget
 )
 
 // LogEvent appends one row to the project's event journal. Best-effort: any

@@ -187,6 +187,8 @@ func (s *Server) maybeAutoResumeFor(workDir string, caps bool) bool {
 		what = "auto-resume: a project the run read stopped listing it, run restarted with what the lists name now"
 	case reason != nil && reason.Code == pausereason.CodeWorkAdded:
 		what = "auto-resume: work was added on the hub while the run was out, run restarted with the plan as it stands now"
+	case reason != nil && reason.Code == pausereason.CodeCustomerBudget:
+		what = "auto-resume: the customer's budget hold lifted, run restarted"
 	}
 	s.log().Info(logger.EventSessionStart, 0, what, fields)
 	s.auditAutoResume(workDir, reason, resumesAt, acct)
@@ -220,6 +222,19 @@ func (s *Server) autoResumeReady(workDir string, st *state.ProjectState) (*resum
 	// be given (Task 20516).
 	if s.projectExecuting(workDir) || s.settlingRun(workDir) {
 		return nil, false
+	}
+	// A customer budget pause (Task 20527) whose period ended, or whose
+	// hold the leader saw lift: resumed only once the hold is really gone. A
+	// customer held now for another reason — its credit is used up as well —
+	// keeps the pause, brought up to date with what holds it, rather than
+	// meet the same refusal at the dispatch every sweep.
+	if st.PausedFor(pausereason.CodeCustomerBudget) {
+		if hold, held := s.projectBudgetHold(workDir); held {
+			if hold != nil {
+				s.holdProjectForBudget(workDir, hold, "refused")
+			}
+			return nil, false
+		}
 	}
 	acct := s.resumeAccountFor(workDir)
 	if err := s.resumeRefusalFor(workDir, acct); err != nil {
@@ -377,6 +392,24 @@ func (s *Server) holdRefusedResume(workDir string, err error) {
 	}
 	s.repauseIfOverDiskLimit(workDir, err)
 	s.repauseForPool(workDir, err)
+	s.repauseForBudget(workDir, err)
+}
+
+// repauseForBudget gives a resumable pause whose resume its customer's
+// budget, credit or billing hold refused (Task 20527) the hold's own pause:
+// customer_budget, saying why and — for a hold of reached caps — resuming
+// when the period ends, instead of a usage cap's pause tried again at every
+// sweep.
+func (s *Server) repauseForBudget(workDir string, err error) {
+	hold, ok := asCustomerHold(err)
+	if !ok {
+		return
+	}
+	st, lerr := state.LoadLite(workDir)
+	if lerr != nil || st == nil || st.Status != "paused" || !resumablePause(st, s.clock()) {
+		return
+	}
+	s.holdProjectForBudget(workDir, hold, "refused")
 }
 
 // repauseForPool holds a cap-paused run of a project bound to an executor pool

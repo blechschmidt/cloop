@@ -171,6 +171,22 @@ func (s *Server) handleCIExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The rule's project's customer may be held (Task 20527): no session is
+	// minted for spend its budget, credit or billing stops.
+	if hold, herr := s.cachedProjectHold(res.Rule.Project); herr != nil || hold != nil {
+		detail := "the customer's standing could not be read: "
+		if hold != nil {
+			detail = hold.Detail
+		} else {
+			detail += herr.Error()
+		}
+		s.recordCIExchange(r, statedb.CIExchangeRow{RuleID: res.Rule.ID, RuleName: res.Rule.Name,
+			Reason: "customer_held", Detail: detail}, claims)
+		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": "this pipeline's project's customer is held: " +
+			detail, "code": "customer_budget"})
+		return
+	}
+
 	models := res.Rule.Policy.Models
 	if len(models) == 0 {
 		models = svc.models

@@ -68,6 +68,9 @@ func (s *Server) knowledgeRunRoutes() []routeSpec {
 		// The files a seeded run's tasks attach, sent as each attempt ends
 		// (Task 20513), with the same session: results_run_api.go.
 		{Pattern: "POST " + mount + knowledgerun.PathResults, Handler: s.handleRunResult, Perm: authz.PermPublic, Scope: scopeGlobal},
+		// Whether the run's customer's budget holds it (Task 20527), asked
+		// at each task boundary with the same session: budget_run_api.go.
+		{Pattern: "POST " + mount + knowledgerun.PathBudget, Handler: s.handleRunBudget, Perm: authz.PermPublic, Scope: scopeGlobal},
 	}
 }
 

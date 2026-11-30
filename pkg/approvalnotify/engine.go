@@ -405,8 +405,9 @@ func (e *Engine) deliver(ctx context.Context, db *statedb.DB, w config.Notificat
 		case decodeErr != nil:
 			adv.Dropped, adv.Error = true, "the notice could not be read: "+decodeErr.Error()
 			e.opts.Record(w.Name, rec.Event, OutcomeDropped)
-		case !w.Wants(rec.Event):
-			// Not this webhook's event: step over it, counting nothing.
+		case !SentTo(w, n):
+			// Not this webhook's event, or a customer's channel and a notice
+			// about no customer of its: step over it, counting nothing.
 		case snapOK && Superseded(n, snap, now):
 			e.opts.Record(w.Name, rec.Event, OutcomeSuperseded)
 		case now.Sub(rec.CreatedAt) > maxNoticeAge:

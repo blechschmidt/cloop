@@ -403,6 +403,42 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **Customer budgets: monthly caps, prepaid credit and billing holds stop a
+  customer's runs.** The hub recorded what each customer spent but nothing
+  limited it, so a customer could run up any bill. A hub administrator can now
+  give a customer monthly caps in the hub's billing currency on its model
+  spend, its compute (executor time, storage and egress), its cloud
+  pass-through and its total, in `hard_stop` mode (a reached cap holds the
+  customer's runs) or `allow_overage` (caps only alert), with alert thresholds
+  (50, 80 and 100 per cent by default), prepaid credit drawn down by every spend
+  from its first grant, and a billing status of `active`, `past_due` or
+  `suspended`. The customer's own administrators see the budget and may set
+  lower caps of their own, which always hold. When a customer is held, every
+  dispatch refuses its runs with `409 customer_budget` and pauses the project
+  with the new pause reason `customer_budget`, naming the causes but not the
+  figures; a refused start waits for a person to press Run again. A run that is
+  going asks the hub before each task with its run session and stops there
+  rather than mid-task; a run that cannot ask, or is still going an hour into
+  the hold, is stopped by the hub process holding it. A held customer's CI
+  pipelines are refused relay sessions and calls. Its executor pools' feed carries a `hold`, so the controller
+  starts no runner, adds no dedicated node, and removes idle nodes after their
+  delay even below `minNodes` (pool-controller protocol 6); runner requests from
+  older controllers are refused. A run a hold of reached caps stopped carries
+  the end of the month as its resume time and is resumed then, like a usage
+  cap; every run a hold stopped is resumed, once, as soon as the hold lifts,
+  when a cap is raised, credit is added or the account is settled. Spend is read from the usage ledger, estimates and
+  billed figures alike, so a cap that includes cloud spend is approximate by up
+  to a day of cloud spend. The cluster leader records each hold's start and end
+  once, and each threshold once per cap and month through the approvals
+  notifier as the webhook event `budget.threshold` (a webhook's new
+  `customers` key sends one customer's alerts to its own channel), across
+  leader changes too. `cloop customer budget set|show`,
+  `/api/customers/{id}/budget|credit|billing` (hub administrators, with a
+  recent sign-in; `/budget/internal` for the customer's), `billing.currency`
+  and `billing.usd_rate`, and the `customer.budget.*`, `customer.credit.grant`
+  and `customer.billing.set` audit actions. Migration 0111 adds new tables
+  only (Task 20527).
+
 - **Azure's bill for customers' dedicated nodes is passed through to them.**
   The hub recorded which customer each dedicated node belonged to, but not what
   Azure charged for it, so a provider had to split its Azure invoice by hand.

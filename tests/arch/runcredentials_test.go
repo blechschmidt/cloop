@@ -119,6 +119,10 @@ var publicRoutes = map[string]runRoute{
 	// tasks — a write, so the run's own whatever a readers list says.
 	"/api/run/knowledge/results": {class: ownProject, scope: "project",
 		handlers: []string{"handleRunResult"}, authenticates: "openRunKnowledgeCall"},
+	// Whether a run's customer's budget holds it (Task 20527): asked of the
+	// customer that owns the project the session records, never another's.
+	"/api/run/knowledge/budget": {class: ownProject, scope: "project",
+		handlers: []string{"handleRunBudget"}, authenticates: "openRunKnowledgeCall"},
 	// Citations are taken from the session — a write — so they are the
 	// run's own whatever a list says.
 	"/api/run/knowledge/citations": {class: ownProject, scope: "project",

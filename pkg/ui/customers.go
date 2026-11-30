@@ -52,6 +52,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/logger"
 	"github.com/blechschmidt/cloop/pkg/multiui"
 	"github.com/blechschmidt/cloop/pkg/oidcauth"
+	"github.com/blechschmidt/cloop/pkg/pausereason"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 	"github.com/blechschmidt/cloop/pkg/state"
 	"github.com/blechschmidt/cloop/pkg/statedb"
@@ -97,6 +98,7 @@ func (s *Server) OpenCustomerStore() (*customer.Store, error) {
 	}
 	s.customers.db, s.customers.store = db, store
 	dispatchCustomers.Store(store)
+	dispatchBudgetHub.Store(s)
 	return store, nil
 }
 
@@ -768,10 +770,20 @@ func customerAdmitsRun(db *statedb.DB, workDir string) error {
 	if err != nil {
 		return fmt.Errorf("cannot tell whether %s's customer may run: %w", project, err)
 	}
-	if c.Status == statedb.CustomerStatusActive {
-		return nil
+	if c.Status != statedb.CustomerStatusActive {
+		return &customerHoldError{Project: project, Customer: c.Slug, Status: c.Status}
 	}
-	return &customerHoldError{Project: project, Customer: c.Slug, Status: c.Status}
+	// Its budget, credit and billing standing (Task 20527): read from the
+	// usage ledger as it stands now, and failing closed like the status above
+	// when it cannot be read.
+	hold, err := customerBudgetHold(db, c.ID, c.Slug)
+	if err != nil {
+		return fmt.Errorf("cannot tell whether %s's customer may run: %w", project, err)
+	}
+	if hold != nil {
+		return hold
+	}
+	return nil
 }
 
 // dispatchCustomers is the customer store of the hub this process serves,
@@ -850,6 +862,11 @@ func (s *Server) refuseHeldCustomer(w http.ResponseWriter, workDir string) bool 
 	}
 	defer db.Close()
 	if err := customerAdmitsRun(db, workDir); err != nil {
+		// A budget, credit or billing hold (Task 20527) leaves the project
+		// paused, saying why and when it lifts, as well as refusing.
+		if hold, ok := asCustomerHold(err); ok {
+			s.holdProjectForBudget(workDir, hold, "refused")
+		}
 		jsonWorkloadErr(w, err)
 		return true
 	}
@@ -862,6 +879,15 @@ func writeCustomerHold(w http.ResponseWriter, err error) bool {
 	var crossing *customerExecutorError
 	if errors.As(err, &crossing) {
 		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": crossing.Error(), "code": "customer_boundary"})
+		return true
+	}
+	if hold, ok := asCustomerHold(err); ok {
+		body := map[string]any{"error": hold.Detail, "code": string(pausereason.CodeCustomerBudget),
+			"hold": string(hold.Code), "reasons": hold.Reasons, "customer": hold.Customer, "period": hold.Period}
+		if !hold.ResumesAt.IsZero() {
+			body["resumes_at"] = hold.ResumesAt.UTC().Format(time.RFC3339)
+		}
+		writeJSONStatus(w, http.StatusConflict, body)
 		return true
 	}
 	var held *customerHoldError

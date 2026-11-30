@@ -95,11 +95,17 @@ func (g *readOnlySnapshotGate) take(session, slug string) (func(), string) {
 // readOnlyGrants are the projects the session's run was given to read at its
 // dispatch.
 func (c *runKnowledgeCall) readOnlyGrants() []readOnlyGrant {
+	return c.scope().ReadOnly
+}
+
+// scope is what the session's record says it was minted for; the zero scope
+// when the record does not parse, which opens nothing beyond the project.
+func (c *runKnowledgeCall) scope() knowledgeScope {
 	var scope knowledgeScope
 	if json.Unmarshal([]byte(c.row.Scope), &scope) != nil {
-		return nil
+		return knowledgeScope{}
 	}
-	return scope.ReadOnly
+	return scope
 }
 
 // readOnlyTarget is the project the run was given under slug, when its readers

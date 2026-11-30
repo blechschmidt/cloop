@@ -342,6 +342,11 @@ func (s *Server) startQueuedPoolRun(q statedb.PoolQueueRow, ex executor.Executor
 		reason := "the run could not be started on its runner: " + err.Error()
 		if poolRunFault(err) {
 			failRun(reason)
+			// Its customer's hold (Task 20527) is what the project says,
+			// and when it lifts, rather than a failed start.
+			if hold, ok := asCustomerHold(err); ok {
+				s.holdProjectForBudget(workDir, hold, "refused")
+			}
 		} else {
 			failRunner(reason)
 		}
@@ -440,6 +445,10 @@ func poolRunFault(err error) bool {
 	var held *customerHoldError
 	var crossing *customerExecutorError
 	if errors.As(err, &held) || errors.As(err, &crossing) {
+		return true
+	}
+	// A customer held for its budget, credit or billing (Task 20527).
+	if _, ok := asCustomerHold(err); ok {
 		return true
 	}
 	if _, ok := errStarterUnavailable(err); ok {

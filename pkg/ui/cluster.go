@@ -704,6 +704,12 @@ func (s *Server) onBusInvalidate(ev hubcluster.Event) {
 		// 20522): reload now; the reload closes the streams and terminals of
 		// anybody it shut out.
 		s.onBusCustomersInvalidate()
+	case invalidateBudgets:
+		// A budget, a credit or a billing status changed on another member,
+		// or by `cloop customer budget` (Task 20527): this member forgets
+		// what it cached, and its watch passes now if it leads.
+		s.forgetCustomerHolds()
+		s.nudgeLocalBudgetWatch()
 	case invalidateRunMoved:
 		var p struct {
 			Project string `json:"project"`

@@ -1621,6 +1621,9 @@ func (s *Server) routeTable() []routeSpec {
 	// accepting an invitation: invite_api.go.
 	table = append(table, s.customerRoutes()...)
 	table = append(table, s.customerAdminRoutes()...)
+	// A customer's budget, credit and billing status (Task 20527):
+	// customer_budget_api.go.
+	table = append(table, s.customerBudgetRoutes()...)
 	table = append(table, s.inviteRoutes()...)
 	// The run-scoped knowledge search (Task 20472): public to the gate, the
 	// handlers authenticating a run's knowledge session token.

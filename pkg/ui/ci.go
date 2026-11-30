@@ -313,6 +313,10 @@ func (s *Server) buildCIService(cfg *config.Config) (*ciService, error) {
 		Fallback: func(w http.ResponseWriter, r *http.Request, sessionID string) bool {
 			return s.ciRelayFallback(w, r, svc, sessionID)
 		},
+		// A pipeline of a held customer's project relays nothing more (Task
+		// 20527): its customer's budget, credit or billing holds its spend,
+		// whatever session it was minted before the hold.
+		Admit: s.ciAdmit,
 		// What a pipeline's calls spend, on the usage ledger (Task 20524):
 		// the customer of the project its rule names, or the provider's.
 		OnSpend: func(sess *claudeproxy.Session, sp claudeproxy.Spend) {

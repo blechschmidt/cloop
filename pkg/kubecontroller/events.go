@@ -49,6 +49,10 @@ const (
 	ReasonPoolRevoked            = "PoolRevoked"
 	ReasonRunnersUnschedulable   = "RunnersUnschedulable"
 	ReasonOwnerUnrecognized      = "OwnerUnrecognized"
+	// ReasonCustomerHeld: the hub holds the pool's customer (Task 20527) —
+	// its budget, credit or billing stops its runs — so the pool starts no
+	// runner and grows no node, and lets its nodes go once idle.
+	ReasonCustomerHeld = "CustomerHeld"
 )
 
 // dedupWindow is how long an identical Event is not repeated.

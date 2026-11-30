@@ -17,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/blechschmidt/cloop/pkg/executorpool"
 )
 
 // fakeProvisioner is a NodeProvisioner in memory.
@@ -368,9 +370,88 @@ func TestNodesFollowTheDemandUpAndComeBackDownAfterIdling(t *testing.T) {
 	if c := prov.count(group); c != 1 {
 		t.Fatalf("the group has %d nodes; want 1", c)
 	}
-	if !contains(r.k8s.eventReasons(testNS), ReasonNodesScaledDown) {
-		t.Fatalf("no %s event: %v", ReasonNodesScaledDown, r.k8s.eventReasons(testNS))
+	// The event is recorded after the provisioner was asked, so it may land
+	// a moment after the shrink is seen.
+	r.eventually("a "+ReasonNodesScaledDown+" event", func() bool {
+		return contains(r.k8s.eventReasons(testNS), ReasonNodesScaledDown)
+	})
+}
+
+// TestAHeldCustomersPoolGrowsNoNodeAndLetsItsNodesGo (Task 20527): while the
+// hub holds the pool's customer — its budget, credit or billing stops its runs
+// — the controller starts no runner and asks the provisioner for no node; the
+// busy runner finishes on its node, and every node goes once it has idled for
+// the delay, minNodes or not. Lifting the hold lets the pool grow again.
+func TestAHeldCustomersPoolGrowsNoNodeAndLetsItsNodesGo(t *testing.T) {
+	r := newRig(t)
+	r.hub.set(func(h *fakeHub) { h.customer = acmeCustomer })
+	prov := newFakeProvisioner(true)
+	var made sync.Map
+	prov.onEnsure = func(g NodeGroup, count int) {
+		for i := 0; i < count; i++ {
+			name := fmt.Sprintf("aks-%s-%d", g.Name, i)
+			if _, dup := made.LoadOrStore(name, true); !dup {
+				r.node(name, g.PoolID, g.Customer, true)
+			}
+		}
 	}
+	r.hub.setDemand(2)
+	r.pool("acme", r.dedicatedSpec(DedicatedNodes{VMSize: "Standard_D4s_v5", MinNodes: 1, MaxNodes: 5,
+		ScaleDownDelay: "200ms"}))
+	r.start(withProvisioner(prov))
+	group := nodeGroupName(r.hub.poolID)
+	r.eventually("two nodes for two runs", func() bool { return prov.count(group) == 2 })
+	pods := r.startedRunners(2)
+	var names []string
+	for p := range pods {
+		names = append(names, p)
+	}
+	sort.Strings(names)
+	nodes := []string{fmt.Sprintf("aks-%s-0", group), fmt.Sprintf("aks-%s-1", group)}
+	for i, p := range names {
+		r.placePod(p, nodes[i])
+		r.hub.enroll(pods[p], time.Now())
+	}
+	busy, idle := names[0], names[1]
+	r.hub.assign(pods[busy])
+
+	// The customer reaches its cap; more runs wait than ever.
+	r.hub.set(func(h *fakeHub) {
+		h.demand = 5
+		h.hold = &executorpool.PoolHold{Code: "budget_cap", Reason: "acme's runs are held: it reached its monthly total budget"}
+	})
+	r.eventually("the idle runner retired", func() bool {
+		_, live := r.hub.runner(pods[idle])
+		return !live || contains(r.hub.retiredIDs(), pods[idle])
+	})
+	r.k8s.setPodPhase(testNS, idle, PodSucceeded, 0, `{"retired":true,"by":"hub","reason":"scaled down"}`)
+	r.eventually("the idle node removed", func() bool { return len(prov.shrunk()) == 1 })
+	if c := prov.count(group); c != 1 {
+		t.Fatalf("the held group has %d nodes; want the busy runner's alone", c)
+	}
+	r.never("a node asked for while held", 400*time.Millisecond, func() bool {
+		g, _ := prov.lastEnsure()
+		return g.Count > 0 || prov.count(group) > 1
+	})
+	r.eventually("a "+ReasonCustomerHeld+" event", func() bool {
+		return contains(r.k8s.eventReasons(testNS), ReasonCustomerHeld)
+	})
+	if st := r.status("acme"); !strings.Contains(fmt.Sprint(st.Conditions), ReasonCustomerHeld) {
+		t.Fatalf("the status does not say the customer is held: %+v", st.Conditions)
+	}
+
+	// The busy runner's run stops at its task boundary; its node goes too —
+	// below minNodes, which a held customer does not pay for.
+	r.k8s.setPodPhase(testNS, busy, PodSucceeded, 0, `{"retired":true,"by":"self","reason":"done"}`)
+	r.hub.finish(pods[busy])
+	r.eventually("the last node removed", func() bool { return prov.count(group) == 0 })
+
+	// Lifted: the pool grows again.
+	r.hub.set(func(h *fakeHub) { h.hold, h.demand = nil, 1 })
+	r.eventually("a node asked for once the hold lifted", func() bool {
+		g, _ := prov.lastEnsure()
+		return g.Count >= 1
+	})
 }
 
 func TestARevokedPoolsNodeGroupIsDeletedAndARotatedCredentialsIsNot(t *testing.T) {

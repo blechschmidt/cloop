@@ -460,6 +460,10 @@ type Orchestrator struct {
 	// readOnly is what the run was told about the other projects it may read
 	// (Task 20501): nil for a run given none. See readonly.go.
 	readOnly *readOnlyAccess
+	// budget asks the hub at each task boundary whether the run's customer
+	// holds it (Task 20527): nil for a run of a project no customer owns.
+	// See budget.go.
+	budget *budgetAccess
 	// results sends the files the run's tasks attach to the hub as each
 	// attempt ends (Task 20513): nil for a run whose files land in the
 	// project's own store. See resultsend.go.
@@ -666,6 +670,9 @@ func New(cfg Config, prov provider.Provider) (*Orchestrator, error) {
 		knowledge: newKnowledgeAccess(os.Getenv),
 		// The other projects it may read, when it was given any (Task 20501).
 		readOnly: newReadOnlyAccess(os.Getenv),
+		// Its customer's budget, for a run of a customer's project (Task
+		// 20527).
+		budget: newBudgetAccess(os.Getenv),
 		// Where the files its tasks attach are sent, for a run seeded into
 		// its sandbox (Task 20513).
 		results: newResultSender(resultsEnv, state.DBPath(s.WorkDir), s.Plan)}
@@ -1800,6 +1807,12 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 		// longer lists this project ends the run here, before another task
 		// starts with its tree, and the hub starts the run again at once.
 		if stop, err := o.atReadersBoundary(ctx, s); stop || err != nil {
+			return err
+		}
+		// The run's customer's budget (Task 20527): a customer held now —
+		// a cap reached, credit used up, an account in arrears — ends the
+		// run here, before another task starts, rather than mid-task.
+		if stop, err := o.atBudgetBoundary(ctx, s); stop || err != nil {
 			return err
 		}
 		// A plan may not finish — or evolve — on the strength of an error
@@ -4354,6 +4367,10 @@ func (o *Orchestrator) runPMParallel(ctx context.Context) error {
 		// The projects the run was given to read (Task 20501), as on the
 		// sequential path: checked with no task in flight.
 		if stop, err := o.atReadersBoundary(ctx, s); stop || err != nil {
+			return err
+		}
+		// The customer's budget (Task 20527), as on the sequential path.
+		if stop, err := o.atBudgetBoundary(ctx, s); stop || err != nil {
 			return err
 		}
 		// Same gate as the sequential loop: no completion and no evolve round

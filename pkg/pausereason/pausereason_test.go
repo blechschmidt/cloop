@@ -158,7 +158,7 @@ func TestCodesOrder(t *testing.T) {
 		"idle", "operator", "stale", "state_not_persisted",
 		"uncommitted_work", "disk_low", "executor_lost", "disk_limit",
 		"starter_unavailable", "pool_capacity", "readers_changed",
-		"work_added",
+		"work_added", "customer_budget",
 	}
 	got := Codes()
 	if len(got) != len(want) {
@@ -272,5 +272,22 @@ func TestResumedAtOnceIsTheHubsOwnRestarts(t *testing.T) {
 		if got := tc.r.ResumedAtOnce(); got != tc.want {
 			t.Errorf("%s: ResumedAtOnce() = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A customer budget pause resumes by itself only when it knows when its hold
+// lifts — the end of the budget period, for a hold of reached caps alone —
+// and never at once on settlement (Task 20527).
+func TestCustomerBudgetResumesAtThePeriodsEnd(t *testing.T) {
+	end := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	r := NewUntil(CodeCustomerBudget, "acme's runs are held", end)
+	if !r.ResumedByHub() || r.ResumedAtOnce() || r.RunWaits() {
+		t.Fatalf("ResumedByHub=%v ResumedAtOnce=%v RunWaits=%v", r.ResumedByHub(), r.ResumedAtOnce(), r.RunWaits())
+	}
+	if r.AutoResumable(end.Add(-time.Second)) || !r.AutoResumable(end) {
+		t.Fatal("not resumable exactly from the period's end")
+	}
+	if held := New(CodeCustomerBudget, "credit used up"); held.ResumedByHub() || held.AutoResumable(end) {
+		t.Fatal("a hold with no end resumes by itself")
 	}
 }

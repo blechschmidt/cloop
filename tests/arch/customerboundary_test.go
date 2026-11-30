@@ -117,6 +117,7 @@ var customerLookups = map[string]lookupClass{
 	"executor_policy_api.go:executorDiskEnforcement":                {lookupGated, "asked of an executor a gate-authorized route or a dispatch named"},
 	"executor_policy_api.go:executorEnforcesLimits":                 {lookupGated, "asked of an executor a gate-authorized route or a dispatch named"},
 	"executor_pool_controller.go:authenticatePoolController":        {lookupInternal, "authenticates a pool controller's credential: a machine, not a person"},
+	"budget_watch.go:holdQueuedPoolRuns":                            {lookupInternal, "the cluster leader's budget watch takes a held customer's own projects' queued runs out of their pools: it acts on the projects that customer owns and no caller directs it (Task 20527)"},
 	"executor_pool_queue.go:cancelQueuedPoolRunAs":                  {lookupInternal, whyPoolEngine},
 	"executor_pool_queue.go:queuePoolRun":                           {lookupGated, "queues a run of the gate-authorized project on the pool it is bound to; refuseHeldCustomer and checkCustomerAdmitsRun stop a held customer's"},
 	"executor_pool_queue.go:settleClosedPoolRun":                    {lookupInternal, whyPoolEngine},

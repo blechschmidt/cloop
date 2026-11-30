@@ -237,6 +237,11 @@ Seven pages, best read in order. They are also listed on the
   about each customer's usage (model spend, executor time, pool storage and
   egress), `cloop usage report`, setting prices, how long the records are kept,
   and how they stay exact when hub processes restart or fail over.
+- **[Customer budgets and credit](guides/customer-budgets.md)**: monthly caps
+  on a customer's model, compute and cloud spend, prepaid credit and billing
+  status, and what happens when one is reached: new runs refused, running ones
+  paused at their next task, executor pools kept from growing, and alerts once
+  per threshold. Covers `cloop customer budget` and the currency.
 - **[Cloud costs of dedicated nodes](guides/cloud-costs.md)**: passing Azure's
   bill for executor pools' dedicated nodes through to the customers: an
   estimate of each node-hour as the nodes run, replaced once a day by what

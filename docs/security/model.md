@@ -4645,6 +4645,41 @@ Live limits and usage are exported as Prometheus gauges on the hub's `/metrics`
 (`cloop_quota_limit`, `cloop_quota_usage`, `cloop_quota_denials_total`), behind
 `audit.read`, because the payload names every identity and its spend.
 
+### Customer budgets: whether a customer may spend
+
+Quotas limit a person. A hub that serves several customers also limits each
+customer as a whole, with a monthly budget, prepaid credit and its billing
+status ([customer budgets](../guides/customer-budgets.md)). The decision is
+made in one place, `quota.DecideCustomerHold` (`pkg/quota/customer.go`), from
+what `pkg/customerbudget` reads in the usage ledger, and it is asked at every
+point where spend starts:
+
+- **Every dispatch.** `customerAdmitsRun` runs on the path every run, helper,
+  failover, automatic resume and pool hand-over takes, after the customer's
+  status and before anything is minted. A budget the hub cannot read refuses
+  the run, as a customer status it cannot read does.
+- **Between tasks.** A running run asks with its run session before each task,
+  and pauses itself if its customer is held. This is cooperative: the agent
+  inside the sandbox could stop its orchestrator from asking. The hub's own
+  controls bound that: no new run starts, a run that has no session to ask
+  with is stopped by the hub process holding it, and so is any run still going
+  an hour into its customer's hold.
+- **Executor pools.** A held customer's pools get no demand and no room on
+  their feed, the hub refuses their runner requests, and their controller adds
+  no node and lets idle nodes go.
+- **CI pipelines.** A pipeline of a held customer's project is refused a relay
+  session at the exchange, and the relay refuses the calls of a session minted
+  before the hold.
+
+Only a hub administrator sets the provider's caps, credit and billing status,
+from a recent sign-in. A customer's administrators read them and set caps of
+their own, which must be at or below the provider's when they are set. Their
+caps can only add holds, never lift one: the provider's caps, credit and
+billing status are judged whatever the customer's own caps say. Nobody else in
+the customer sees the budget.
+Every write and every hold is on the audit trail
+([`customer.*`](../reference/audit-events.md#customer)).
+
 ### Who spent it: per-identity attribution
 
 The two daily budgets above only work if something counts spend against them.

@@ -946,6 +946,12 @@ type Server struct {
 	// 20522): the tenants above people, teams, projects and executor pools.
 	// Nil means the hub has no customers, and no customer boundary.
 	customers customerStoreState
+	// budgets caches whether a customer's budget holds its runs, for the
+	// executor-pool feed (Task 20527, customer_budget.go).
+	budgets budgetCache
+	// budgetWatch is the cluster leader's watch over customers' budgets
+	// (budget_watch.go).
+	budgetWatch budgetWatchState
 
 	// pools is the executor pool machinery (Task 20482): the pool store, the
 	// controllers' feeds' wake-ups, and the dispatcher's kick channel. See
@@ -1691,6 +1697,14 @@ func (s *Server) Run(ctx context.Context) error {
 	// ledger (Task 20526): the leader estimates the nodes' hours and, once a
 	// day, replaces them with the cloud's billed figures. See cloudcost.go.
 	s.runLeaderDuty(watcherCtx, "cloud-cost", s.watchCloudCost)
+	// Customers' budgets (Task 20527): the leader records each hold's start
+	// and end once, sends each alert threshold once per period, and resumes
+	// the projects a lifted hold had paused. Every dispatch decides a hold
+	// for itself, so nothing waits on the leader. See budget_watch.go.
+	s.runLeaderDuty(watcherCtx, "customer-budgets", s.watchCustomerBudgets)
+	// And on every member, the runs it holds of a held customer that cannot
+	// be told at a task boundary are stopped (budget_watch.go).
+	go s.watchBudgetRuns(watcherCtx)
 	go s.watchKubeGuardUpstreams(watcherCtx)
 	// The daily isolation probe of every executor's runtime (Task 20439), on
 	// every member: each probes the devices whose sockets it holds, and the

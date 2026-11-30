@@ -337,6 +337,13 @@ const (
 	// that stopped with work still queued, and a task list that carried on
 	// past the point a person asked it to stop at.
 	EventReviewGate EventType = "review_gate"
+
+	// EventCustomerBudget records what a project's customer's budget did to
+	// its runs (Task 20527): a run that could not be told of a hold at a task
+	// boundary and was stopped, and a run dispatched without the session it
+	// asks about its customer's budget with, and why. The pause itself is the
+	// run's status; the hold and its reasons are on the hub's audit trail.
+	EventCustomerBudget EventType = "customer_budget"
 )
 
 // NoStep is the EventRow.Step value for events that are not bound to any

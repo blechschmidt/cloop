@@ -941,6 +941,33 @@ const (
 	// and joining the customer through the invitation.
 	ActionCustomerInvitationAccept Action = "customer.invitation.accept"
 
+	// ActionCustomerBudgetSet records a hub administrator setting the
+	// provider's half of a customer's budget: its caps, mode, alert
+	// thresholds and currency, or clearing the caps (Task 20527).
+	ActionCustomerBudgetSet Action = "customer.budget.set"
+	// ActionCustomerBudgetInternalSet records a customer's administrator, or
+	// a hub administrator for them, setting the caps the customer keeps for
+	// itself at or below the provider's.
+	ActionCustomerBudgetInternalSet Action = "customer.budget.internal_set"
+	// ActionCustomerCreditGrant records prepaid credit granted to a customer,
+	// or an earlier grant corrected.
+	ActionCustomerCreditGrant Action = "customer.credit.grant"
+	// ActionCustomerBillingSet records a customer's billing status changed:
+	// active, past_due or suspended.
+	ActionCustomerBillingSet Action = "customer.billing.set"
+	// ActionCustomerBudgetHold records the hub starting to hold a customer's
+	// runs, or holding them for other reasons than before: a cap that stops
+	// runs reached, credit used up, a billing account past due or suspended.
+	ActionCustomerBudgetHold Action = "customer.budget.hold"
+	// ActionCustomerBudgetRelease records a hold on a customer's runs lifted.
+	ActionCustomerBudgetRelease Action = "customer.budget.release"
+	// ActionCustomerBudgetRunHeld records one project's run a customer's hold
+	// kept from starting, or stopped at a task boundary.
+	ActionCustomerBudgetRunHeld Action = "customer.budget.run_held"
+	// ActionCustomerBudgetThreshold records a customer's spend crossing one of
+	// its budget's alert thresholds, once per threshold, cap and period.
+	ActionCustomerBudgetThreshold Action = "customer.budget.threshold"
+
 	// ── audit ──────────────────────────────────────────────────────────────
 
 	// ActionAuditGap records audit events that could not be appended to the

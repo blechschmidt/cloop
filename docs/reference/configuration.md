@@ -2324,9 +2324,10 @@ Every webhook:
 | Key | Default | What it does |
 | --- | --- | --- |
 | `name` | required | Lower-case letters, digits, `-`, `_`, at most 32. Identifies the webhook's delivery cursor and its metric label. A webhook added under a new name gets events from then on, not the backlog. |
-| `type` | required | `slack` (an incoming webhook), `teams` (a Microsoft Teams Workflows trigger, "Post to a channel when a webhook request is received", sent an Adaptive Card), `discord` (one embed, with all mentions switched off), or `json` (one object: `event`, `title`, `link`, `at`, and `request` or `token`). |
+| `type` | required | `slack` (an incoming webhook), `teams` (a Microsoft Teams Workflows trigger, "Post to a channel when a webhook request is received", sent an Adaptive Card), `discord` (one embed, with all mentions switched off), or `json` (one object: `event`, `title`, `link`, `at`, and `request`, `token` or `budget`). |
 | `url`, `url_env` | one of them | The webhook's address, `https://` only. The URL is the credential for its channel, so it never crosses the network unencrypted, not even over loopback. `url` keeps it in this file (the Settings panel writes it there, and no API returns it). `url_env` names an environment variable of the hub process that holds it: `CLOOP_NOTIFY_` followed by upper-case letters, digits or `_`. Use that form for a file kept in version control (with a Kubernetes Secret mapped into the environment, or a systemd `EnvironmentFile`). It is read at every send, on whichever member leads, so set it on every member. It isn't kept in the hub's secret store, because a maintainer can delete and re-create a shared secret, and the URL decides who hears about every request. |
-| `events` | every event but `requirement.regression` | Any of `request.filed`, `request.reminder`, `request.approved`, `request.denied`, `request.withdrawn`, `request.lapsed`, `token.waiting`, and `requirement.regression`: a requirement that passed its previous check and fails a later one, most often in the [requirements gate](../guides/requirements.md#regressions)'s check of a task. `requirement.regression` is opt-in: it is sent only to a webhook whose `events` name it, so a channel set up for approvals doesn't hear about a project's tests unless it asks. |
+| `events` | every event but `requirement.regression` | Any of `request.filed`, `request.reminder`, `request.approved`, `request.denied`, `request.withdrawn`, `request.lapsed`, `token.waiting`, `budget.threshold` (a customer's spend crossed an alert threshold of its [budget](../guides/customer-budgets.md#alerts)), and `requirement.regression`: a requirement that passed its previous check and fails a later one, most often in the [requirements gate](../guides/requirements.md#regressions)'s check of a task. `requirement.regression` is opt-in: it is sent only to a webhook whose `events` name it, so a channel set up for approvals doesn't hear about a project's tests unless it asks. |
+| `customers` | — | At most 32 customer slugs or IDs. Makes the webhook a channel of those customers': it is sent only notices about one of them (their budget alerts), and none of the hub's approvals. |
 | `allow_addresses` | — | IP addresses or CIDR prefixes a receiver on a loopback, private, link-local or carrier-grade-NAT address may be reached at. A prefix of every address, a cloud metadata service, or a prefix containing one is refused. |
 | `ca_file` | — | A PEM bundle added to the system roots for this webhook. |
 | `timeout` | `10s` | How long one POST may take, `1s`–`1m`. |
@@ -2540,6 +2541,28 @@ A section that fails these checks is switched off at load, and `cloop hub
 doctor` reports it under `cloudcost.config`. A markup naming no customer of the
 hub's, or one customer twice at different percentages, is logged and charged to
 nobody.
+
+### Billing currency (`billing`)
+
+`billing:` names the currency the hub bills its customers in. Every customer
+[budget and credit](../guides/customer-budgets.md) is kept in it. With no
+section the currency is USD, the currency the usage ledger prices in. Hub
+scope: `cloop ui` reads it with its instance overlay merged in.
+
+```yaml
+billing:
+  currency: eur
+  usd_rate: 0.92
+```
+
+| Key | Default | Range | What it does |
+| --- | --- | --- | --- |
+| `currency` | `usd` | an ISO 4217 code | The billing currency. |
+| `usd_rate` | — | above 0, at most 1000000 | How many units of `currency` one US dollar buys: converts what the ledger prices in USD. Required unless `currency` is `usd`. |
+
+A currency that is no ISO code, or one other than USD with no `usd_rate`, falls
+back to USD at load, with a warning. A cloud's figure billed in the billing
+currency counts at the billed amount, without the rate.
 
 ### Disk retention
 
