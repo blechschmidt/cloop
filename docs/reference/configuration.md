@@ -2564,6 +2564,69 @@ A currency that is no ISO code, or one other than USD with no `usd_rate`, falls
 back to USD at load, with a warning. A cloud's figure billed in the billing
 currency counts at the billed amount, without the rate.
 
+### Billing systems (`billing.providers`)
+
+The same section names the billing systems the hub bills its customers
+through: Stripe, PayPal, or both. A hub administrator links each customer to
+one of them; `provider` is the one a link uses when it names none.
+
+```yaml
+billing:
+  currency: eur
+  usd_rate: 0.92
+  provider: stripe
+  providers: [stripe, paypal]
+  paypal:
+    environment: live
+    client_id_ref: billing-paypal-1#PAYPAL_CLIENT_ID
+    client_secret_ref: billing-paypal-1#PAYPAL_CLIENT_SECRET
+    webhook_id: 8PT597110X687430LKGECATA
+    payment_term: NET_30
+```
+
+| Key | Default | Range | What it does |
+| --- | --- | --- | --- |
+| `provider` | none | `stripe`, `paypal` | The billing system a customer is linked to unless its link names another. With no `providers`, the only one. |
+| `providers` | `[provider]` | `stripe`, `paypal` | Every billing system the hub bills through. Must include `provider` when both are set. |
+| `pass_through` | `true` | | Bills the Azure cost passed through to customers at cost, markup apart. |
+| `report_interval_minutes` | `5` | `1`–`60` | How often the cluster leader reports. |
+| `webhook_rate_per_minute` | `600` | `10`–`100000` | The notifications a webhook takes a minute. PayPal deliveries that may be verified by asking PayPal get twice this. |
+
+Stripe reports usage to Billing Meters and passes cloud cost through as
+invoice items; its section is `billing.stripe` (`secret_key_ref`,
+`webhook_secret_ref`, `meters`, `checkout_prices`). PayPal bills by invoice:
+one per customer and calendar month, made a day after the month ends and sent
+by PayPal to the customer's billing contact, with a line per kind of usage at
+the usage ledger's prices and per pool for the cloud cost. A customer needs a
+billing contact email before it can be linked to PayPal. Unlinking a PayPal
+customer, or linking it to Stripe, first sends it a closing invoice for what no
+invoice billed yet; the link is refused when that invoice cannot be made. A
+month left without an invoice is billed by the next one, and a kind added to
+`invoice_kinds` is billed from the last invoice's end, not further back. The
+other way round, a Stripe customer linked to PayPal is billed through PayPal
+from the link on, and cloud days Stripe had not invoiced yet, because their
+figures were not final, are invoiced by neither.
+
+| `billing.paypal` key | Default | Range | What it does |
+| --- | --- | --- | --- |
+| `environment` | `live` | `live`, `sandbox` | Which of PayPal's APIs, and whose signing certificate. |
+| `api_base` | the environment's | an https URL | PayPal's API, for a proxy in between. |
+| `client_id_ref`, `client_secret_ref` | | a secret's name, `name#KEY` | The shared env secret holding the REST app's client ID and secret. Required. Settings → Billing (`PUT /api/billing/paypal`) stores them. |
+| `webhook_id` | | capitals and digits | The ID PayPal shows for the hub's webhook, `/api/billing/paypal/webhook`. Without it every notification is refused, and a paid invoice releases its customer only when the leader next reads the account, up to six hours later. |
+| `webhook_verification` | `api` | `api`, `local` | `api` asks PayPal's verify-webhook-signature API about each delivery; `local` checks it against PayPal's certificate, fetched from PayPal's host. |
+| `payment_term` | `NET_30` | `DUE_ON_RECEIPT`, `NET_10`, `NET_15`, `NET_30`, `NET_45`, `NET_60`, `NET_90` | When an invoice is due. |
+| `suspend_after_days` | `30` | `1`–`365` | How long an invoice may be unpaid past its due date before the customer's runs are suspended. Until then, past due holds its new runs. |
+| `invoice_delay_hours` | `24` | `1`–`168` | How long after a month ends its invoice is made. |
+| `invoice_prefix` | `CLOOP` | up to 8 capitals and digits | The start of every invoice number. |
+| `invoice_kinds` | all four | `model_cost_usd`, `executor_seconds`, `storage_gb_hours`, `egress_bytes` | The kinds of usage invoiced. |
+| `plan_id` | none | `P-` and 24 capitals and digits | A base plan customers subscribe to on PayPal's page; the subscription then counts for the customer's standing. |
+| `brand_name`, `note` | none | | The name on PayPal's subscription page, and a note printed on every invoice. |
+
+No credential goes in the file. A `client_id`, `client_secret`, `secret_key` or
+`webhook_secret` written into the section is refused at load, and billing is
+switched off until it is removed. With PayPal, the billing currency must be
+one PayPal invoices in: not HUF or TWD, which PayPal takes in whole units only.
+
 ### Disk retention
 
 `retention:` controls the janitor the hub runs on a timer to keep `.cloop` from

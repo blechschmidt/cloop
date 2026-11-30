@@ -3,9 +3,12 @@ package ui
 // billing_api.go: the routes of billing through a billing system (Task 20528).
 //
 //	POST   /api/billing/stripe/webhook              Stripe's notifications: public, signed
+//	POST   /api/billing/paypal/webhook              PayPal's notifications: public, signed (Task 20529)
 //	GET    /api/billing                             a hub administrator reads the setup and the journal's state
 //	PUT    /api/billing/stripe                      a hub administrator sets Stripe up: credentials, meters, prices
 //	DELETE /api/billing/stripe                      a hub administrator turns it off
+//	PUT    /api/billing/paypal                      a hub administrator sets PayPal up: credentials, webhook, invoices
+//	DELETE /api/billing/paypal                      a hub administrator turns it off
 //	GET    /api/billing/journal                     a hub administrator lists the journal
 //	POST   /api/billing/journal/resolve             a hub administrator settles a report the hub could not
 //	GET    /api/customers/{id}/billing/account      the customer's account at the billing system
@@ -16,9 +19,10 @@ package ui
 //	POST   /api/customers/{id}/billing/portal       the customer manages its account, on Stripe's page
 //
 // Everything that changes billing is a hub administrator's, from a recent
-// sign-in on a hub with single sign-on: the credentials, the links, the
+// sign-in on a hub with single sign-on: the credentials, the links — and with
+// a link, which billing system the customer is billed through — the
 // journal. A customer's own administrators read their account and invoices,
-// and open Stripe's pages — never a card detail through the hub.
+// and open the billing system's pages — never a card detail through the hub.
 //
 // # The webhook
 //
@@ -31,6 +35,14 @@ package ui
 // and what authenticates to a rate of its own, so that forgeries cannot spend
 // the rate Stripe's deliveries need; the hub's per-address limit bounds the
 // rest.
+//
+// PayPal's webhook is the same route for PayPal: each delivery's
+// SHA256withRSA signature over its transmission, the hub's webhook ID and the
+// body's CRC32 is verified — by PayPal's verify-webhook-signature API, or
+// against PayPal's certificate — before anything is read from it, after the
+// checks that cost nothing (pkg/billing/paypal). Verifying by the API costs a
+// request to PayPal, so the deliveries that may ask are bounded by a rate of
+// their own besides.
 
 import (
 	"context"
@@ -49,6 +61,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/auditaction"
 	"github.com/blechschmidt/cloop/pkg/authz"
 	"github.com/blechschmidt/cloop/pkg/billing"
+	"github.com/blechschmidt/cloop/pkg/billing/paypal"
 	"github.com/blechschmidt/cloop/pkg/billing/stripe"
 	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/hubmetrics"
@@ -63,6 +76,8 @@ const (
 	// billingWebhookPath is where Stripe delivers its notifications: the
 	// endpoint URL configured at Stripe is the hub's address followed by it.
 	billingWebhookPath = "/api/billing/stripe/webhook"
+	// payPalWebhookPath is where PayPal delivers its notifications.
+	payPalWebhookPath = "/api/billing/paypal/webhook"
 	// billingWebhookBodyLimit bounds a notification. Stripe's events are a
 	// few kilobytes; an invoice's carries its first lines.
 	billingWebhookBodyLimit = 1 << 20
@@ -73,13 +88,19 @@ const (
 	billingSecretPrefix = "billing-stripe-"
 	billingSecretKey    = "STRIPE_SECRET_KEY"
 	billingWebhookKey   = "STRIPE_WEBHOOK_SECRET"
+	// payPalSecretPrefix names the shared env secrets PayPal's client
+	// credentials are stored in.
+	payPalSecretPrefix = "billing-paypal-"
+	payPalClientIDKey  = "PAYPAL_CLIENT_ID"
+	payPalSecretKey    = "PAYPAL_CLIENT_SECRET"
 	// billingPageTimeout bounds opening a hosted page or reading invoices.
 	billingPageTimeout = 30 * time.Second
 )
 
-// isBillingWebhook reports whether r is a delivery to the billing webhook.
+// isBillingWebhook reports whether r is a delivery to a billing webhook:
+// Stripe's or PayPal's.
 func isBillingWebhook(r *http.Request) bool {
-	return r.URL.Path == billingWebhookPath && r.Method == http.MethodPost
+	return (r.URL.Path == billingWebhookPath || r.URL.Path == payPalWebhookPath) && r.Method == http.MethodPost
 }
 
 func (s *Server) billingRoutes() []routeSpec {
@@ -89,12 +110,16 @@ func (s *Server) billingRoutes() []routeSpec {
 		viewPrefs = authz.PermViewPrefs
 	)
 	return []routeSpec{
-		// Public to the gate: the handler authenticates the delivery's
-		// Stripe-Signature, and nothing else (isBillingWebhook).
+		// Public to the gate: the handlers authenticate the delivery's
+		// signature — Stripe's HMAC, PayPal's RSA — and nothing else
+		// (isBillingWebhook).
 		{Pattern: "POST " + billingWebhookPath, Handler: s.handleStripeWebhook, Perm: public, Scope: scopeGlobal},
+		{Pattern: "POST " + payPalWebhookPath, Handler: s.handlePayPalWebhook, Perm: public, Scope: scopeGlobal},
 		{Pattern: "GET /api/billing", Handler: s.handleBillingSettings, Perm: userMgmt, Scope: scopeGlobal},
 		{Pattern: "PUT /api/billing/stripe", Handler: s.handleBillingStripeSave, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
 		{Pattern: "DELETE /api/billing/stripe", Handler: s.handleBillingStripeClear, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
+		{Pattern: "PUT /api/billing/paypal", Handler: s.handleBillingPayPalSave, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
+		{Pattern: "DELETE /api/billing/paypal", Handler: s.handleBillingPayPalClear, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
 		{Pattern: "GET /api/billing/journal", Handler: s.handleBillingJournal, Perm: userMgmt, Scope: scopeGlobal},
 		{Pattern: "POST /api/billing/journal/resolve", Handler: s.handleBillingJournalResolve, Perm: userMgmt, Scope: scopeGlobal, Sudo: sudoWrites},
 		{Pattern: "GET /api/customers/{id}/billing/account", Handler: s.handleCustomerBillingAccount, Perm: viewPrefs, Scope: scopeCustomer},
@@ -119,12 +144,54 @@ func (s *Server) billingLimiter(perMinute int) *provision.RateLimiter {
 	return st.limiter
 }
 
+// billingVerifyLimiters are the limiters of the deliveries that may cost a
+// request to the billing system to verify: perMinute from each address, and
+// four times that from all together. Their own, so that they and the
+// webhook's never share a bucket — or, at their different rates, make each
+// other anew.
+func (s *Server) billingVerifyLimiters(perMinute int) (perAddress, all *provision.RateLimiter) {
+	st := &s.billing
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.verifier == nil || st.verifierAll == nil || st.verifierRate != perMinute {
+		st.verifier, st.verifierAll = provision.NewRateLimiter(perMinute), provision.NewRateLimiter(perMinute*4)
+		st.verifierRate = perMinute
+	}
+	return st.verifier, st.verifierAll
+}
+
+// allowVerification admits a delivery to a verification that asks the
+// billing system, or says how long to wait: one address cannot spend what the
+// others' deliveries need, and all of them together not the hub's standing
+// with the billing system.
+func (s *Server) allowVerification(r *http.Request, processor string, perMinute int) (bool, time.Duration) {
+	perAddress, all := s.billingVerifyLimiters(perMinute)
+	if ok, wait := perAddress.Allow(verifyRateKey(processor) + "|" + s.clientIP(r)); !ok {
+		return false, wait
+	}
+	return all.Allow(verifyRateKey(processor))
+}
+
 // handleStripeWebhook serves POST /api/billing/stripe/webhook.
 func (s *Server) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
-	const processor = config.BillingStripe
+	s.handleBillingWebhook(w, r, config.BillingStripe)
+}
+
+// handlePayPalWebhook serves POST /api/billing/paypal/webhook.
+func (s *Server) handlePayPalWebhook(w http.ResponseWriter, r *http.Request) {
+	s.handleBillingWebhook(w, r, config.BillingPayPal)
+}
+
+// verifyRateKey is the limiter's key for the deliveries of processor that may
+// ask the billing system whether they are its own.
+func verifyRateKey(processor string) string { return processor + ":verify" }
+
+// handleBillingWebhook takes a notification from processor.
+func (s *Server) handleBillingWebhook(w http.ResponseWriter, r *http.Request, processor string) {
+	who := billingDisplayName(processor)
 	cfg, err := s.loadHubConfig()
-	if err != nil || cfg == nil || cfg.Billing.ProviderName() != config.BillingStripe {
-		apierror.WriteError(w, apierror.New(apierror.CodeNotFound, "this hub takes no Stripe notifications"))
+	if err != nil || cfg == nil || !cfg.Billing.HasProvider(processor) {
+		apierror.WriteError(w, apierror.New(apierror.CodeNotFound, "this hub takes no "+who+" notifications"))
 		return
 	}
 	body, refusal := jsonbody.Read(w, r, jsonbody.Options{Limit: billingWebhookBodyLimit})
@@ -145,24 +212,42 @@ func (s *Server) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer db.Close()
-	e, _, err := s.billingEngine(db)
+	e, _, err := s.billingEngineFor(db, processor)
 	if err != nil {
 		hubmetrics.BillingWebhookEvents.Inc(processor, hubmetrics.BillingWebhookError)
-		s.billingWarn("billing: the webhook cannot act on notifications: " + err.Error())
+		s.billingWarn("billing: the " + who + " webhook cannot act on notifications: " + err.Error())
 		w.Header().Set("Retry-After", "60")
 		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, "billing is not set up on this hub"))
 		return
 	}
 	// The signature first: what does not authenticate is refused for that
-	// before it can spend the rate the webhook allows Stripe, so nobody can
-	// turn Stripe's own deliveries away by sending forgeries. Checking it
-	// costs an HMAC over at most a megabyte, which the hub's per-address limit
-	// already bounds.
-	ev, err := e.VerifyWebhook(r.Header, body)
+	// before it can spend the rate the webhook allows the billing system, so
+	// nobody can turn its own deliveries away by sending forgeries. Checking
+	// Stripe's costs an HMAC over at most a megabyte, which the hub's
+	// per-address limit already bounds, and so does checking PayPal's against
+	// its certificate. Asking PayPal's API costs a request to PayPal: the
+	// deliveries that get that far — past every check that costs nothing — are
+	// bounded per address and in all (allowVerification).
+	err = e.PrecheckWebhook(r.Header, body)
+	if err == nil && e.VerifiesRemotely() {
+		if ok, wait := s.allowVerification(r, processor, cfg.Billing.EffectiveWebhookRate()); !ok {
+			hubmetrics.BillingWebhookEvents.Inc(processor, hubmetrics.BillingWebhookLimited)
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+			apierror.WriteError(w, apierror.New(apierror.CodeRateLimited,
+				"too many notifications; "+who+" delivers this one again later"))
+			return
+		}
+	}
+	var ev billing.WebhookEvent
+	if err == nil {
+		vctx, vcancel := context.WithTimeout(context.WithoutCancel(r.Context()), billingPageTimeout)
+		defer vcancel()
+		ev, err = e.VerifyWebhook(vctx, r.Header, body)
+	}
 	if err != nil {
 		if errors.Is(err, billing.ErrWebhookRefused) {
 			hubmetrics.BillingWebhookEvents.Inc(processor, hubmetrics.BillingWebhookRefused)
-			s.recordBillingRefusal(r, err)
+			s.recordBillingRefusal(r, processor, err)
 			apierror.WriteError(w, apierror.New(apierror.CodeUnauthorized,
 				"the notification is refused: "+strings.TrimPrefix(err.Error(), billing.ErrWebhookRefused.Error()+": ")))
 			return
@@ -177,17 +262,17 @@ func (s *Server) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		hubmetrics.BillingWebhookEvents.Inc(processor, hubmetrics.BillingWebhookLimited)
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 		apierror.WriteError(w, apierror.New(apierror.CodeRateLimited,
-			"too many notifications; Stripe delivers this one again later"))
+			"too many notifications; "+who+" delivers this one again later"))
 		return
 	}
-	// Stripe waits for the answer, and retries what it does not get: the
-	// account's standing is read back within the request, bounded.
+	// The billing system waits for the answer, and retries what it does not
+	// get: the account's standing is read back within the request, bounded.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), billingPageTimeout)
 	defer cancel()
 	out, err := e.ProcessWebhook(ctx, ev)
 	if err != nil {
 		hubmetrics.BillingWebhookEvents.Inc(processor, hubmetrics.BillingWebhookError)
-		s.log().Warn("billing", 0, "a notification could not be acted on; Stripe delivers it again", map[string]interface{}{
+		s.log().Warn("billing", 0, "a notification could not be acted on; "+who+" delivers it again", map[string]interface{}{
 			"event": ev.ID, "type": ev.Type, "error": redact.Scrub(err.Error())})
 		w.Header().Set("Retry-After", "60")
 		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, "the notification could not be acted on now"))
@@ -200,7 +285,8 @@ func (s *Server) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	if out.Outcome == hubmetrics.BillingWebhookApplied {
 		s.log().Info("billing", 0, "a customer's billing account changed", map[string]interface{}{
-			"customer": out.CustomerID, "event": out.Event.ID, "type": out.Event.Type, "change": out.Note})
+			"provider": processor, "customer": out.CustomerID, "event": out.Event.ID, "type": out.Event.Type,
+			"change": out.Note})
 	}
 	jsonOK(w, map[string]any{"received": true, "outcome": out.Outcome})
 }
@@ -208,18 +294,18 @@ func (s *Server) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 // recordBillingRefusal audits a refused notification, at most thirty rows a
 // minute: a flood of forged deliveries is counted by the metric, not written
 // to the trail one by one.
-func (s *Server) recordBillingRefusal(r *http.Request, cause error) {
+func (s *Server) recordBillingRefusal(r *http.Request, processor string, cause error) {
 	ok, suppressed := s.billing.refusals.admit(time.Now())
 	if !ok {
 		return
 	}
-	payload := map[string]any{"provider": config.BillingStripe, "remote": s.clientIP(r),
+	payload := map[string]any{"provider": processor, "remote": s.clientIP(r),
 		"reason": strings.TrimPrefix(cause.Error(), billing.ErrWebhookRefused.Error()+": ")}
 	if suppressed > 0 {
 		payload["suppressed"] = suppressed
 	}
 	s.emitAudit(&statedb.AuditEvent{Actor: "anonymous", EventType: string(auditaction.ActionBillingWebhookRefuse),
-		EntityType: "billing", EntityID: config.BillingStripe, Payload: statedb.MarshalAuditPayload(payload)})
+		EntityType: "billing", EntityID: processor, Payload: statedb.MarshalAuditPayload(payload)})
 }
 
 // emitAudit appends ev to the control plane's audit trail. Best effort, as
@@ -278,7 +364,31 @@ type stripeSettingsView struct {
 	WebhookToleranceSeconds int                `json:"webhook_tolerance_seconds"`
 }
 
+// payPalSettingsView is billing.paypal as the settings route shows it: the
+// names of the secrets, never their values.
+type payPalSettingsView struct {
+	Environment         string   `json:"environment"`
+	APIBase             string   `json:"api_base,omitempty"`
+	ClientIDRef         string   `json:"client_id_ref,omitempty"`
+	ClientSecretRef     string   `json:"client_secret_ref,omitempty"`
+	ClientIDStored      bool     `json:"client_id_stored"`
+	ClientSecretStored  bool     `json:"client_secret_stored"`
+	WebhookID           string   `json:"webhook_id,omitempty"`
+	WebhookVerification string   `json:"webhook_verification"`
+	WebhookURL          string   `json:"webhook_url"`
+	WebhookEvents       []string `json:"webhook_events"`
+	PaymentTerm         string   `json:"payment_term"`
+	InvoiceDelayHours   int      `json:"invoice_delay_hours"`
+	InvoicePrefix       string   `json:"invoice_prefix"`
+	InvoiceKinds        []string `json:"invoice_kinds"`
+	SuspendAfterDays    int      `json:"suspend_after_days"`
+	PlanID              string   `json:"plan_id,omitempty"`
+	BrandName           string   `json:"brand_name,omitempty"`
+	Note                string   `json:"note,omitempty"`
+}
+
 type billingEventView struct {
+	Provider   string    `json:"provider"`
 	ID         string    `json:"id"`
 	Type       string    `json:"type"`
 	State      string    `json:"state"`
@@ -291,7 +401,11 @@ type billingEventView struct {
 
 // billingSettingsView is GET /api/billing.
 type billingSettingsView struct {
+	// Provider is the billing system a customer is linked to by default;
+	// Enabled every one the hub bills through, and Providers every one it
+	// can.
 	Provider              string              `json:"provider"`
+	Enabled               []string            `json:"enabled"`
 	Providers             []string            `json:"providers"`
 	Currency              string              `json:"currency"`
 	PassThrough           bool                `json:"pass_through"`
@@ -300,6 +414,7 @@ type billingSettingsView struct {
 	UsageLookbackHours    int                 `json:"usage_lookback_hours"`
 	WebhookRatePerMinute  int                 `json:"webhook_rate_per_minute"`
 	Stripe                *stripeSettingsView `json:"stripe,omitempty"`
+	PayPal                *payPalSettingsView `json:"paypal,omitempty"`
 	WebhookURL            string              `json:"webhook_url"`
 	WebhookEvents         []string            `json:"webhook_events"`
 	MeterKinds            []string            `json:"meter_kinds"`
@@ -341,13 +456,16 @@ func (s *Server) handleBillingSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) billingSettingsOf(r *http.Request, cfg *config.Config) billingSettingsView {
 	b := cfg.Billing
-	v := billingSettingsView{Provider: b.ProviderName(), Providers: []string{config.BillingStripe},
+	v := billingSettingsView{Provider: b.ProviderName(), Enabled: b.ProviderNames(), Providers: config.BillingProviders(),
 		Currency: b.CurrencyCode(), PassThrough: b.PassThroughOn(), CloudCost: cfg.CloudCost.ProviderName(),
 		ReportIntervalMinutes: int(b.EffectiveReportInterval().Minutes()),
 		UsageLookbackHours:    int(b.EffectiveUsageLookback().Hours()), WebhookRatePerMinute: b.EffectiveWebhookRate(),
 		WebhookURL: s.billingBaseURL(r) + billingWebhookPath, WebhookEvents: stripe.StatusEvents(),
 		MeterKinds: billing.MeterableKinds(), Journal: map[string]int{}, Notifications: []billingEventView{}}
-	if b.ProviderName() == config.BillingStripe || strings.TrimSpace(b.Stripe.SecretKeyRef) != "" {
+	if v.Enabled == nil {
+		v.Enabled = []string{}
+	}
+	if b.HasProvider(config.BillingStripe) || strings.TrimSpace(b.Stripe.SecretKeyRef) != "" {
 		sc := b.Stripe
 		sv := &stripeSettingsView{SecretKeyRef: sc.SecretKeyRef, WebhookSecretRef: sc.WebhookSecretRef,
 			APIBase: sc.APIBase, APIVersion: sc.APIVersion, Prices: append([]string{}, sc.Prices...),
@@ -373,15 +491,46 @@ func (s *Server) billingSettingsOf(r *http.Request, cfg *config.Config) billingS
 		}
 		v.Stripe = sv
 	}
-	if db, err := s.controlPlaneDB(); err == nil {
-		provider := b.ProviderName()
-		if provider == "" {
-			provider = config.BillingStripe
+	if b.HasProvider(config.BillingPayPal) || strings.TrimSpace(b.PayPal.ClientSecretRef) != "" {
+		pc := b.PayPal
+		pv := &payPalSettingsView{Environment: "live", APIBase: pc.APIBase, ClientIDRef: pc.ClientIDRef,
+			ClientSecretRef: pc.ClientSecretRef, WebhookID: pc.WebhookID, WebhookVerification: paypal.VerifyAPI,
+			WebhookURL: s.billingBaseURL(r) + payPalWebhookPath, WebhookEvents: paypal.StatusEvents(),
+			PaymentTerm: paypal.DefaultPaymentTerm, InvoiceDelayHours: int(pc.EffectiveInvoiceDelay().Hours()),
+			InvoicePrefix: billing.DefaultInvoicePrefix, InvoiceKinds: append([]string{}, pc.InvoiceKinds...),
+			SuspendAfterDays: int(pc.EffectiveSuspendAfter().Hours() / 24), PlanID: pc.PlanID, BrandName: pc.BrandName,
+			Note: pc.Note}
+		if pc.Sandbox() {
+			pv.Environment = "sandbox"
 		}
-		if sum, err := db.SummarizeBillingSync(provider, ""); err == nil {
+		if v := strings.ToLower(strings.TrimSpace(pc.WebhookVerification)); v != "" {
+			pv.WebhookVerification = v
+		}
+		if t := strings.ToUpper(strings.TrimSpace(pc.PaymentTerm)); t != "" {
+			pv.PaymentTerm = t
+		}
+		if p := strings.TrimSpace(pc.InvoicePrefix); p != "" {
+			pv.InvoicePrefix = p
+		}
+		if len(pv.InvoiceKinds) == 0 {
+			pv.InvoiceKinds = billing.InvoiceableKinds()
+		}
+		if bs, err := s.openBrokers(); err == nil {
+			if bs.secret != nil {
+				pv.ClientIDStored, _ = billingSecretStored(bs.secret, pc.ClientIDRef)
+				pv.ClientSecretStored, _ = billingSecretStored(bs.secret, pc.ClientSecretRef)
+			} else if v.Problem == "" {
+				v.Problem = bs.status.Reason
+			}
+			bs.close()
+		}
+		v.PayPal = pv
+	}
+	if db, err := s.controlPlaneDB(); err == nil {
+		if sum, err := db.SummarizeBillingSync("", ""); err == nil {
 			v.Journal, v.OldestPending = sum.Counts, sum.OldestPendingCreated
 		}
-		if accts, err := db.ListBillingAccounts(provider); err == nil {
+		if accts, err := db.ListBillingAccounts(""); err == nil {
 			v.Accounts = len(accts)
 			for _, a := range accts {
 				if a.Linked() {
@@ -389,9 +538,9 @@ func (s *Server) billingSettingsOf(r *http.Request, cfg *config.Config) billingS
 				}
 			}
 		}
-		if evs, err := db.ListBillingWebhookEvents(provider, 20); err == nil {
+		if evs, err := db.ListBillingWebhookEvents("", 20); err == nil {
 			for _, e := range evs {
-				v.Notifications = append(v.Notifications, billingEventView{ID: e.EventID, Type: e.Type,
+				v.Notifications = append(v.Notifications, billingEventView{Provider: e.Provider, ID: e.EventID, Type: e.Type,
 					State: e.State, Outcome: e.Outcome, CustomerID: e.CustomerID, ReceivedAt: e.ReceivedAt,
 					Attempts: e.Attempts, LastError: e.LastError})
 			}
@@ -429,6 +578,45 @@ type billingStripeRequest struct {
 	ReportIntervalMinutes   int                `json:"report_interval_minutes"`
 	UsageLookbackHours      int                `json:"usage_lookback_hours"`
 	WebhookToleranceSeconds int                `json:"webhook_tolerance_seconds"`
+	// Default makes Stripe the billing system a customer is linked to unless
+	// its link names another; the first one set up is anyway.
+	Default bool `json:"default"`
+}
+
+// addBillingProvider makes b bill through name besides what it bills through
+// already, as the default when asked or when there is none.
+func addBillingProvider(b *config.BillingConfig, name string, makeDefault bool) {
+	names := b.ProviderNames()
+	listed := false
+	for _, n := range names {
+		listed = listed || n == name
+	}
+	if !listed {
+		names = append(names, name)
+	}
+	if makeDefault || strings.TrimSpace(b.Provider) == "" {
+		b.Provider = name
+	}
+	b.Provider = strings.ToLower(strings.TrimSpace(b.Provider))
+	b.Providers = names
+}
+
+// removeBillingProvider stops b billing through name; the default moves to
+// the first one left.
+func removeBillingProvider(b *config.BillingConfig, name string) {
+	var left []string
+	for _, n := range b.ProviderNames() {
+		if n != name {
+			left = append(left, n)
+		}
+	}
+	b.Provider, b.Providers = "", nil
+	if len(left) > 0 {
+		b.Provider = left[0]
+	}
+	if len(left) > 1 {
+		b.Providers = left
+	}
 }
 
 // validStripeSecretKey checks a pasted secret key's shape, without saying
@@ -502,7 +690,7 @@ func (s *Server) handleBillingStripeSave(w http.ResponseWriter, r *http.Request)
 	}
 	b := save.Config.Billing
 	prev := b
-	b.Provider = config.BillingStripe
+	addBillingProvider(&b, config.BillingStripe, req.Default)
 	b.PassThrough = req.PassThrough
 	b.ReportIntervalMinutes, b.UsageLookbackHours = req.ReportIntervalMinutes, req.UsageLookbackHours
 	st := b.Stripe
@@ -570,9 +758,9 @@ func (s *Server) handleBillingStripeSave(w http.ResponseWriter, r *http.Request)
 		EntityType: "billing", EntityID: config.BillingStripe, Payload: statedb.MarshalAuditPayload(map[string]any{
 			"via": "api", "provider": config.BillingStripe, "secret_key_set": secretKey != "",
 			"webhook_secret_set": webhookSecret != "", "meters": meters, "checkout_prices": len(b.Stripe.CheckoutPrices),
-			"pass_through": b.PassThroughOn(), "mode": mode})})
+			"pass_through": b.PassThroughOn(), "mode": mode, "default": b.ProviderName() == config.BillingStripe})})
 	s.billing.mu.Lock()
-	s.billing.provider, s.billing.fingerprint = nil, ""
+	s.billing.forgetProviders()
 	s.billing.mu.Unlock()
 	s.nudgeBilling()
 	jsonOK(w, s.billingSettingsOf(r, save.Config))
@@ -661,7 +849,8 @@ func (s *Server) billingSecretInUse(name string) bool {
 		if err != nil || cfg == nil {
 			return true
 		}
-		for _, ref := range []string{cfg.Billing.Stripe.SecretKeyRef, cfg.Billing.Stripe.WebhookSecretRef} {
+		for _, ref := range []string{cfg.Billing.Stripe.SecretKeyRef, cfg.Billing.Stripe.WebhookSecretRef,
+			cfg.Billing.PayPal.ClientIDRef, cfg.Billing.PayPal.ClientSecretRef} {
 			if n, _ := config.SplitSecretRef(strings.TrimSpace(ref)); n == name {
 				return true
 			}
@@ -673,7 +862,7 @@ func (s *Server) billingSecretInUse(name string) bool {
 // dropMintedBillingSecret deletes a secret Settings → Billing minted, unless
 // another configuration file in the directory still names it.
 func (s *Server) dropMintedBillingSecret(r *http.Request, name string) {
-	if name == "" || !strings.HasPrefix(name, billingSecretPrefix) {
+	if name == "" || (!strings.HasPrefix(name, billingSecretPrefix) && !strings.HasPrefix(name, payPalSecretPrefix)) {
 		return
 	}
 	if s.billingSecretInUse(name) {
@@ -714,7 +903,7 @@ func (s *Server) handleBillingStripeClear(w http.ResponseWriter, r *http.Request
 	}
 	b := save.Config.Billing
 	old, _ := config.SplitSecretRef(strings.TrimSpace(b.Stripe.SecretKeyRef))
-	b.Provider = ""
+	removeBillingProvider(&b, config.BillingStripe)
 	b.Stripe = config.StripeBillingConfig{}
 	save.Config.Billing = b
 	if err := save.commit(func(overlay string) error { return config.SaveUIInstanceBilling(overlay, b) }); err != nil {
@@ -726,7 +915,7 @@ func (s *Server) handleBillingStripeClear(w http.ResponseWriter, r *http.Request
 		EntityType: "billing", EntityID: config.BillingStripe, Payload: statedb.MarshalAuditPayload(map[string]any{
 			"via": "api", "provider": config.BillingStripe})})
 	s.billing.mu.Lock()
-	s.billing.provider, s.billing.fingerprint = nil, ""
+	s.billing.forgetProviders()
 	s.billing.mu.Unlock()
 	jsonOK(w, s.billingSettingsOf(r, save.Config))
 }
@@ -851,13 +1040,24 @@ func (s *Server) handleBillingJournalResolve(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer db.Close()
-	e, _, err := s.billingEngine(db)
+	key := strings.TrimSpace(req.Key)
+	existing, found, err := db.GetBillingSync(key)
+	if err != nil {
+		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, "the billing journal cannot be read"))
+		return
+	}
+	if !found {
+		apierror.WriteError(w, apierror.New(apierror.CodeNotFound, "there is no such row in the billing journal"))
+		return
+	}
+	// Settled by the engine of the billing system the row is for: its audit
+	// rows name it.
+	e, _, err := s.billingEngineFor(db, existing.Provider)
 	if err != nil {
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict, err.Error()))
 		return
 	}
-	row, err := e.Resolve(strings.TrimSpace(req.Key), strings.TrimSpace(req.Action), req.ProviderRef,
-		s.auditActor(r), "api")
+	row, err := e.Resolve(key, strings.TrimSpace(req.Action), req.ProviderRef, s.auditActor(r), "api")
 	switch {
 	case errors.Is(err, statedb.ErrBillingSyncNotFound):
 		apierror.WriteError(w, apierror.New(apierror.CodeNotFound, "there is no such row in the billing journal"))
@@ -892,9 +1092,13 @@ type billingAccountView struct {
 
 // customerBillingView is GET /api/customers/{id}/billing/account.
 type customerBillingView struct {
-	Customer customerView        `json:"customer"`
-	Provider string              `json:"provider"`
-	Account  *billingAccountView `json:"account"`
+	Customer customerView `json:"customer"`
+	// Provider is the billing system a link names by default; Providers the
+	// ones the hub bills through, which a hub administrator may link the
+	// customer to.
+	Provider  string              `json:"provider"`
+	Providers []string            `json:"providers"`
+	Account   *billingAccountView `json:"account"`
 	// Journal counts the customer's reports by state; hub administrators
 	// only.
 	Journal map[string]int `json:"journal,omitempty"`
@@ -903,9 +1107,12 @@ type customerBillingView struct {
 }
 
 func (s *Server) customerBillingViewOf(db *statedb.DB, c customerView, id string, m customerManager) (customerBillingView, error) {
-	v := customerBillingView{Customer: c, Manager: m.kind(), MayLink: m.hub}
+	v := customerBillingView{Customer: c, Manager: m.kind(), MayLink: m.hub, Providers: []string{}}
 	if cfg, err := s.loadHubConfig(); err == nil && cfg != nil {
 		v.Provider = cfg.Billing.ProviderName()
+		if names := cfg.Billing.ProviderNames(); names != nil {
+			v.Providers = names
+		}
 	}
 	a, found, err := db.GetBillingAccount(id)
 	if err != nil {
@@ -956,8 +1163,12 @@ func (s *Server) handleCustomerBillingAccount(w http.ResponseWriter, r *http.Req
 
 // billingLinkRequest is the body of POST /api/customers/{id}/billing/account.
 type billingLinkRequest struct {
+	// Provider is the billing system to bill the customer through: one of
+	// billing.providers; empty is the default (billing.provider).
+	Provider string `json:"provider"`
 	// ProviderCustomerID links an account that exists at the billing system
-	// (cus_…) instead of creating one.
+	// instead of creating one: Stripe's customer (cus_…), or the reference
+	// the customer's PayPal invoices carry.
 	ProviderCustomerID string `json:"provider_customer_id"`
 	// ReportFrom is the first hour whose usage is reported, RFC 3339; empty
 	// is now. At most the usage lookback in the past.
@@ -978,10 +1189,11 @@ func (s *Server) handleCustomerBillingLink(w http.ResponseWriter, r *http.Reques
 	if !jsonbody.Decode(w, r, &req, jsonbody.Options{Limit: billingBodyLimit, Optional: true, Strict: true}) {
 		return
 	}
-	ref := strings.TrimSpace(req.ProviderCustomerID)
-	if ref != "" && (len(ref) > 255 || !strings.HasPrefix(ref, "cus_") || strings.ContainsAny(ref, "/?#% \t\n")) {
-		apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput,
-			"provider_customer_id is not a Stripe customer ID (cus_…)"))
+	provider := strings.ToLower(strings.TrimSpace(req.Provider))
+	switch provider {
+	case "", config.BillingStripe, config.BillingPayPal:
+	default:
+		apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, errNoSuchProvider.Error()))
 		return
 	}
 	db, err := s.controlPlaneDB()
@@ -990,10 +1202,26 @@ func (s *Server) handleCustomerBillingLink(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer db.Close()
-	e, cfg, err := s.billingEngine(db)
+	e, cfg, err := s.billingEngineFor(db, provider)
 	if err != nil {
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict, err.Error()))
 		return
+	}
+	ref := strings.TrimSpace(req.ProviderCustomerID)
+	switch e.Provider().Name() {
+	case config.BillingStripe:
+		if ref != "" && (len(ref) > 255 || !strings.HasPrefix(ref, "cus_") || strings.ContainsAny(ref, "/?#% \t\n")) {
+			apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput,
+				"provider_customer_id is not a Stripe customer ID (cus_…)"))
+			return
+		}
+	case config.BillingPayPal:
+		if ref != "" && (len(ref) > 120 || strings.IndexFunc(ref, func(r rune) bool { return r < 0x21 || r > 0x7e }) >= 0) {
+			apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput,
+				"provider_customer_id is not a reference a PayPal invoice carries: up to 120 printable characters, "+
+					"no spaces"))
+			return
+		}
 	}
 	var from time.Time
 	if v := strings.TrimSpace(req.ReportFrom); v != "" {
@@ -1010,10 +1238,21 @@ func (s *Server) handleCustomerBillingLink(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	// Linked to another billing system that bills by invoice: what it has not
+	// invoiced yet goes on a closing invoice before the link moves, or the
+	// link does not. One the hub no longer bills through bills nothing more.
+	leaving := func(prev statedb.BillingAccount) error {
+		old, _, err := s.billingEngineFor(db, prev.Provider)
+		if err != nil {
+			return nil
+		}
+		_, err = old.CloseInvoice(prev.CustomerID)
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), billingPageTimeout)
 	defer cancel()
 	a, err := e.Link(ctx, billing.LinkRequest{CustomerID: c.ID, ExistingRef: ref, ReportFrom: from,
-		By: s.auditActor(r), Via: "api"})
+		By: s.auditActor(r), Via: "api", Leaving: leaving})
 	if err != nil {
 		writeBillingError(w, err)
 		return
@@ -1048,12 +1287,16 @@ func (s *Server) handleCustomerBillingUnlink(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer db.Close()
-	e, _, err := s.billingEngine(db)
-	if err != nil {
-		apierror.WriteError(w, apierror.New(apierror.CodeConflict, err.Error()))
-		return
+	// Unlinking asks the billing system nothing: it works whichever billing
+	// system the customer was linked to, and whether or not the hub still
+	// bills through it. When it does, its engine unlinks — and a billing
+	// system that bills by invoice is left a closing invoice first.
+	var removed bool
+	if e, _, eerr := s.billingEngineOf(db, c.ID); eerr == nil {
+		removed, err = e.Unlink(c.ID, s.auditActor(r), "api")
+	} else {
+		removed, err = billing.UnlinkAccount(db, c.ID, s.billingNow(), s.auditActor(r), "api")
 	}
-	removed, err := e.Unlink(c.ID, s.auditActor(r), "api")
 	if err != nil {
 		writeBillingError(w, err)
 		return
@@ -1083,7 +1326,8 @@ func writeBillingError(w http.ResponseWriter, err error) {
 	case errors.Is(err, billing.ErrNotLinked):
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict, msg+": a hub administrator links it first"))
 	case errors.Is(err, billing.ErrAlreadySubscribed), errors.Is(err, billing.ErrLinkedElsewhere),
-		errors.Is(err, billing.ErrLinkPending),
+		errors.Is(err, billing.ErrLinkPending), errors.Is(err, errBillingProviderOff), errors.Is(err, errBillingOff),
+		errors.Is(err, billing.ErrCannotBill), errors.Is(err, billing.ErrCannotClose),
 		errors.Is(err, billing.ErrNoHostedPages), errors.Is(err, statedb.ErrCustomerClosed),
 		errors.Is(err, statedb.ErrBillingCustomerTaken):
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict, msg))
@@ -1121,7 +1365,7 @@ func (s *Server) handleCustomerInvoices(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer db.Close()
-	e, _, err := s.billingEngine(db)
+	e, _, err := s.billingEngineOf(db, c.ID)
 	if err != nil {
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict, err.Error()))
 		return
@@ -1182,7 +1426,7 @@ func (s *Server) openBillingPage(w http.ResponseWriter, r *http.Request, kind st
 	base := s.billingBaseURL(r)
 	if o, err := url.Parse(base); err != nil || (o.Scheme != "https" && !loopbackName(o.Hostname())) {
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict,
-			"Stripe returns people only to an https address: set ui.external_url to the hub's https address"))
+			"the billing system returns people only to an https address: set ui.external_url to the hub's https address"))
 		return
 	}
 	db, err := s.controlPlaneDB()
@@ -1191,7 +1435,7 @@ func (s *Server) openBillingPage(w http.ResponseWriter, r *http.Request, kind st
 		return
 	}
 	defer db.Close()
-	e, _, err := s.billingEngine(db)
+	e, _, err := s.billingEngineOf(db, c.ID)
 	if err != nil {
 		apierror.WriteError(w, apierror.New(apierror.CodeConflict, err.Error()))
 		return

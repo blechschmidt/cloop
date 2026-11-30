@@ -993,6 +993,10 @@ const (
 	// ActionBillingPassThroughInvoice records cloud cost passed through to a
 	// customer, or its markup, added to the customer's next invoice.
 	ActionBillingPassThroughInvoice Action = "billing.pass_through.invoice"
+	// ActionBillingInvoiceSend records an invoice the hub made for a
+	// customer's billing period, made and sent by a billing system that bills
+	// by invoice.
+	ActionBillingInvoiceSend Action = "billing.invoice.send"
 	// ActionBillingJournalUnconfirmed records a report the hub sent without
 	// an answer longer ago than the billing system keeps idempotency keys:
 	// it is not sent again until a person decides.

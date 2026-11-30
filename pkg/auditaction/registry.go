@@ -3553,6 +3553,18 @@ var registry = []Entry{
 			"billing system's invoice item.",
 	},
 	{
+		Action:    ActionBillingInvoiceSend,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "The cluster leader makes a customer's invoice for a billing period, and the billing system sends it to the customer's billing contact.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`number` is the invoice's number, derived from `key` alone, `from`/`to` the billing period, `amount` " +
+			"its total in `currency` and `lines` how many lines it has; `credit` is what it took off for cloud cost " +
+			"revised down after an earlier invoice billed it. `provider_ref` is the billing system's invoice.",
+	},
+	{
 		Action:    ActionBillingJournalUnconfirmed,
 		Home:      HomeControlPlane,
 		Entity:    "billing",
@@ -3819,5 +3831,6 @@ var (
 		"report_from", "previous_provider", "status", "previous_status", "subscription", "detail", "lines", "kinds",
 		"from", "to", "key", "keys", "amount", "currency", "day", "pool", "kind", "revision", "provider_ref",
 		"attempts", "uncertain_since", "error", "action", "reason", "secret_key_set", "webhook_secret_set", "meters",
-		"checkout_prices", "pass_through", "mode", "remote", "via", "os_user"}
+		"checkout_prices", "pass_through", "mode", "remote", "via", "os_user", "number", "credit", "client_id_set",
+		"client_secret_set", "webhook_id", "environment", "verification", "plan", "default"}
 )

@@ -84,7 +84,7 @@ func newBillingFixture(t *testing.T) *billingFixture {
 			Meters:           []config.StripeMeterConfig{{Kind: metering.KindModelCostUSD, EventName: "cloop_model_spend"}},
 			CheckoutPrices:   []config.StripeCheckoutPrice{{Price: "price_cloop"}}}
 	})
-	f.srv.SetBillingProvider(func(b config.BillingConfig) (billing.Provider, error) {
+	f.srv.SetBillingProvider(func(_ string, b config.BillingConfig) (billing.Provider, error) {
 		return stripe.New(stripe.Config{
 			SecretKey:      func() ([]byte, error) { return []byte(fake.SecretKey), nil },
 			WebhookSecret:  func() ([]byte, error) { return fake.WebhookSecret, nil },

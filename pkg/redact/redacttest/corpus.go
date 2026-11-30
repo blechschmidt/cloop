@@ -547,6 +547,17 @@ func positives(r *rand.Rand) []Positive {
 		Text:    "STRIPE_WEBHOOK_SECRET=" + whsec + "\n# from the endpoint's page in the Dashboard",
 		Secrets: []string{whsec}, Keep: []string{"STRIPE_WEBHOOK_SECRET=", "# from the endpoint's page in the Dashboard"}})
 
+	// PayPal's access tokens (Task 20529): in a request's Authorization
+	// header, and in the token endpoint's answer.
+	ppTok := "A21AA" + generated(r, b64url, 92)
+	add(Positive{Name: "paypal-access-token/authorization", Detector: "paypal-access-token",
+		Text:    "Authorization: Bearer " + ppTok + "\nPayPal-Request-Id: 7b92603e-77ed-4896-8e78-5dea2050476a",
+		Secrets: []string{ppTok}, Keep: []string{"Authorization: Bearer ", "PayPal-Request-Id: 7b92603e"}})
+	ppTok2 := "A21AA" + generated(r, b64url, 88)
+	add(Positive{Name: "paypal-access-token/token-answer", Detector: "paypal-access-token",
+		Text:    `{"scope":"https://uri.paypal.com/services/invoicing","access_token":"` + ppTok2 + `","token_type":"Bearer","expires_in":32400}`,
+		Secrets: []string{ppTok2}, Keep: []string{`"token_type":"Bearer","expires_in":32400}`}})
+
 	return out
 }
 
@@ -695,5 +706,12 @@ func negatives(r *rand.Rand) []Negative {
 			"evt_"+generated(r, base62, 24)+" customer.subscription.updated cus_"+generated(r, base62, 14)+
 			" sub_"+generated(r, base62, 24)+" price_"+generated(r, base62, 24)+" in_"+generated(r, base62, 24)+
 			" whsec_ rotated; desk_live_rotation_window_ok")
+
+	// PayPal's public identifiers (Task 20529): an invoice, a subscription, a
+	// plan, a webhook event and the debug ID an error names.
+	add("paypal invoice, subscription and event ids",
+		"invoice INV2-Z56S-5LLA-Q52L-CPZ5 numbered CLOOP-2611-K3J9X2Q8ZD; subscription I-BW452GLLEP1G of plan "+
+			"P-5ML4271244454362WXNWU5NQ; event WH-2WR32451HC0233532-67976317FL4543714 [debug f1b3e2c41a8b2]; "+
+			"KA21AA is no token")
 	return out
 }

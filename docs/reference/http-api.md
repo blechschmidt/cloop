@@ -93,11 +93,11 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-435 endpoints, by the permission each one requires:
+438 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `public` (no permission) | 83 |
+| `public` (no permission) | 84 |
 | `audit.read` | 5 |
 | `config.write` | 19 |
 | `executor.manage` | 51 |
@@ -116,7 +116,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `session.admin` | 2 |
 | `task.mutate` | 43 |
 | `token.admin` | 6 |
-| `user.manage` | 47 |
+| `user.manage` | 49 |
 | `view.prefs` | 24 |
 
 | Method | Path | Permission | Scope |
@@ -132,6 +132,9 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/billing` | `user.manage` | global |
 | GET | `/api/billing/journal` | `user.manage` | global |
 | POST | `/api/billing/journal/resolve` | `user.manage` | global |
+| PUT | `/api/billing/paypal` | `user.manage` | global |
+| DELETE | `/api/billing/paypal` | `user.manage` | global |
+| POST | `/api/billing/paypal/webhook` | `public` | global |
 | PUT | `/api/billing/stripe` | `user.manage` | global |
 | DELETE | `/api/billing/stripe` | `user.manage` | global |
 | POST | `/api/billing/stripe/webhook` | `public` | global |

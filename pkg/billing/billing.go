@@ -24,6 +24,15 @@
 //   - People pay on pages the billing system hosts (HostedPages), so card data
 //     never reaches the hub.
 //
+// Billing systems report usage in one of two ways, and a provider says which
+// by the interfaces it implements besides Provider: one with meters (Stripe)
+// takes usage per meter and hour (UsageReporter) and cloud cost as items its
+// own invoices take in (ItemInvoicer); one that bills by invoice (PayPal)
+// is sent, per customer and billing month, an invoice the hub makes itself,
+// with a line for each kind of usage and of cloud cost (PeriodInvoicer, Task
+// 20529). A hub may bill through several at once: each customer is linked to
+// one of them, by a hub administrator.
+//
 // # Exactly once
 //
 // Everything sent is planned first, as a row of the billing_sync journal
@@ -38,7 +47,10 @@
 //
 // Usage is planned as the difference between what the rollups hold for an
 // hour and what the journal reported of it, so usage the ledger records late
-// is reported later, as another row, and nothing is reported twice.
+// is reported later, as another row, and nothing is reported twice. An
+// invoice is planned the same way, a day at a time: what the ledger holds for
+// a day beyond what earlier invoices billed of it (statedb's invoice parts) is
+// billed on the next invoice.
 package billing
 
 import (
@@ -140,10 +152,47 @@ func Better(a, b Status) Status {
 	return a
 }
 
+// Worse returns the worse standing of a and b, no status ("") counting as
+// none: a customer who owes on an invoice and whose subscription stands
+// stands as badly as the invoice says.
+func Worse(a, b Status) Status {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	case b.rank() > a.rank():
+		return b
+	}
+	return a
+}
+
 // Period is a span of time a report covers, [Start, End).
 type Period struct {
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end"`
+}
+
+// MonthOf returns the calendar month, UTC, that t falls in: a billing period
+// of a billing system that bills by invoice.
+func MonthOf(t time.Time) Period {
+	t = t.UTC()
+	start := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
+	return Period{Start: start, End: start.AddDate(0, 1, 0)}
+}
+
+// Label names the period as an invoice does: "November 2026" for a calendar
+// month, "2026-11-03 – 2026-11-09" otherwise.
+func (p Period) Label() string {
+	s, e := p.Start.UTC(), p.End.UTC()
+	if s.Day() == 1 && s.Hour() == 0 && s.Minute() == 0 && e.Equal(s.AddDate(0, 1, 0)) {
+		return s.Format("January 2006")
+	}
+	last := e.Add(-time.Second)
+	if last.Format("2006-01-02") == s.Format("2006-01-02") {
+		return s.Format("2006-01-02")
+	}
+	return s.Format("2006-01-02") + " – " + last.Format("2006-01-02")
 }
 
 // CustomerSpec says which customer to create, or to find, at the billing
@@ -206,6 +255,74 @@ type Result struct {
 	Err error
 }
 
+// InvoiceSpec is an invoice the hub makes for one customer and billing
+// period, as it was planned: the request of an invoice row, frozen.
+type InvoiceSpec struct {
+	// Key is the journal row; IdempotencyKey what it is sent under.
+	Key            string `json:"key"`
+	IdempotencyKey string `json:"idempotency_key"`
+	// Number is the invoice's number: unique at the billing system, which
+	// refuses a second invoice under it, and derived from Key alone — so a
+	// request sent twice is one invoice, however long ago the first was.
+	Number string `json:"number"`
+	// CustomerRef is the billing system's customer; CustomerID, Slug, Name
+	// and Email the hub's customer, its name and billing contact, to whom the
+	// invoice is sent.
+	CustomerRef string `json:"customer_ref"`
+	CustomerID  string `json:"customer_id"`
+	Slug        string `json:"slug,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Email       string `json:"email"`
+	// Currency is the ISO 4217 code, lower case, every amount is in.
+	Currency string `json:"currency"`
+	// Period is the billing period the invoice is for; Date the day it is
+	// dated, UTC.
+	Period Period    `json:"period"`
+	Date   time.Time `json:"date"`
+	// Lines are what it bills, each more than nothing.
+	Lines []InvoiceLine `json:"lines"`
+	// CreditMinor is what earlier invoices billed beyond what the cloud
+	// billed in the end, in minor units: taken off the invoice's total, which
+	// it is always less than. CreditNote says what it is for.
+	CreditMinor int64  `json:"credit_minor,omitempty"`
+	CreditNote  string `json:"credit_note,omitempty"`
+	// Closing: the invoice bills up to the hour the customer stopped being
+	// billed through the billing system, not a whole period.
+	Closing bool `json:"closing,omitempty"`
+	// Configured says Kinds and PassThrough record what the hub billed when
+	// the invoice was planned: the next one bills a kind, or the cloud's
+	// bill, it did not from this one's end only.
+	Configured  bool     `json:"configured,omitempty"`
+	Kinds       []string `json:"kinds,omitempty"`
+	PassThrough bool     `json:"pass_through,omitempty"`
+}
+
+// TotalMinor is what the invoice bills: its lines, less its credit.
+func (s InvoiceSpec) TotalMinor() int64 {
+	var t int64
+	for _, l := range s.Lines {
+		t += l.AmountMinor
+	}
+	return t - s.CreditMinor
+}
+
+// InvoiceLine is one line of an invoice: one kind of usage, or one cloud cost
+// subject, for the days of one month.
+type InvoiceLine struct {
+	// Kind is the ledger's kind of usage or of cloud cost; Subject the
+	// pass-through subject, empty for usage.
+	Kind    string `json:"kind"`
+	Subject string `json:"subject,omitempty"`
+	// Name and Description are what the invoice shows.
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// AmountMinor is the line's amount in the invoice's currency's smallest
+	// unit, more than nothing.
+	AmountMinor int64 `json:"amount_minor"`
+	// Period spans the days it bills.
+	Period Period `json:"period"`
+}
+
 // Invoice is one of a customer's invoices.
 type Invoice struct {
 	ID       string `json:"id"`
@@ -225,6 +342,18 @@ type Invoice struct {
 	// paid; PDFURL its PDF. Both empty until the invoice is finalized.
 	HostedURL string `json:"hosted_url,omitempty"`
 	PDFURL    string `json:"pdf_url,omitempty"`
+}
+
+// AccountQuery names the account whose standing is read.
+type AccountQuery struct {
+	// CustomerRef is the billing system's customer.
+	CustomerRef string
+	// SubscriptionID is the subscription the account's standing was last
+	// read from, and Hint one a notification just named, for a billing
+	// system that cannot be asked for a customer's subscriptions (PayPal):
+	// it reads these. Either may be empty.
+	SubscriptionID string
+	Hint           string
 }
 
 // AccountState is an account's standing as the billing system reports it now.
@@ -248,6 +377,9 @@ type WebhookEvent struct {
 	// CustomerRef is the billing system's customer it concerns; "" when it
 	// concerns none.
 	CustomerRef string
+	// SubscriptionRef is the subscription it concerns, when it names one:
+	// read with the account's standing (AccountQuery.Hint).
+	SubscriptionRef string
 	// AffectsStatus: it may have changed an account's standing.
 	AffectsStatus bool
 	// WrongMode: it is from the billing system's other mode (a test-mode
@@ -260,28 +392,77 @@ type WebhookEvent struct {
 // A provider sends one request per call and decides nothing about retrying:
 // the journal does. It reports a failure as an *Error saying whether the
 // request may have been applied.
+//
+// How usage reaches the billing system is the provider's to say, by the
+// interfaces it implements besides this one: UsageReporter and ItemInvoicer
+// (a billing system with meters), or PeriodInvoicer (one that bills by
+// invoice).
 type Provider interface {
-	// Name is the provider's stable name: "stripe".
+	// Name is the provider's stable name: "stripe", "paypal".
 	Name() string
 	// EnsureCustomer returns the billing system's ID for spec's customer:
 	// the account spec.ExistingRef names, checked, or one created under
 	// spec.IdempotencyKey.
 	EnsureCustomer(ctx context.Context, spec CustomerSpec) (string, error)
-	// ReportUsage reports usage that counts in period, one result per line,
-	// in order.
-	ReportUsage(ctx context.Context, period Period, lines []UsageLine) []Result
-	// CreatePassThroughItems adds items to the customers' next invoices, one
-	// result per item, in order.
-	CreatePassThroughItems(ctx context.Context, items []PassThroughItem) []Result
 	// ListInvoices returns up to limit of the customer's invoices, newest
 	// first.
 	ListInvoices(ctx context.Context, customerRef string, limit int) ([]Invoice, error)
 	// AccountStatus reads the customer's standing as it is now.
-	AccountStatus(ctx context.Context, customerRef string) (AccountState, error)
+	AccountStatus(ctx context.Context, q AccountQuery) (AccountState, error)
 	// HandleWebhook authenticates a notification and reads it. A
 	// notification that does not authenticate is refused with an error
-	// wrapping ErrWebhookRefused.
-	HandleWebhook(header http.Header, body []byte, now time.Time) (WebhookEvent, error)
+	// wrapping ErrWebhookRefused; any other error is one the billing system's
+	// next delivery may not meet (it could not be verified now).
+	HandleWebhook(ctx context.Context, header http.Header, body []byte, now time.Time) (WebhookEvent, error)
+}
+
+// UsageReporter is a billing system with meters: usage reaches it as meter
+// events, per customer, meter and hour.
+type UsageReporter interface {
+	// ReportUsage reports usage that counts in period, one result per line,
+	// in order.
+	ReportUsage(ctx context.Context, period Period, lines []UsageLine) []Result
+}
+
+// ItemInvoicer is a billing system whose own invoices take in items the hub
+// adds to a customer's next one: the cloud cost passed through.
+type ItemInvoicer interface {
+	// CreatePassThroughItems adds items to the customers' next invoices, one
+	// result per item, in order.
+	CreatePassThroughItems(ctx context.Context, items []PassThroughItem) []Result
+}
+
+// PeriodInvoicer is a billing system that bills by invoice: the hub makes one
+// per customer and billing period, and the billing system sends it.
+type PeriodInvoicer interface {
+	// CreateInvoice makes spec's invoice and sends it to the customer, and
+	// returns the billing system's ID for it. Sent again — after an answer
+	// that was lost, or a process that died between making the invoice and
+	// sending it — it finds the invoice it made by spec.Number, sends it if
+	// it is not sent, and makes no other.
+	CreateInvoice(ctx context.Context, spec InvoiceSpec) (string, error)
+}
+
+// CustomerChecker is a provider that can say before a customer is linked
+// that it cannot bill it: a billing system that bills by invoice needs an
+// address to send it to. Its refusal wraps ErrCannotBill.
+type CustomerChecker interface {
+	CheckCustomer(spec CustomerSpec) error
+}
+
+// RemoteVerifier is a provider that may ask the billing system whether a
+// notification is its own — a request per delivery, which the hub bounds.
+type RemoteVerifier interface {
+	VerifiesRemotely() bool
+}
+
+// WebhookPrechecker is a provider whose notifications can be refused for
+// what costs nothing — missing or malformed signature headers, a delivery too
+// old, a body that is no event — before a verification that costs a request
+// to the billing system. Its refusal wraps ErrWebhookRefused; any other error
+// says nothing can be verified now.
+type WebhookPrechecker interface {
+	PrecheckWebhook(header http.Header, body []byte, now time.Time) error
 }
 
 // Reconciler is a provider that can say whether a request it sent without an
@@ -311,6 +492,10 @@ type CheckoutSpec struct {
 	CustomerID  string
 	SuccessURL  string
 	CancelURL   string
+	// SubscriptionID is the subscription the account's standing is read
+	// from, if any: a billing system that bills by invoice decides by it
+	// whether the customer is subscribed already.
+	SubscriptionID string
 }
 
 // PortalSpec says whose account to manage, and where the page returns to.
@@ -326,6 +511,10 @@ type HostedSession struct {
 	ID        string    `json:"id"`
 	URL       string    `json:"url"`
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// SubscriptionID is the subscription a checkout opened, for a billing
+	// system that cannot be asked for a customer's subscriptions later: the
+	// account's standing is read from it.
+	SubscriptionID string `json:"-"`
 }
 
 // ErrWebhookRefused is wrapped by HandleWebhook's error for a notification
@@ -335,6 +524,10 @@ var ErrWebhookRefused = errors.New("billing: notification refused")
 // ErrCannotReconcile is wrapped by Reconcile's error when the billing system
 // cannot tell whether a request was applied.
 var ErrCannotReconcile = errors.New("billing: the billing system cannot tell whether it has this")
+
+// ErrCannotBill is wrapped by a provider's refusal of a customer it cannot
+// bill as it stands (CustomerChecker).
+var ErrCannotBill = errors.New("billing: the billing system cannot bill this customer")
 
 // ErrNotLinked is returned for a customer the hub does not bill, or whose
 // account at the billing system does not exist yet.

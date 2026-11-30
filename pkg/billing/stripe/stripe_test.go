@@ -334,25 +334,25 @@ func TestAccountStatusReadsTheBestSubscriptionToWhatTheHubBills(t *testing.T) {
 	})
 	ctx := context.Background()
 	cus := fake.AddCustomer("acme", nil)
-	if st, err := p.AccountStatus(ctx, cus); err != nil || st.Status != "" {
+	if st, err := p.AccountStatus(ctx, billing.AccountQuery{CustomerRef: cus}); err != nil || st.Status != "" {
 		t.Fatalf("no subscription: %+v %v", st, err)
 	}
 	// A subscription to something else the provider sells does not count.
 	fake.AddSubscription(cus, "active", "price_other_product")
-	if st, err := p.AccountStatus(ctx, cus); err != nil || st.Status != "" {
+	if st, err := p.AccountStatus(ctx, billing.AccountQuery{CustomerRef: cus}); err != nil || st.Status != "" {
 		t.Fatalf("another product: %+v %v", st, err)
 	}
 	sub := fake.AddSubscription(cus, "past_due", "price_cloop")
-	st, err := p.AccountStatus(ctx, cus)
+	st, err := p.AccountStatus(ctx, billing.AccountQuery{CustomerRef: cus})
 	if err != nil || st.Status != billing.StatusPastDue || st.SubscriptionID != sub {
 		t.Fatalf("past due: %+v %v", st, err)
 	}
 	fake.AddSubscription(cus, "canceled", "price_cloop_seats")
-	if st, _ = p.AccountStatus(ctx, cus); st.Status != billing.StatusPastDue {
+	if st, _ = p.AccountStatus(ctx, billing.AccountQuery{CustomerRef: cus}); st.Status != billing.StatusPastDue {
 		t.Fatalf("a canceled one beside: %+v", st)
 	}
 	fake.AddSubscription(cus, "trialing", "price_cloop_seats")
-	if st, _ = p.AccountStatus(ctx, cus); st.Status != billing.StatusTrialing {
+	if st, _ = p.AccountStatus(ctx, billing.AccountQuery{CustomerRef: cus}); st.Status != billing.StatusTrialing {
 		t.Fatalf("a trial beside: %+v", st)
 	}
 	for stripeStatus, want := range map[string]billing.Status{"incomplete": billing.StatusPastDue,
@@ -360,12 +360,12 @@ func TestAccountStatusReadsTheBestSubscriptionToWhatTheHubBills(t *testing.T) {
 		"active": billing.StatusActive} {
 		c := fake.AddCustomer(stripeStatus, nil)
 		fake.SetSubscription(c, stripeStatus, "price_cloop")
-		if st, err := p.AccountStatus(ctx, c); err != nil || st.Status != want {
+		if st, err := p.AccountStatus(ctx, billing.AccountQuery{CustomerRef: c}); err != nil || st.Status != want {
 			t.Errorf("%s: %+v %v, want %s", stripeStatus, st, err, want)
 		}
 	}
 	fake.DeleteCustomer(cus)
-	if st, err = p.AccountStatus(ctx, cus); err != nil || !st.CustomerDeleted || st.Status != billing.StatusCanceled {
+	if st, err = p.AccountStatus(ctx, billing.AccountQuery{CustomerRef: cus}); err != nil || !st.CustomerDeleted || st.Status != billing.StatusCanceled {
 		t.Fatalf("deleted: %+v %v", st, err)
 	}
 }
@@ -381,35 +381,35 @@ func TestHandleWebhookAuthenticatesAndReadsTheEvent(t *testing.T) {
 	body := ev.Body()
 	h := http.Header{}
 	h.Set(stripe.SignatureHeader, fake.Signature(body, now))
-	got, err := p.HandleWebhook(h, body, now)
+	got, err := p.HandleWebhook(context.Background(), h, body, now)
 	if err != nil || got.ID != ev.ID || got.CustomerRef != cus || !got.AffectsStatus || got.WrongMode {
 		t.Fatalf("event %+v %v", got, err)
 	}
 	// A customer event names the customer by its own ID.
 	cev := fake.Event("customer.deleted", map[string]any{"id": cus, "object": "customer", "deleted": true})
 	h.Set(stripe.SignatureHeader, fake.Signature(cev.Body(), now))
-	if got, err = p.HandleWebhook(h, cev.Body(), now); err != nil || got.CustomerRef != cus || !got.AffectsStatus {
+	if got, err = p.HandleWebhook(context.Background(), h, cev.Body(), now); err != nil || got.CustomerRef != cus || !got.AffectsStatus {
 		t.Fatalf("customer event %+v %v", got, err)
 	}
 	// An event the hub does not act on.
 	other := fake.Event("payment_intent.created", map[string]any{"id": "pi_1", "object": "payment_intent",
 		"customer": cus})
 	h.Set(stripe.SignatureHeader, fake.Signature(other.Body(), now))
-	if got, err = p.HandleWebhook(h, other.Body(), now); err != nil || got.AffectsStatus {
+	if got, err = p.HandleWebhook(context.Background(), h, other.Body(), now); err != nil || got.AffectsStatus {
 		t.Fatalf("other event %+v %v", got, err)
 	}
 	// Refused: unsigned, signed with another secret, signed body that is no event.
 	h.Del(stripe.SignatureHeader)
-	if _, err := p.HandleWebhook(h, body, now); !errors.Is(err, billing.ErrWebhookRefused) {
+	if _, err := p.HandleWebhook(context.Background(), h, body, now); !errors.Is(err, billing.ErrWebhookRefused) {
 		t.Fatalf("unsigned: %v", err)
 	}
 	h.Set(stripe.SignatureHeader, stripe.Sign([]byte("whsec_attacker"), now, body))
-	if _, err := p.HandleWebhook(h, body, now); !errors.Is(err, billing.ErrWebhookRefused) {
+	if _, err := p.HandleWebhook(context.Background(), h, body, now); !errors.Is(err, billing.ErrWebhookRefused) {
 		t.Fatalf("forged: %v", err)
 	}
 	notEvent := []byte(`{"object":"customer","id":"cus_x"}`)
 	h.Set(stripe.SignatureHeader, fake.Signature(notEvent, now))
-	if _, err := p.HandleWebhook(h, notEvent, now); !errors.Is(err, billing.ErrWebhookRefused) {
+	if _, err := p.HandleWebhook(context.Background(), h, notEvent, now); !errors.Is(err, billing.ErrWebhookRefused) {
 		t.Fatalf("not an event: %v", err)
 	}
 	// A live-mode event at a test-mode hub is from the other mode.
@@ -417,7 +417,7 @@ func TestHandleWebhookAuthenticatesAndReadsTheEvent(t *testing.T) {
 		"customer": cus})
 	live.Livemode = true
 	h.Set(stripe.SignatureHeader, fake.Signature(live.Body(), now))
-	if got, err = p.HandleWebhook(h, live.Body(), now); err != nil || !got.WrongMode {
+	if got, err = p.HandleWebhook(context.Background(), h, live.Body(), now); err != nil || !got.WrongMode {
 		t.Fatalf("live event at a test hub: %+v %v", got, err)
 	}
 	// No signing secret configured: an error, but not a refusal of the
@@ -425,7 +425,7 @@ func TestHandleWebhookAuthenticatesAndReadsTheEvent(t *testing.T) {
 	none := provider(t, fake, func(c *stripe.Config) {
 		c.WebhookSecret = func() ([]byte, error) { return nil, errors.New("secret not found") }
 	})
-	if _, err := none.HandleWebhook(h, live.Body(), now); err == nil || errors.Is(err, billing.ErrWebhookRefused) {
+	if _, err := none.HandleWebhook(context.Background(), h, live.Body(), now); err == nil || errors.Is(err, billing.ErrWebhookRefused) {
 		t.Fatalf("no secret: %v", err)
 	}
 }
@@ -540,7 +540,7 @@ func TestCheckoutPricesAloneNarrowTheStanding(t *testing.T) {
 	cus := fake.AddCustomer("acme", nil)
 	fake.AddSubscription(cus, "active", "price_other_product")
 	fake.AddSubscription(cus, "canceled", "price_cloop")
-	st, err := p.AccountStatus(context.Background(), cus)
+	st, err := p.AccountStatus(context.Background(), billing.AccountQuery{CustomerRef: cus})
 	if err != nil || st.Status != billing.StatusCanceled {
 		t.Fatalf("status %+v %v", st, err)
 	}
@@ -552,11 +552,11 @@ func TestAccountStatusOfADeletedCustomerWithNoSubscriptions(t *testing.T) {
 	fake := stripetest.New(t)
 	p := provider(t, fake)
 	cus := fake.AddCustomer("acme", nil)
-	if st, err := p.AccountStatus(context.Background(), cus); err != nil || st.Status != "" || st.CustomerDeleted {
+	if st, err := p.AccountStatus(context.Background(), billing.AccountQuery{CustomerRef: cus}); err != nil || st.Status != "" || st.CustomerDeleted {
 		t.Fatalf("live customer with none: %+v %v", st, err)
 	}
 	fake.DeleteCustomer(cus)
-	if st, err := p.AccountStatus(context.Background(), cus); err != nil || !st.CustomerDeleted ||
+	if st, err := p.AccountStatus(context.Background(), billing.AccountQuery{CustomerRef: cus}); err != nil || !st.CustomerDeleted ||
 		st.Status != billing.StatusCanceled {
 		t.Fatalf("deleted: %+v %v", st, err)
 	}
@@ -580,7 +580,7 @@ func TestCredentialsAreCopiedForEachRequest(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
-				if _, err := p.HandleWebhook(h, body, now.Add(time.Duration(i))); err != nil {
+				if _, err := p.HandleWebhook(context.Background(), h, body, now.Add(time.Duration(i))); err != nil {
 					refused.Add(1)
 				}
 			}

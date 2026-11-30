@@ -47,6 +47,15 @@ func MeterableKinds() []string {
 		metering.KindStorageGBHours, metering.KindEgressBytes}
 }
 
+// InvoiceableKinds are the kinds of usage an invoice the hub makes may bill:
+// those the ledger prices. Model tokens carry no price — the model calls'
+// cost is model_cost_usd — and the cloud's bill is passed through on lines of
+// its own.
+func InvoiceableKinds() []string {
+	return []string{metering.KindModelCostUSD, metering.KindExecutorSeconds, metering.KindStorageGBHours,
+		metering.KindEgressBytes}
+}
+
 // Defaults and bounds of Settings.
 const (
 	// DefaultUsageLookback is how far back hours are looked at again for
@@ -69,6 +78,18 @@ const (
 	// DefaultKeyWindow is how long a billing system is trusted to remember an
 	// idempotency key: Stripe keeps them at least 24 hours.
 	DefaultKeyWindow = 23 * time.Hour
+	// DefaultInvoiceDelay is how long after a billing period ends its invoice
+	// is made: a day, for the ledger to have the period's last usage.
+	DefaultInvoiceDelay = 24 * time.Hour
+	// MaxInvoiceDelay bounds it: a week.
+	MaxInvoiceDelay = 7 * 24 * time.Hour
+	// DefaultInvoiceLookback is how far before a billing period's start an
+	// invoice looks at days again, for usage and cloud cost the ledger gained
+	// after they were invoiced — two months, past the weeks a cloud takes to
+	// finalise its bill.
+	DefaultInvoiceLookback = 62 * 24 * time.Hour
+	// DefaultInvoicePrefix begins an invoice number.
+	DefaultInvoicePrefix = "CLOOP"
 	// JournalKeep is how long sent and skipped journal rows are kept, by the
 	// start of the period they report.
 	JournalKeep = 400 * 24 * time.Hour
@@ -100,6 +121,9 @@ type Settings struct {
 	UsageLookback       time.Duration
 	PassThroughLookback time.Duration
 	Settle              time.Duration
+	// Invoice says what goes on the invoices of a billing system that bills
+	// by invoice; Meters are for one with meters.
+	Invoice InvoiceSettings
 	// Holder names this hub process in claims and records.
 	Holder string
 	// Lease, BatchSize and KeyWindow tune sending.
@@ -110,6 +134,24 @@ type Settings struct {
 	Now func() time.Time
 }
 
+// InvoiceSettings say what the invoices the hub makes for a billing system
+// that bills by invoice bill, and when they are made.
+type InvoiceSettings struct {
+	// Kinds are the kinds of usage invoiced, a line each per month; empty is
+	// InvoiceableKinds. The cloud's bill, with Settings.PassThrough, has lines
+	// of its own.
+	Kinds []string
+	// Delay is how long after a billing period ends its invoice is made;
+	// 0 is DefaultInvoiceDelay.
+	Delay time.Duration
+	// Lookback is how far before a period's start days are looked at again;
+	// 0 is DefaultInvoiceLookback.
+	Lookback time.Duration
+	// Prefix begins every invoice number: up to eight capitals and digits; empty
+	// is DefaultInvoicePrefix.
+	Prefix string
+}
+
 // Engine plans, sends and settles the billing journal of one provider, and
 // acts on its notifications. It holds no state between calls: everything it
 // decides by is in the control plane, so any hub process can take over.
@@ -117,6 +159,12 @@ type Engine struct {
 	db       *statedb.DB
 	provider Provider
 	set      Settings
+
+	// What the provider takes: usage per meter and hour, items its own
+	// invoices take in, or invoices the hub makes.
+	reporter UsageReporter
+	items    ItemInvoicer
+	invoicer PeriodInvoicer
 
 	// beforeRecord, when set, runs after the provider answered a batch and
 	// before the answers are recorded; returning true abandons the batch
@@ -160,6 +208,24 @@ func NewEngine(db *statedb.DB, provider Provider, set Settings) (*Engine, error)
 	if set.Currency == "usd" {
 		set.RateFromUSD = 1
 	}
+	e := &Engine{db: db, provider: provider}
+	e.reporter, _ = provider.(UsageReporter)
+	e.items, _ = provider.(ItemInvoicer)
+	e.invoicer, _ = provider.(PeriodInvoicer)
+	if e.reporter == nil && e.items == nil && e.invoicer == nil {
+		return nil, fmt.Errorf("billing: %s neither takes usage nor bills by invoice", provider.Name())
+	}
+	if len(set.Meters) > 0 && e.reporter == nil {
+		return nil, fmt.Errorf("billing: %s has no meters: it bills by invoice, and the invoice's kinds say what "+
+			"it bills", provider.Name())
+	}
+	if e.invoicer != nil {
+		inv, err := invoiceSettings(set.Invoice)
+		if err != nil {
+			return nil, err
+		}
+		set.Invoice = inv
+	}
 	seen := map[string]bool{}
 	for _, m := range set.Meters {
 		if !meterable(m.Kind) {
@@ -177,7 +243,60 @@ func NewEngine(db *statedb.DB, provider Provider, set Settings) (*Engine, error)
 		}
 		seen[m.Kind] = true
 	}
-	return &Engine{db: db, provider: provider, set: set}, nil
+	e.set = set
+	return e, nil
+}
+
+// invoicePrefixOK reports whether p may begin an invoice number.
+func invoicePrefixOK(p string) bool {
+	if p == "" || len(p) > 8 {
+		return false
+	}
+	for _, r := range p {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// invoiceSettings checks inv and fills in its defaults.
+func invoiceSettings(inv InvoiceSettings) (InvoiceSettings, error) {
+	if len(inv.Kinds) == 0 {
+		inv.Kinds = InvoiceableKinds()
+	}
+	seen := map[string]bool{}
+	for _, k := range inv.Kinds {
+		ok := false
+		for _, known := range InvoiceableKinds() {
+			ok = ok || k == known
+		}
+		if !ok {
+			return inv, fmt.Errorf("billing: %q is not a kind of usage an invoice bills (one of %s)", k,
+				strings.Join(InvoiceableKinds(), ", "))
+		}
+		if seen[k] {
+			return inv, fmt.Errorf("billing: %s is invoiced twice", k)
+		}
+		seen[k] = true
+	}
+	if inv.Delay <= 0 {
+		inv.Delay = DefaultInvoiceDelay
+	}
+	if inv.Delay > MaxInvoiceDelay {
+		inv.Delay = MaxInvoiceDelay
+	}
+	if inv.Lookback <= 0 {
+		inv.Lookback = DefaultInvoiceLookback
+	}
+	inv.Prefix = strings.ToUpper(strings.TrimSpace(inv.Prefix))
+	if inv.Prefix == "" {
+		inv.Prefix = DefaultInvoicePrefix
+	}
+	if !invoicePrefixOK(inv.Prefix) {
+		return inv, fmt.Errorf("billing: the invoice prefix %q is not one to eight capitals and digits", inv.Prefix)
+	}
+	return inv, nil
 }
 
 func meterable(kind string) bool {
@@ -298,6 +417,12 @@ func (e *Engine) Plan(ctx context.Context, res *PassResult) error {
 		if !a.Linked() {
 			continue
 		}
+		if e.invoicer != nil {
+			if err := e.planInvoice(a, now, res); err != nil {
+				return err
+			}
+			continue
+		}
 		var rows []statedb.BillingSyncRow
 		usage, err := e.planUsage(a, now, res)
 		if err != nil {
@@ -345,7 +470,7 @@ func (e *Engine) reported(a statedb.BillingAccount, kind string, from, to time.T
 // planUsage plans a's usage of the metered kinds per hour since the later of
 // its report_from and the lookback, up to the last hour that has settled.
 func (e *Engine) planUsage(a statedb.BillingAccount, now time.Time, res *PassResult) ([]statedb.BillingSyncRow, error) {
-	if len(e.set.Meters) == 0 {
+	if len(e.set.Meters) == 0 || e.reporter == nil {
 		return nil, nil
 	}
 	end := now.Add(-e.set.Settle).Truncate(time.Hour)
@@ -408,7 +533,7 @@ func (e *Engine) planUsage(a statedb.BillingAccount, now time.Time, res *PassRes
 // currency and kind, for the days the cloud's figures are final for.
 func (e *Engine) planPassThrough(a statedb.BillingAccount, now time.Time, res *PassResult) ([]statedb.BillingSyncRow, error) {
 	cloud := strings.ToLower(strings.TrimSpace(e.set.CloudProvider))
-	if !e.set.PassThrough || cloud == "" {
+	if !e.set.PassThrough || cloud == "" || e.items == nil {
 		return nil, nil
 	}
 	today := now.UTC().Truncate(24 * time.Hour)
@@ -637,6 +762,13 @@ func (e *Engine) Send(ctx context.Context, res *PassResult) error {
 				return nil
 			}
 			e.record(c, ref, err, restart[c.Key], res)
+		case statedb.BillingSyncInvoice:
+			// One at a time too: each is a request of its own.
+			ref, err := e.sendInvoice(sctx, c)
+			if e.beforeRecord != nil && e.beforeRecord() {
+				return nil
+			}
+			e.record(c, ref, err, restart[c.Key], res)
 		case statedb.BillingSyncUsage:
 			usage = append(usage, c)
 		case statedb.BillingSyncPassThrough:
@@ -672,7 +804,7 @@ func (e *Engine) Send(ctx context.Context, res *PassResult) error {
 		if len(lines) == 0 {
 			continue
 		}
-		results := e.provider.ReportUsage(sctx, Period{Start: sendable[0].PeriodStart, End: sendable[0].PeriodEnd}, lines)
+		results := e.reportUsage(sctx, Period{Start: sendable[0].PeriodStart, End: sendable[0].PeriodEnd}, lines)
 		for i, r := range sendable {
 			a := answered{row: r}
 			if i < len(results) {
@@ -698,7 +830,7 @@ func (e *Engine) Send(ctx context.Context, res *PassResult) error {
 			sendable = append(sendable, r)
 		}
 		if len(batch) > 0 {
-			results := e.provider.CreatePassThroughItems(sctx, batch)
+			results := e.createItems(sctx, batch)
 			for i, r := range sendable {
 				a := answered{row: r}
 				if i < len(results) {
@@ -722,6 +854,44 @@ func (e *Engine) Send(ctx context.Context, res *PassResult) error {
 	}
 	e.auditUsage(sentUsage)
 	return nil
+}
+
+// reportUsage sends lines to a provider with meters, or fails each for want of
+// one: a row planned while the provider had meters, sent after it stopped.
+func (e *Engine) reportUsage(ctx context.Context, period Period, lines []UsageLine) []Result {
+	if e.reporter == nil {
+		out := make([]Result, len(lines))
+		for i := range out {
+			out[i].Err = &Error{Provider: e.name(), Op: "report usage", Message: e.name() + " has no meters"}
+		}
+		return out
+	}
+	return e.reporter.ReportUsage(ctx, period, lines)
+}
+
+// createItems sends items to a provider whose invoices take them in.
+func (e *Engine) createItems(ctx context.Context, items []PassThroughItem) []Result {
+	if e.items == nil {
+		out := make([]Result, len(items))
+		for i := range out {
+			out[i].Err = &Error{Provider: e.name(), Op: "create invoice item", Message: e.name() +
+				" takes no invoice items"}
+		}
+		return out
+	}
+	return e.items.CreatePassThroughItems(ctx, items)
+}
+
+// sendInvoice sends a claimed invoice row.
+func (e *Engine) sendInvoice(ctx context.Context, row statedb.BillingSyncRow) (string, error) {
+	spec, err := DecodeInvoice(row.Request)
+	if err != nil {
+		return "", err
+	}
+	if e.invoicer == nil {
+		return "", &Error{Provider: e.name(), Op: "create invoice", Message: e.name() + " does not bill by invoice"}
+	}
+	return e.invoicer.CreateInvoice(ctx, spec)
 }
 
 // record writes what came of sending row, and reports whether it was sent.
@@ -918,7 +1088,7 @@ func (e *Engine) SendNow(ctx context.Context, key string) (PassResult, error) {
 			serr = derr
 			break
 		}
-		r := e.provider.ReportUsage(ctx, Period{Start: c.PeriodStart, End: c.PeriodEnd}, []UsageLine{l})
+		r := e.reportUsage(ctx, Period{Start: c.PeriodStart, End: c.PeriodEnd}, []UsageLine{l})
 		if len(r) == 1 {
 			ref, serr = r[0].Ref, r[0].Err
 		}
@@ -928,10 +1098,12 @@ func (e *Engine) SendNow(ctx context.Context, key string) (PassResult, error) {
 			serr = derr
 			break
 		}
-		r := e.provider.CreatePassThroughItems(ctx, []PassThroughItem{it})
+		r := e.createItems(ctx, []PassThroughItem{it})
 		if len(r) == 1 {
 			ref, serr = r[0].Ref, r[0].Err
 		}
+	case statedb.BillingSyncInvoice:
+		ref, serr = e.sendInvoice(ctx, c)
 	}
 	if e.record(c, ref, serr, restart, &res) && c.Kind == statedb.BillingSyncUsage {
 		e.auditUsage(map[string][]statedb.BillingSyncRow{c.CustomerID: {c}})
@@ -951,6 +1123,11 @@ type LinkRequest struct {
 	ReportFrom time.Time
 	// By is the actor, Via how they asked ("api", "cli").
 	By, Via string
+	// Leaving, when set, is called for a customer linked to another billing
+	// system, once the link is checked and before it moves: it closes what
+	// that billing system bills (Engine.CloseInvoice). An error refuses the
+	// link.
+	Leaving func(previous statedb.BillingAccount) error
 }
 
 // ErrLinkedElsewhere is returned for a link to an account other than the one
@@ -971,6 +1148,14 @@ func (e *Engine) Link(ctx context.Context, req LinkRequest) (statedb.BillingAcco
 		return statedb.BillingAccount{}, err
 	}
 	existing := strings.TrimSpace(req.ExistingRef)
+	if ck, ok := e.provider.(CustomerChecker); ok {
+		// Refused now, and said why, rather than planned and failed on every
+		// pass.
+		if err := ck.CheckCustomer(CustomerSpec{CustomerID: c.ID, Slug: c.Slug, Name: c.Name, Email: c.BillingContact,
+			ExistingRef: existing}); err != nil {
+			return statedb.BillingAccount{}, err
+		}
+	}
 	if a, found, err := e.db.GetBillingAccount(c.ID); err != nil {
 		return statedb.BillingAccount{}, err
 	} else if found && a.Provider == e.name() {
@@ -985,6 +1170,15 @@ func (e *Engine) Link(ctx context.Context, req LinkRequest) (statedb.BillingAcco
 				if spec, err := DecodeCustomer(row.Request); err == nil && spec.ExistingRef != existing {
 					return a, ErrLinkPending
 				}
+			}
+		}
+	}
+	if req.Leaving != nil {
+		if prev, found, err := e.db.GetBillingAccount(c.ID); err != nil {
+			return statedb.BillingAccount{}, err
+		} else if found && prev.Provider != e.name() && prev.Linked() {
+			if err := req.Leaving(prev); err != nil {
+				return prev, fmt.Errorf("%w: %v", ErrCannotClose, err)
 			}
 		}
 	}
@@ -1013,15 +1207,37 @@ func (e *Engine) Link(ctx context.Context, req LinkRequest) (statedb.BillingAcco
 	return acct, err
 }
 
-// Unlink stops billing a customer.
+// Unlink stops billing a customer. A billing system that bills by invoice is
+// left a closing invoice first, for what no invoice billed yet — or the
+// customer is not unlinked, and the error says why.
 func (e *Engine) Unlink(customerID, by, via string) (bool, error) {
-	return e.db.UnlinkBillingAccount(customerID, e.now(), by, e.unlinkAudit(by, via))
+	if _, err := e.CloseInvoice(customerID); err != nil {
+		return false, fmt.Errorf("%w: %v", ErrCannotClose, err)
+	}
+	return UnlinkAccount(e.db, customerID, e.now(), by, via)
+}
+
+// ErrCannotClose is returned when a customer billed by invoice cannot be
+// unlinked or linked elsewhere because its closing invoice cannot be made.
+var ErrCannotClose = errors.New("billing: the customer's closing invoice cannot be made")
+
+// UnlinkAccount stops billing a customer, whichever billing system it is
+// linked to — one the hub no longer bills through among them: it asks the
+// billing system nothing. It reports whether the customer had an account.
+func UnlinkAccount(db *statedb.DB, customerID string, at time.Time, by, via string) (bool, error) {
+	return db.UnlinkBillingAccount(customerID, at, by, unlinkAudit(by, via))
 }
 
 // RefreshStatus reads a linked customer's standing from the billing system
 // and applies it over every older read: the account's status, and with it the
 // customer's billing status for cost control.
 func (e *Engine) RefreshStatus(ctx context.Context, customerID string) (statedb.BillingStatusApplied, error) {
+	return e.refreshStatus(ctx, customerID, "")
+}
+
+// refreshStatus is RefreshStatus reading hint — a subscription a notification
+// named — besides the account's own.
+func (e *Engine) refreshStatus(ctx context.Context, customerID, hint string) (statedb.BillingStatusApplied, error) {
 	acct, seq, err := e.db.BeginBillingStatusRead(customerID, e.name())
 	if err != nil {
 		if errors.Is(err, statedb.ErrBillingAccountNotFound) {
@@ -1029,7 +1245,8 @@ func (e *Engine) RefreshStatus(ctx context.Context, customerID string) (statedb.
 		}
 		return statedb.BillingStatusApplied{}, err
 	}
-	st, err := e.provider.AccountStatus(ctx, acct.ProviderCustomerID)
+	st, err := e.provider.AccountStatus(ctx, AccountQuery{CustomerRef: acct.ProviderCustomerID,
+		SubscriptionID: acct.SubscriptionID, Hint: strings.TrimSpace(hint)})
 	if err != nil {
 		return statedb.BillingStatusApplied{}, err
 	}
@@ -1105,12 +1322,28 @@ func (e *Engine) Checkout(ctx context.Context, customerID, successURL, cancelURL
 	if err != nil {
 		return HostedSession{}, err
 	}
-	switch Status(a.Status) {
-	case StatusActive, StatusTrialing, StatusPastDue:
-		return HostedSession{}, ErrAlreadySubscribed
+	if e.invoicer == nil {
+		// A billing system with meters reads an account's standing from its
+		// subscriptions alone: one in good standing is a subscription. One
+		// that bills by invoice reads it from its invoices too, and decides
+		// by the subscription itself.
+		switch Status(a.Status) {
+		case StatusActive, StatusTrialing, StatusPastDue:
+			return HostedSession{}, ErrAlreadySubscribed
+		}
 	}
-	return hp.Checkout(ctx, CheckoutSpec{CustomerRef: a.ProviderCustomerID, CustomerID: customerID,
-		SuccessURL: successURL, CancelURL: cancelURL})
+	sess, err := hp.Checkout(ctx, CheckoutSpec{CustomerRef: a.ProviderCustomerID, CustomerID: customerID,
+		SuccessURL: successURL, CancelURL: cancelURL, SubscriptionID: a.SubscriptionID})
+	if err != nil {
+		return HostedSession{}, err
+	}
+	if sub := strings.TrimSpace(sess.SubscriptionID); sub != "" {
+		// The billing system cannot be asked for it by the customer later:
+		// the account's standing is read from it from now on. A failure here
+		// costs only until a notification names it.
+		_, _ = e.db.NoteBillingSubscription(customerID, e.name(), sub, e.now(), e.actor())
+	}
+	return sess, nil
 }
 
 // Portal opens the billing system's customer portal for a linked customer.
@@ -1162,18 +1395,36 @@ type WebhookOutcome struct {
 // authenticate. Any other error leaves the event to be acted on when the
 // billing system delivers it again.
 func (e *Engine) HandleWebhook(ctx context.Context, header map[string][]string, body []byte) (WebhookOutcome, error) {
-	ev, err := e.VerifyWebhook(header, body)
+	ev, err := e.VerifyWebhook(ctx, header, body)
 	if err != nil {
 		return WebhookOutcome{}, err
 	}
 	return e.ProcessWebhook(ctx, ev)
 }
 
+// VerifiesRemotely reports whether verifying a notification asks the billing
+// system: a request per delivery, which the hub bounds.
+func (e *Engine) VerifiesRemotely() bool {
+	rv, ok := e.provider.(RemoteVerifier)
+	return ok && rv.VerifiesRemotely()
+}
+
+// PrecheckWebhook refuses a notification for what costs nothing to check,
+// when the provider can, before VerifyWebhook spends a request to the billing
+// system on it. A provider that verifies only by what costs nothing checks
+// nothing here.
+func (e *Engine) PrecheckWebhook(header map[string][]string, body []byte) error {
+	if pc, ok := e.provider.(WebhookPrechecker); ok {
+		return pc.PrecheckWebhook(header, body, e.now())
+	}
+	return nil
+}
+
 // VerifyWebhook authenticates a notification and reads it, acting on nothing:
 // the half of HandleWebhook a caller rate-limits behind, so that what does not
 // authenticate cannot spend the rate of what does.
-func (e *Engine) VerifyWebhook(header map[string][]string, body []byte) (WebhookEvent, error) {
-	return e.provider.HandleWebhook(header, body, e.now())
+func (e *Engine) VerifyWebhook(ctx context.Context, header map[string][]string, body []byte) (WebhookEvent, error) {
+	return e.provider.HandleWebhook(ctx, header, body, e.now())
 }
 
 // ProcessWebhook acts on an authenticated notification: the other half of
@@ -1211,7 +1462,7 @@ func (e *Engine) ProcessWebhook(ctx context.Context, ev WebhookEvent) (WebhookOu
 		return ignore("not an account this hub bills", "")
 	}
 	out.CustomerID = acct.CustomerID
-	applied, err := e.RefreshStatus(ctx, acct.CustomerID)
+	applied, err := e.refreshStatus(ctx, acct.CustomerID, ev.SubscriptionRef)
 	if err != nil {
 		if errors.Is(err, ErrNotLinked) {
 			return ignore("the account was unlinked meanwhile", acct.CustomerID)

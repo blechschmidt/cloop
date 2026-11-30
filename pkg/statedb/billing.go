@@ -384,11 +384,15 @@ func (d *DB) RequestBillingLink(req BillingLinkRequest, plan func(BillingAccount
 			next.CreatedAt, next.CreatedBy = prev.CreatedAt, prev.CreatedBy
 			next.SyncSeq, next.AppliedSeq = prev.SyncSeq, prev.SyncSeq
 			// What was still to send to the other provider's account is not
-			// sent: the customer is billed there no longer.
+			// sent: the customer is billed there no longer. An invoice is
+			// sent all the same: it bills what was used while the customer
+			// was billed there, and goes to its billing contact, not to the
+			// account (Task 20529).
 			if _, err := tx.Exec(`UPDATE billing_sync SET state = ?, done_at = ?, resolved_by = ?, claimed_by = '',
 				claimed_until = 0, last_error = 'the customer was linked to ' || ? || ' instead'
-				WHERE customer_id = ? AND provider = ? AND state = ?`, BillingSyncSkipped, usageMicros(req.At), req.By,
-				req.Provider, req.CustomerID, prev.Provider, BillingSyncPending); err != nil {
+				WHERE customer_id = ? AND provider = ? AND state = ? AND kind != ?`, BillingSyncSkipped,
+				usageMicros(req.At), req.By, req.Provider, req.CustomerID, prev.Provider, BillingSyncPending,
+				BillingSyncInvoice); err != nil {
 				return nil, fmt.Errorf("statedb: skip the pending billing rows of %s: %w", req.CustomerID,
 					classifyDriverErr(err))
 			}
@@ -484,7 +488,7 @@ func completeBillingLinkTx(tx *sql.Tx, customerID, provider string, gen int, pro
 
 // UnlinkBillingAccount stops billing customerID: its account row goes, and
 // with it, in the same transaction, every journal row of the customer still
-// pending, which is skipped — nothing more is sent for it. It reports whether
+// pending but an invoice, which is skipped — nothing more is sent for it. It reports whether
 // there was an account. The customer's billing status for cost control is
 // left as the account last set it.
 func (d *DB) UnlinkBillingAccount(customerID string, at time.Time, by string, audit BillingAudit) (bool, error) {
@@ -508,10 +512,13 @@ func (d *DB) UnlinkBillingAccount(customerID string, at time.Time, by string, au
 		if _, err := tx.Exec(`DELETE FROM billing_accounts WHERE customer_id = ?`, customerID); err != nil {
 			return nil, fmt.Errorf("statedb: remove the billing account of %s: %w", customerID, classifyDriverErr(err))
 		}
+		// An invoice still to send is sent all the same (Task 20529): it bills
+		// what was used while the customer was billed, and goes to its
+		// billing contact, not to the account the unlink removes.
 		if _, err := tx.Exec(`UPDATE billing_sync SET state = ?, done_at = ?, resolved_by = ?, claimed_by = '',
 			claimed_until = 0, last_error = 'the customer is no longer billed through ' || provider
-			WHERE customer_id = ? AND state = ?`, BillingSyncSkipped, usageMicros(at), by, customerID,
-			BillingSyncPending); err != nil {
+			WHERE customer_id = ? AND state = ? AND kind != ?`, BillingSyncSkipped, usageMicros(at), by, customerID,
+			BillingSyncPending, BillingSyncInvoice); err != nil {
 			return nil, fmt.Errorf("statedb: skip the pending billing rows of %s: %w", customerID, classifyDriverErr(err))
 		}
 		removed = true
@@ -816,6 +823,9 @@ type BillingReported struct {
 	// Revision is the highest revision written.
 	Revision int
 	Rows     int
+	// Usage is, for invoice parts, the sum of the ledger's quantity they
+	// billed; 0 for journal rows.
+	Usage float64
 }
 
 // BillingReportedIn returns, by subject and period, what the journal holds for
@@ -1193,6 +1203,13 @@ func (d *DB) PruneBillingSync(cutoff time.Time) (int, error) {
 	}
 	n := 0
 	err := d.customerTx(func(tx *sql.Tx) ([]*AuditEvent, error) {
+		// An invoice's parts go with it (0113): the planner reads them only
+		// for days it still looks at, which a pruned row's are not.
+		if _, err := tx.Exec(`DELETE FROM billing_sync_parts WHERE sync_key IN (SELECT sync_key FROM billing_sync
+			WHERE period_start > 0 AND period_start < ? AND state IN (?, ?))`, cutoff.UTC().Unix(), BillingSyncSent,
+			BillingSyncSkipped); err != nil {
+			return nil, fmt.Errorf("statedb: prune the billing journal's invoice parts: %w", classifyDriverErr(err))
+		}
 		res, err := tx.Exec(`DELETE FROM billing_sync WHERE period_start > 0 AND period_start < ? AND state IN (?, ?)`,
 			cutoff.UTC().Unix(), BillingSyncSent, BillingSyncSkipped)
 		if err != nil {

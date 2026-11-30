@@ -143,6 +143,13 @@ var publicRouteAllowlist = map[string]string{
 		"of the hub's clock and taken once by its event ID; the route has a rate limit of its own and a 1 MiB " +
 		"body, and answers 404 on a hub that bills through no billing system. Served before authentication too " +
 		"(isBillingWebhook)",
+	"POST /api/billing/paypal/webhook": "PayPal's notifications (Task 20529). PayPal holds no session and must hold " +
+		"no credential of the hub's: every delivery is authenticated by PayPal's SHA256withRSA signature over its " +
+		"transmission ID and time, the hub's webhook ID and the body's CRC32 — verified by PayPal's " +
+		"verify-webhook-signature API or against PayPal's certificate from PayPal's own host — refused once older " +
+		"than the hub remembers event IDs, and taken once by its event ID; the route has rate limits of its own and a " +
+		"1 MiB body, and answers 404 on a hub that does not bill through PayPal. Served before authentication too " +
+		"(isBillingWebhook)",
 	"GET /api/approvals": "the caller's own approvals inbox (Task 20427): every item is admitted by the rule its " +
 		"decision route enforces — secret.grant hub-wide and on the request's subject, the delegation ceiling for a " +
 		"fleet-wide ask, never one's own request; token.admin and every role of the token under an enforced " +

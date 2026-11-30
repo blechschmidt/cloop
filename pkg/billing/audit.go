@@ -49,7 +49,7 @@ func (e *Engine) linkAudit(actor, via string, existing bool) statedb.BillingAudi
 }
 
 // unlinkAudit records a customer no longer billed.
-func (e *Engine) unlinkAudit(actor, via string) statedb.BillingAudit {
+func unlinkAudit(actor, via string) statedb.BillingAudit {
 	return func(c statedb.BillingChange) ([]*statedb.AuditEvent, error) {
 		prev := c.AccountPrev
 		if prev == nil {
@@ -88,7 +88,8 @@ func (e *Engine) statusAudit() statedb.BillingAudit {
 	}
 }
 
-// syncAudit records a pass-through item invoiced, and a row unconfirmed.
+// syncAudit records a pass-through item invoiced, an invoice sent, and a row
+// unconfirmed.
 func (e *Engine) syncAudit() statedb.BillingAudit {
 	return func(c statedb.BillingChange) ([]*statedb.AuditEvent, error) {
 		r := c.Sync
@@ -104,6 +105,17 @@ func (e *Engine) syncAudit() statedb.BillingAudit {
 			}
 			return []*statedb.AuditEvent{auditRow("system", auditaction.ActionBillingJournalUnconfirmed, "billing",
 				r.Key, payload)}, nil
+		case r.State == statedb.BillingSyncSent && r.Kind == statedb.BillingSyncInvoice:
+			spec, err := DecodeInvoice(r.Request)
+			if err != nil {
+				return nil, nil
+			}
+			return []*statedb.AuditEvent{auditRow("system", auditaction.ActionBillingInvoiceSend, "customer",
+				r.CustomerID, map[string]any{"provider": r.Provider, "customer": r.CustomerID, "slug": c.Customer.Slug,
+					"key": r.Key, "number": spec.Number, "from": spec.Period.Start.UTC().Format(time.RFC3339),
+					"to": spec.Period.End.UTC().Format(time.RFC3339), "amount": FromMinor(spec.TotalMinor(), spec.Currency),
+					"currency": spec.Currency, "lines": len(spec.Lines), "credit": FromMinor(spec.CreditMinor, spec.Currency),
+					"provider_ref": r.ProviderRef})}, nil
 		case r.State == statedb.BillingSyncSent && r.Kind == statedb.BillingSyncPassThrough:
 			it, err := DecodePassThrough(r.Request)
 			if err != nil {

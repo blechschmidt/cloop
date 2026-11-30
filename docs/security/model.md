@@ -4695,6 +4695,34 @@ in the secret store, set by a hub administrator from a recent sign-in, and the
 customer's people pay on Stripe's pages: card data never reaches the hub
 ([`billing.*`](../reference/audit-events.md#billing)).
 
+PayPal's notifications reach the hub at a public webhook of their own on the
+same terms. A delivery must carry PayPal's SHA256withRSA signature over its
+transmission ID and time, the hub's webhook ID and the body's CRC32. The hub
+refuses it before anything else for what costs nothing to check: missing or
+malformed signature headers, a transmission time more than four days old or
+ahead of the hub's clock, a certificate URL off PayPal's own host (so the hub
+never fetches what a caller names), a body that is no event. It then verifies
+the signature, by PayPal's verify-webhook-signature API or, with local
+verification, against PayPal's certificate, whose chain is checked against the
+system's roots and whose name against PayPal's; a certificate address that
+held none is not fetched again for an hour, and a redirect is not followed.
+Verifying by the API costs a request to PayPal, so the deliveries that may ask
+are rate-limited on their own, per address at the webhook's rate and at four
+times it in all: a flood of plausible forgeries from many addresses can delay
+PayPal's own deliveries, which PayPal retries for three days and which the
+leader's read of every account every six hours makes up for, but it cannot
+move a customer's status. PayPal's signature covers the body only through its
+CRC32, which is no cryptographic digest: someone holding a genuine delivery
+could make another body with the same checksum, and within the four days it is
+taken for, a new event ID. Such an event can only make the hub read an
+account back from PayPal; it carries nothing the hub believes. A replay is refused by its event ID while the hub
+remembers it, and by its age after. As with Stripe, the hub never takes a
+status from a notification but reads the customer's invoices and subscription
+back from PayPal, matching them to the customer by the reference the hub puts
+on each, so an event naming another customer's invoice moves nothing. PayPal's
+client ID and secret live in the secret store, and a PayPal invoice is paid on
+PayPal's page.
+
 ### Who spent it: per-identity attribution
 
 The two daily budgets above only work if something counts spend against them.

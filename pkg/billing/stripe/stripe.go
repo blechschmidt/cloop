@@ -132,6 +132,8 @@ type Provider struct {
 }
 
 var _ billing.Provider = (*Provider)(nil)
+var _ billing.UsageReporter = (*Provider)(nil)
+var _ billing.ItemInvoicer = (*Provider)(nil)
 var _ billing.HostedPages = (*Provider)(nil)
 var _ billing.Reconciler = (*Provider)(nil)
 
@@ -705,7 +707,8 @@ func statusOf(s string) billing.Status {
 // AccountStatus reads the customer's subscriptions — those holding one of the
 // configured prices, when prices are configured — and returns the best
 // standing among them.
-func (p *Provider) AccountStatus(ctx context.Context, customerRef string) (billing.AccountState, error) {
+func (p *Provider) AccountStatus(ctx context.Context, aq billing.AccountQuery) (billing.AccountState, error) {
+	customerRef := aq.CustomerRef
 	q := url.Values{}
 	q.Set("customer", customerRef)
 	q.Set("status", "all")
@@ -930,8 +933,9 @@ type eventEnvelope struct {
 	} `json:"data"`
 }
 
-// HandleWebhook verifies a delivery's signature and reads its event.
-func (p *Provider) HandleWebhook(header http.Header, body []byte, now time.Time) (billing.WebhookEvent, error) {
+// HandleWebhook verifies a delivery's signature and reads its event. It asks
+// Stripe nothing: the signature is an HMAC the hub checks itself.
+func (p *Provider) HandleWebhook(_ context.Context, header http.Header, body []byte, now time.Time) (billing.WebhookEvent, error) {
 	secret, err := p.webhook.get(now)
 	if err != nil {
 		return billing.WebhookEvent{}, fmt.Errorf("stripe: the webhook signing secret cannot be opened: %s",

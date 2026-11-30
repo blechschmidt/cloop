@@ -965,13 +965,13 @@ var (
 // any member takes a notification. The counters are per process, the gauges
 // describe the shared journal and are exported by the leader alone.
 //
-// `processor` is the billing system (stripe). `kind` is BillingKind* below,
+// `processor` is the billing system (stripe, paypal). `kind` is BillingKind* below,
 // `outcome` BillingReport* or BillingWebhook*, `state` a journal state
 // (pending, sent, unconfirmed, skipped).
 var (
 	BillingReports = Default.MustRegister(Definition{
 		Name:   "cloop_billing_reports_total",
-		Help:   "Requests this hub process sent the billing system from the billing journal, by processor, kind (customer, usage, pass_through) and outcome: sent (confirmed), retry (failed, sent again later under the same idempotency key) or unconfirmed (sent without an answer longer ago than the billing system keeps idempotency keys, and held for a person to settle).",
+		Help:   "Requests this hub process sent the billing system from the billing journal, by processor, kind (customer, usage, pass_through, invoice) and outcome: sent (confirmed), retry (failed, sent again later under the same idempotency key) or unconfirmed (sent without an answer longer ago than the billing system keeps idempotency keys, and held for a person to settle).",
 		Type:   TypeCounter,
 		Labels: []string{"processor", "kind", "outcome"},
 	})
@@ -1003,6 +1003,7 @@ const (
 	BillingKindCustomer    = "customer"
 	BillingKindUsage       = "usage"
 	BillingKindPassThrough = "pass_through"
+	BillingKindInvoice     = "invoice"
 
 	BillingReportSent        = "sent"
 	BillingReportRetry       = "retry"

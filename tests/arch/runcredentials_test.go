@@ -156,6 +156,10 @@ var publicRoutes = map[string]runRoute{
 	"/api/billing/stripe/webhook": {class: refusedClass, handlers: []string{"handleStripeWebhook"},
 		why: "takes Stripe's signature over the body and no credential: a run credential is no signature, and " +
 			"the endpoint answers nothing of any project"},
+	// PayPal's notifications (Task 20529).
+	"/api/billing/paypal/webhook": {class: refusedClass, handlers: []string{"handlePayPalWebhook"},
+		why: "takes PayPal's RSA signature over the delivery and no credential: a run credential is no signature, " +
+			"and the endpoint answers nothing of any project"},
 	"/api/device/code": {class: refusedClass, handlers: []string{"handleDeviceCode"},
 		why: "a terminal asking for a sign-in code; it takes no credential"},
 	"/api/device/token": {class: refusedClass, handlers: []string{"handleDeviceToken"},
@@ -264,7 +268,7 @@ var beforeAuth = map[string]string{
 	"isPublicChart":            "/charts/cloop-executor-controller.tgz",
 	"isDeviceInstallScript":    "/install.sh/{enrollment}",
 	"isInvitePage":             "/invite",
-	"isBillingWebhook":         "/api/billing/stripe/webhook",
+	"isBillingWebhook":         "/api/billing/stripe/webhook and /api/billing/paypal/webhook",
 }
 
 // listeners classifies every function in pkg/ui that serves HTTP on a

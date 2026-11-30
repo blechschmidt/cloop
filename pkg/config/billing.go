@@ -42,6 +42,22 @@ package config
 // _ref keys, and a key written here is refused with the provider section.
 // Settings → Billing writes both, under sudo.
 //
+// PayPal bills by invoice (Task 20529): one per customer and month, made by
+// the hub from the ledger and sent by PayPal to the customer's billing
+// contact. A hub may bill through both, each customer through the one a hub
+// administrator links it to; provider is the one a link names by default:
+//
+//	billing:
+//	  provider: stripe
+//	  providers: [stripe, paypal]
+//	  paypal:
+//	    environment: live
+//	    client_id_ref: billing-paypal#PAYPAL_CLIENT_ID
+//	    client_secret_ref: billing-paypal#PAYPAL_CLIENT_SECRET
+//	    webhook_id: 8PT597110X687430LKGECATA
+//	    payment_term: NET_30
+//	    plan_id: P-5ML4271244454362WXNWU5NQ
+//
 // Hub-scope: read by `cloop ui` with its per-instance overlay merged in.
 
 import (
@@ -83,8 +99,14 @@ type BillingConfig struct {
 	USDRate float64 `yaml:"usd_rate,omitempty"`
 
 	// Provider names the billing system the hub reports usage to and takes
-	// its customers' account standing from: stripe. Empty is none.
+	// its customers' account standing from — stripe or paypal — and with
+	// Providers, the one a customer is linked to unless the link names
+	// another. Empty is none, or the first of Providers.
 	Provider string `yaml:"provider,omitempty"`
+
+	// Providers are every billing system the hub bills through, each
+	// customer through the one it is linked to. Empty is Provider alone.
+	Providers []string `yaml:"providers,omitempty"`
 
 	// PassThrough invoices the cloud cost passed through to customers
 	// (cloud_cost) at cost, with any markup as an item of its own. On unless
@@ -105,6 +127,9 @@ type BillingConfig struct {
 
 	// Stripe is the stripe provider's account.
 	Stripe StripeBillingConfig `yaml:"stripe,omitempty"`
+
+	// PayPal is the paypal provider's account.
+	PayPal PayPalBillingConfig `yaml:"paypal,omitempty"`
 }
 
 // Billing providers.
@@ -112,7 +137,13 @@ const (
 	// BillingStripe bills through Stripe: Billing Meters, invoice items,
 	// Checkout and the customer portal.
 	BillingStripe = "stripe"
+	// BillingPayPal bills through PayPal: an invoice per customer and month,
+	// and optionally a subscription to a base plan.
+	BillingPayPal = "paypal"
 )
+
+// BillingProviders lists the billing systems cloop bills through.
+func BillingProviders() []string { return []string{BillingStripe, BillingPayPal} }
 
 // Defaults and bounds of the provider settings.
 const (
@@ -131,6 +162,117 @@ const (
 	// StripeMaxMeters, StripeMaxPrices bound the lists.
 	StripeMaxMeters = 16
 	StripeMaxPrices = 20
+
+	PayPalInvoiceDelayDefault = 24
+	PayPalInvoiceDelayUpper   = 168
+	PayPalSuspendAfterDefault = 30
+	PayPalSuspendAfterUpper   = 365
+	PayPalNoteMax             = 2000
+)
+
+// PayPalBillingConfig is billing.paypal.
+type PayPalBillingConfig struct {
+	// Environment is live (empty) or sandbox: which of PayPal's APIs, and
+	// whose signing certificate.
+	Environment string `yaml:"environment,omitempty"`
+
+	// APIBase is PayPal's API; empty is the environment's
+	// (https://api-m.paypal.com, https://api-m.sandbox.paypal.com).
+	APIBase string `yaml:"api_base,omitempty"`
+
+	// ClientIDRef and ClientSecretRef name the shared env secret holding the
+	// REST app's client ID and secret: "name#KEY".
+	ClientIDRef     string `yaml:"client_id_ref,omitempty"`
+	ClientSecretRef string `yaml:"client_secret_ref,omitempty"`
+
+	// WebhookID is the ID PayPal gave the hub's webhook. Without it every
+	// notification is refused, and account standing is read only by the
+	// leader's pass every few hours.
+	WebhookID string `yaml:"webhook_id,omitempty"`
+
+	// WebhookVerification is how a notification is verified: api (empty;
+	// PayPal's verify-webhook-signature API) or local (PayPal's certificate,
+	// fetched from its host and checked against the system's roots).
+	WebhookVerification string `yaml:"webhook_verification,omitempty"`
+
+	// PaymentTerm is an invoice's payment term: DUE_ON_RECEIPT, NET_10,
+	// NET_15, NET_30 (empty), NET_45, NET_60 or NET_90.
+	PaymentTerm string `yaml:"payment_term,omitempty"`
+
+	// InvoiceDelayHours is how long after a month ends its invoice is made,
+	// 1 to 168; 0 is 24.
+	InvoiceDelayHours int `yaml:"invoice_delay_hours,omitempty"`
+
+	// InvoicePrefix begins every invoice number: up to eight capitals and
+	// digits; empty is CLOOP.
+	InvoicePrefix string `yaml:"invoice_prefix,omitempty"`
+
+	// InvoiceKinds are the kinds of usage invoiced, a line each:
+	// model_cost_usd, executor_seconds, storage_gb_hours, egress_bytes. Empty
+	// is all four. The cloud's bill has lines of its own with pass_through.
+	InvoiceKinds []string `yaml:"invoice_kinds,omitempty"`
+
+	// SuspendAfterDays is how long an invoice may be unpaid past its due
+	// date before the customer's runs are suspended, 1 to 365; 0 is 30.
+	// Past due before that holds new runs.
+	SuspendAfterDays int `yaml:"suspend_after_days,omitempty"`
+
+	// PlanID is a base plan (P-…) a customer subscribes to on PayPal's page;
+	// its subscription then counts for the customer's standing. Empty offers
+	// none.
+	PlanID string `yaml:"plan_id,omitempty"`
+
+	// BrandName is shown on PayPal's subscription page.
+	BrandName string `yaml:"brand_name,omitempty"`
+
+	// Note is printed on every invoice.
+	Note string `yaml:"note,omitempty"`
+
+	// ClientID and ClientSecret are never read: a credential in the
+	// configuration is refused, and the provider with it.
+	ClientID     string `yaml:"client_id,omitempty" json:"-"`
+	ClientSecret string `yaml:"client_secret,omitempty" json:"-"`
+}
+
+// Sandbox reports whether the hub bills through PayPal's sandbox.
+func (p PayPalBillingConfig) Sandbox() bool {
+	return strings.EqualFold(strings.TrimSpace(p.Environment), "sandbox")
+}
+
+// EffectiveInvoiceDelay is how long after a month ends its invoice is made.
+func (p PayPalBillingConfig) EffectiveInvoiceDelay() time.Duration {
+	if p.InvoiceDelayHours < 1 || p.InvoiceDelayHours > PayPalInvoiceDelayUpper {
+		return PayPalInvoiceDelayDefault * time.Hour
+	}
+	return time.Duration(p.InvoiceDelayHours) * time.Hour
+}
+
+// EffectiveSuspendAfter is how long an invoice may be overdue before the
+// customer's runs are suspended.
+func (p PayPalBillingConfig) EffectiveSuspendAfter() time.Duration {
+	if p.SuspendAfterDays < 1 || p.SuspendAfterDays > PayPalSuspendAfterUpper {
+		return PayPalSuspendAfterDefault * 24 * time.Hour
+	}
+	return time.Duration(p.SuspendAfterDays) * 24 * time.Hour
+}
+
+// PayPalCurrencies are the billing currencies PayPal invoices in: its
+// currencies but HUF and TWD, which it takes in whole units only.
+var PayPalCurrencies = []string{"aud", "brl", "cad", "chf", "cny", "czk", "dkk", "eur", "gbp", "hkd", "ils", "jpy",
+	"mxn", "myr", "nok", "nzd", "php", "pln", "sek", "sgd", "thb", "usd"}
+
+// payPalTerms are the payment terms an invoice may have.
+var payPalTerms = map[string]bool{"DUE_ON_RECEIPT": true, "NET_10": true, "NET_15": true, "NET_30": true,
+	"NET_45": true, "NET_60": true, "NET_90": true}
+
+// payPalInvoiceKinds are the kinds of usage an invoice may bill.
+var payPalInvoiceKinds = map[string]bool{"model_cost_usd": true, "executor_seconds": true, "storage_gb_hours": true,
+	"egress_bytes": true}
+
+var (
+	payPalWebhookIDRE = regexp.MustCompile(`^[A-Z0-9]{1,50}$`)
+	payPalPlanRE      = regexp.MustCompile(`^P-[A-Z0-9]{24}$`)
+	payPalPrefixRE    = regexp.MustCompile(`^[A-Z0-9]{1,8}$`)
 )
 
 // StripeBillingConfig is billing.stripe.
@@ -198,8 +340,48 @@ type StripeCheckoutPrice struct {
 	Quantity int64 `yaml:"quantity,omitempty"`
 }
 
-// ProviderName is the billing provider, lower-cased; "" for none.
-func (b BillingConfig) ProviderName() string { return strings.ToLower(strings.TrimSpace(b.Provider)) }
+// ProviderName is the billing provider a customer is linked to by default,
+// lower-cased: Provider, or the first of Providers; "" for none.
+func (b BillingConfig) ProviderName() string {
+	if p := strings.ToLower(strings.TrimSpace(b.Provider)); p != "" {
+		return p
+	}
+	for _, p := range b.Providers {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			return p
+		}
+	}
+	return ""
+}
+
+// ProviderNames are the billing systems the hub bills through, lower-cased,
+// the default first: Providers, or Provider alone.
+func (b BillingConfig) ProviderNames() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	add(b.ProviderName())
+	for _, p := range b.Providers {
+		add(p)
+	}
+	return out
+}
+
+// HasProvider reports whether the hub bills through name.
+func (b BillingConfig) HasProvider(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, p := range b.ProviderNames() {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
 
 // ProviderEnabled reports whether the hub bills through a billing system.
 func (b BillingConfig) ProviderEnabled() bool { return b.ProviderName() != "" }
@@ -262,11 +444,31 @@ func validateBillingProvider(b BillingConfig) error {
 			"configuration: store it in the hub's secret store — Settings → Billing does — and name it in " +
 			"secret_key_ref or webhook_secret_ref")
 	}
+	if strings.TrimSpace(b.PayPal.ClientID) != "" || strings.TrimSpace(b.PayPal.ClientSecret) != "" {
+		return fmt.Errorf("billing.paypal holds a credential (client_id or client_secret), which never belongs in the " +
+			"configuration: store it in the hub's secret store — Settings → Billing does — and name it in " +
+			"client_id_ref and client_secret_ref")
+	}
 	if !b.ProviderEnabled() {
 		return nil
 	}
-	if b.ProviderName() != BillingStripe {
-		return fmt.Errorf("billing.provider %q is not stripe, the one billing system cloop reports to", b.Provider)
+	if len(b.Providers) > 8 {
+		return fmt.Errorf("billing.providers lists %d billing systems", len(b.Providers))
+	}
+	for _, name := range b.ProviderNames() {
+		if name != BillingStripe && name != BillingPayPal {
+			return fmt.Errorf("billing.provider %q is neither stripe nor paypal, the billing systems cloop bills through",
+				name)
+		}
+	}
+	if def := strings.ToLower(strings.TrimSpace(b.Provider)); def != "" && len(b.Providers) > 0 {
+		listed := false
+		for _, p := range b.Providers {
+			listed = listed || strings.EqualFold(strings.TrimSpace(p), def)
+		}
+		if !listed {
+			return fmt.Errorf("billing.provider %q is not among billing.providers", b.Provider)
+		}
 	}
 	for _, f := range []struct {
 		key    string
@@ -281,6 +483,97 @@ func validateBillingProvider(b BillingConfig) error {
 			return fmt.Errorf("billing.%s %d is outside %d-%d (or 0 for the default)", f.key, f.n, f.lo, f.hi)
 		}
 	}
+	if b.HasProvider(BillingPayPal) {
+		if err := validatePayPal(b); err != nil {
+			return err
+		}
+	}
+	if !b.HasProvider(BillingStripe) {
+		return nil
+	}
+	return validateStripe(st)
+}
+
+// validatePayPal checks billing.paypal, for a hub that bills through it.
+func validatePayPal(b BillingConfig) error {
+	pp := b.PayPal
+	if env := strings.ToLower(strings.TrimSpace(pp.Environment)); env != "" && env != "live" && env != "sandbox" {
+		return fmt.Errorf("billing.paypal.environment %q is neither live nor sandbox", pp.Environment)
+	}
+	for _, r := range []struct{ key, ref string }{{"client_id_ref", pp.ClientIDRef}, {"client_secret_ref", pp.ClientSecretRef}} {
+		ref := strings.TrimSpace(r.ref)
+		if ref == "" {
+			return fmt.Errorf("billing.paypal.%s is required: the shared env secret holding the REST app's client ID "+
+				"and secret (Settings → Billing stores them)", r.key)
+		}
+		if err := validateSecretRef(ref); err != nil {
+			return fmt.Errorf("billing.paypal.%s is not a secret's name (letters, digits, '-', '_', '.', optionally "+
+				"#KEY); the value is not shown, in case it is the credential itself", r.key)
+		}
+	}
+	if v := strings.TrimSpace(pp.APIBase); v != "" {
+		if err := validateCloudCostEndpoint(v); err != nil {
+			return fmt.Errorf("billing.paypal.api_base: %w", err)
+		}
+	}
+	if v := strings.TrimSpace(pp.WebhookID); v != "" && !payPalWebhookIDRE.MatchString(v) {
+		return fmt.Errorf("billing.paypal.webhook_id %q is not a PayPal webhook ID (capitals and digits)", v)
+	}
+	if v := strings.ToLower(strings.TrimSpace(pp.WebhookVerification)); v != "" && v != "api" && v != "local" {
+		return fmt.Errorf("billing.paypal.webhook_verification %q is neither api nor local", pp.WebhookVerification)
+	}
+	if v := strings.ToUpper(strings.TrimSpace(pp.PaymentTerm)); v != "" && !payPalTerms[v] {
+		return fmt.Errorf("billing.paypal.payment_term %q is not DUE_ON_RECEIPT, NET_10, NET_15, NET_30, NET_45, NET_60 "+
+			"or NET_90", pp.PaymentTerm)
+	}
+	for _, f := range []struct {
+		key    string
+		n      int
+		lo, hi int
+	}{
+		{"invoice_delay_hours", pp.InvoiceDelayHours, 1, PayPalInvoiceDelayUpper},
+		{"suspend_after_days", pp.SuspendAfterDays, 1, PayPalSuspendAfterUpper},
+	} {
+		if f.n != 0 && (f.n < f.lo || f.n > f.hi) {
+			return fmt.Errorf("billing.paypal.%s %d is outside %d-%d (or 0 for the default)", f.key, f.n, f.lo, f.hi)
+		}
+	}
+	if v := strings.TrimSpace(pp.InvoicePrefix); v != "" && !payPalPrefixRE.MatchString(v) {
+		return fmt.Errorf("billing.paypal.invoice_prefix %q is not one to eight capitals and digits", v)
+	}
+	seen := map[string]bool{}
+	for i, k := range pp.InvoiceKinds {
+		k = strings.TrimSpace(k)
+		if !payPalInvoiceKinds[k] {
+			return fmt.Errorf("billing.paypal.invoice_kinds[%d] %q is not model_cost_usd, executor_seconds, "+
+				"storage_gb_hours or egress_bytes (model tokens carry no price, and the cloud's bill has lines of its "+
+				"own)", i, k)
+		}
+		if seen[k] {
+			return fmt.Errorf("billing.paypal.invoice_kinds names %s twice", k)
+		}
+		seen[k] = true
+	}
+	if v := strings.TrimSpace(pp.PlanID); v != "" && !payPalPlanRE.MatchString(v) {
+		return fmt.Errorf("billing.paypal.plan_id %q is not a PayPal plan ID (P- and 24 capitals and digits)", v)
+	}
+	if len(pp.BrandName) > 127 || strings.IndexFunc(pp.BrandName, func(r rune) bool { return r < 0x20 }) >= 0 {
+		return fmt.Errorf("billing.paypal.brand_name is longer than 127 characters, or holds a control character")
+	}
+	if len(pp.Note) > PayPalNoteMax {
+		return fmt.Errorf("billing.paypal.note is longer than %d characters", PayPalNoteMax)
+	}
+	cur := b.CurrencyCode()
+	for _, c := range PayPalCurrencies {
+		if c == cur {
+			return nil
+		}
+	}
+	return fmt.Errorf("billing.currency %s is not one PayPal invoices in", strings.ToUpper(cur))
+}
+
+// validateStripe checks billing.stripe, for a hub that bills through it.
+func validateStripe(st StripeBillingConfig) error {
 	ref := strings.TrimSpace(st.SecretKeyRef)
 	if ref == "" {
 		return fmt.Errorf("billing.stripe.secret_key_ref is required: the shared env secret holding Stripe's secret " +
@@ -401,12 +694,28 @@ func ValidateBilling(b BillingConfig) error {
 // it is dropped with it.
 func (c *Config) clampBilling(path string, warn func(field, msg string)) {
 	if err := validateBillingProvider(c.Billing); err != nil {
-		const key = "billing.provider"
-		detail := "refused at load: " + err.Error() + "; billing through a billing system is off"
-		warn(key, detail)
-		c.loadRepairs = append(c.loadRepairs, LoadRepair{File: path, Field: key, SwitchedOff: "billing", Detail: detail})
-		c.Billing.Provider = ""
+		// A billing system whose own section fails is switched off alone:
+		// the others bill on. Billing as a whole is switched off when what
+		// fails is not one billing system's.
+		kept, dropped := dropFailingBillingProviders(c.Billing)
+		if len(dropped) > 0 && len(kept.ProviderNames()) > 0 && validateBillingProvider(kept) == nil {
+			for name, why := range dropped {
+				key := "billing." + name
+				detail := "refused at load: " + why.Error() + "; billing through " + name + " is off, the hub's other " +
+					"billing systems bill on"
+				warn(key, detail)
+				c.loadRepairs = append(c.loadRepairs, LoadRepair{File: path, Field: key, SwitchedOff: key, Detail: detail})
+			}
+			c.Billing = kept
+		} else {
+			const key = "billing.provider"
+			detail := "refused at load: " + err.Error() + "; billing through a billing system is off"
+			warn(key, detail)
+			c.loadRepairs = append(c.loadRepairs, LoadRepair{File: path, Field: key, SwitchedOff: "billing", Detail: detail})
+			c.Billing.Provider, c.Billing.Providers = "", nil
+		}
 		c.Billing.Stripe.SecretKey, c.Billing.Stripe.WebhookSecret = "", ""
+		c.Billing.PayPal.ClientID, c.Billing.PayPal.ClientSecret = "", ""
 	}
 	b := &c.Billing
 	if math.IsNaN(b.USDRate) || math.IsInf(b.USDRate, 0) || b.USDRate < 0 || b.USDRate > BillingUSDRateUpper {
@@ -426,9 +735,54 @@ func (c *Config) clampBilling(path string, warn func(field, msg string)) {
 	}
 }
 
+// dropFailingBillingProviders returns b billing through only the billing
+// systems whose sections pass on their own, and why each other one fails —
+// a credential written into its section among it.
+func dropFailingBillingProviders(b BillingConfig) (BillingConfig, map[string]error) {
+	dropped := map[string]error{}
+	var kept []string
+	for _, name := range b.ProviderNames() {
+		alone := b
+		alone.Provider, alone.Providers = name, nil
+		if name != BillingStripe {
+			alone.Stripe = StripeBillingConfig{}
+		}
+		if name != BillingPayPal {
+			alone.PayPal = PayPalBillingConfig{}
+		}
+		if err := validateBillingProvider(alone); err != nil {
+			dropped[name] = err
+			continue
+		}
+		kept = append(kept, name)
+	}
+	out := b
+	out.Provider, out.Providers = "", nil
+	if len(kept) > 0 {
+		out.Provider = kept[0]
+		for _, name := range kept {
+			if name == b.ProviderName() {
+				out.Provider = name
+			}
+		}
+		if len(kept) > 1 {
+			out.Providers = kept
+		}
+	}
+	for name := range dropped {
+		switch name {
+		case BillingStripe:
+			out.Stripe.SecretKey, out.Stripe.WebhookSecret = "", ""
+		case BillingPayPal:
+			out.PayPal.ClientID, out.PayPal.ClientSecret = "", ""
+		}
+	}
+	return out, dropped
+}
+
 // SaveUIInstanceBilling writes the provider half of billing — provider,
-// pass_through, the reporting settings and the whole stripe block — into an
-// overlay file, leaving every other key in it untouched (currency and usd_rate
+// providers, pass_through, the reporting settings and the whole stripe and
+// paypal blocks — into an overlay file, leaving every other key in it untouched (currency and usd_rate
 // among them). Every key is written, at its zero value too: the overlay is
 // merged over config.yaml key by key, so a key left out would let
 // config.yaml's value show through a save that cleared it. No credential is
@@ -465,12 +819,35 @@ func SaveUIInstanceBilling(path string, b BillingConfig) error {
 	set(block, "prices", extra)
 	set(block, "portal_configuration", yamlScalar("!!str", st.PortalConfiguration))
 	set(block, "webhook_tolerance_seconds", yamlScalar("!!int", strconv.Itoa(st.WebhookToleranceSeconds)))
+	pp := b.PayPal
+	ppBlock := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for _, kv := range []struct{ k, v string }{{"environment", pp.Environment}, {"api_base", pp.APIBase},
+		{"client_id_ref", pp.ClientIDRef}, {"client_secret_ref", pp.ClientSecretRef}, {"webhook_id", pp.WebhookID},
+		{"webhook_verification", pp.WebhookVerification}, {"payment_term", pp.PaymentTerm},
+		{"invoice_prefix", pp.InvoicePrefix}, {"plan_id", pp.PlanID}, {"brand_name", pp.BrandName}, {"note", pp.Note}} {
+		set(ppBlock, kv.k, yamlScalar("!!str", kv.v))
+	}
+	set(ppBlock, "invoice_delay_hours", yamlScalar("!!int", strconv.Itoa(pp.InvoiceDelayHours)))
+	set(ppBlock, "suspend_after_days", yamlScalar("!!int", strconv.Itoa(pp.SuspendAfterDays)))
+	kinds := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+	for _, k := range pp.InvoiceKinds {
+		kinds.Content = append(kinds.Content, yamlScalar("!!str", k))
+	}
+	set(ppBlock, "invoice_kinds", kinds)
+	providers := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle}
+	for _, p := range b.Providers {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			providers.Content = append(providers.Content, yamlScalar("!!str", p))
+		}
+	}
 	return saveUIInstanceKeys(path, []string{"billing"}, []overlayKey{
-		{"provider", yamlScalar("!!str", b.ProviderName())},
+		{"provider", yamlScalar("!!str", strings.ToLower(strings.TrimSpace(b.Provider)))},
+		{"providers", providers},
 		{"pass_through", yamlScalar("!!bool", strconv.FormatBool(b.PassThroughOn()))},
 		{"report_interval_minutes", yamlScalar("!!int", strconv.Itoa(b.ReportIntervalMinutes))},
 		{"usage_lookback_hours", yamlScalar("!!int", strconv.Itoa(b.UsageLookbackHours))},
 		{"webhook_rate_per_minute", yamlScalar("!!int", strconv.Itoa(b.WebhookRatePerMinute))},
 		{"stripe", block},
+		{"paypal", ppBlock},
 	})
 }

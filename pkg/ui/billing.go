@@ -16,10 +16,13 @@ package ui
 // budget watch, nudged, holds or releases the customer's runs.
 //
 // The configuration is read on every pass, overlay included, as every
-// hub-scope setting is. The provider is kept while billing.stripe is
-// unchanged, so the credentials it opened from the secret store — a hub
-// credential each (secretbroker.HubCredential), never handed to an executor —
-// are not opened on every request.
+// hub-scope setting is. A hub may bill through several billing systems at
+// once (Task 20529) — Stripe's meters, PayPal's invoices — each customer
+// through the one it is linked to: a pass runs one engine per provider. Each
+// provider is kept while its section is unchanged, so the credentials it
+// opened from the secret store — a hub credential each
+// (secretbroker.HubCredential), never handed to an executor — are not opened
+// on every request.
 
 import (
 	"context"
@@ -27,11 +30,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/billing"
+	"github.com/blechschmidt/cloop/pkg/billing/paypal"
 	"github.com/blechschmidt/cloop/pkg/billing/stripe"
 	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/hubmetrics"
@@ -55,12 +60,18 @@ const (
 // billingState is a member's billing machinery.
 type billingState struct {
 	mu sync.Mutex
-	// fingerprint is the billing configuration provider was made for.
-	fingerprint string
-	provider    billing.Provider
+	// providers are the providers made, by name, each with the billing
+	// configuration it was made for.
+	providers map[string]billingProviderEntry
 	// limiter bounds the webhook; limiterRate is the rate it was made for.
 	limiter     *provision.RateLimiter
 	limiterRate int
+	// verifier bounds the deliveries that may cost a request to the
+	// billing system to verify, per address, and verifierAll all of them
+	// together; verifierRate is the rate they were made for.
+	verifier     *provision.RateLimiter
+	verifierAll  *provision.RateLimiter
+	verifierRate int
 	// refusals bounds the audit rows refused notifications write.
 	refusals refusalLog
 	// warned is the last configuration problem logged, so it is said once.
@@ -72,28 +83,37 @@ type billingState struct {
 	nudgeOnce sync.Once
 	nudge     chan struct{}
 
-	// providerFor, when set, makes the provider instead of billing's
+	// providerFor, when set, makes the provider name instead of billing's
 	// configuration — a fake billing system's, in tests. Set before the hub
 	// serves.
-	providerFor func(cfg config.BillingConfig) (billing.Provider, error)
+	providerFor func(name string, cfg config.BillingConfig) (billing.Provider, error)
 	// now, when set, is the clock of the engine and the webhook, in tests.
 	now func() time.Time
 }
+
+type billingProviderEntry struct {
+	fingerprint string
+	provider    billing.Provider
+}
+
+// forgetProviders drops the providers made, so the next request makes them
+// from the configuration again. The caller holds mu.
+func (st *billingState) forgetProviders() { st.providers = nil }
 
 func (st *billingState) nudges() chan struct{} {
 	st.nudgeOnce.Do(func() { st.nudge = make(chan struct{}, 1) })
 	return st.nudge
 }
 
-// SetBillingProvider makes the hub bill through provider whenever billing
-// names a provider, instead of the one its configuration describes: for tests
-// driving the hub against a fake billing system. Call it before the hub
-// serves.
-func (s *Server) SetBillingProvider(f func(cfg config.BillingConfig) (billing.Provider, error), now func() time.Time) {
+// SetBillingProvider makes the hub bill through the provider f makes for a
+// billing system its configuration names, instead of the one the
+// configuration describes: for tests driving the hub against fake billing
+// systems. Call it before the hub serves.
+func (s *Server) SetBillingProvider(f func(name string, cfg config.BillingConfig) (billing.Provider, error), now func() time.Time) {
 	s.billing.mu.Lock()
 	defer s.billing.mu.Unlock()
 	s.billing.providerFor, s.billing.now = f, now
-	s.billing.provider, s.billing.fingerprint = nil, ""
+	s.billing.forgetProviders()
 }
 
 // nudgeBilling asks the leader for a pass now.
@@ -129,16 +149,48 @@ func (s *Server) billingWarn(msg string) {
 // errBillingOff is returned when the hub bills through no billing system.
 var errBillingOff = errors.New("this hub bills through no billing system: Settings → Billing sets one up")
 
-// billingProviderFor returns the provider billing describes, made when
-// billing is not what it was made for.
-func (s *Server) billingProviderFor(b config.BillingConfig) (billing.Provider, error) {
+// errBillingProviderOff is returned for a billing system the hub does not
+// bill through (any more).
+var errBillingProviderOff = errors.New("this hub does not bill through that billing system")
+
+// billingProviderOff says name is not one the hub bills through.
+func billingProviderOff(name string) error {
+	return fmt.Errorf("%w: %s is not among billing.providers — Settings → Billing sets it up", errBillingProviderOff,
+		billingDisplayName(name))
+}
+
+// billingDisplayName is how messages name a billing system.
+func billingDisplayName(name string) string {
+	switch name {
+	case config.BillingStripe:
+		return "Stripe"
+	case config.BillingPayPal:
+		return "PayPal"
+	}
+	return name
+}
+
+// billingProviderFor returns the provider name that billing describes, made
+// when its section is not what it was made for.
+func (s *Server) billingProviderFor(b config.BillingConfig, name string) (billing.Provider, error) {
 	if !b.ProviderEnabled() {
 		return nil, errBillingOff
 	}
+	if !b.HasProvider(name) {
+		return nil, billingProviderOff(name)
+	}
+	var section any
+	switch name {
+	case config.BillingStripe:
+		section = b.Stripe
+	case config.BillingPayPal:
+		section = b.PayPal
+	}
 	raw, err := json.Marshal(struct {
 		P string
-		S config.StripeBillingConfig
-	}{b.ProviderName(), b.Stripe})
+		S any
+		C string
+	}{name, section, b.CurrencyCode()})
 	if err != nil {
 		return nil, err
 	}
@@ -147,19 +199,27 @@ func (s *Server) billingProviderFor(b config.BillingConfig) (billing.Provider, e
 	st := &s.billing
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.provider != nil && st.fingerprint == fp {
-		return st.provider, nil
+	if e, ok := st.providers[name]; ok && e.fingerprint == fp {
+		return e.provider, nil
 	}
 	var p billing.Provider
-	if st.providerFor != nil {
-		p, err = st.providerFor(b)
-	} else {
+	switch {
+	case st.providerFor != nil:
+		p, err = st.providerFor(name, b)
+	case name == config.BillingStripe:
 		p, err = s.stripeProvider(b, st.now)
+	case name == config.BillingPayPal:
+		p, err = s.paypalProvider(b, st.now)
+	default:
+		err = billingProviderOff(name)
 	}
 	if err != nil {
 		return nil, err
 	}
-	st.provider, st.fingerprint = p, fp
+	if st.providers == nil {
+		st.providers = map[string]billingProviderEntry{}
+	}
+	st.providers[name] = billingProviderEntry{fingerprint: fp, provider: p}
 	return p, nil
 }
 
@@ -185,17 +245,38 @@ func (s *Server) stripeProvider(b config.BillingConfig, now func() time.Time) (b
 	return stripe.New(cfg)
 }
 
-// billingSettings is the engine's settings as cfg states them.
-func (s *Server) billingSettings(cfg *config.Config) billing.Settings {
+// paypalProvider is the PayPal provider billing.paypal describes, its
+// credentials opened from the hub's secret store when first needed.
+func (s *Server) paypalProvider(b config.BillingConfig, now func() time.Time) (billing.Provider, error) {
+	pc := b.PayPal
+	idRef, secretRef := strings.TrimSpace(pc.ClientIDRef), strings.TrimSpace(pc.ClientSecretRef)
+	return paypal.New(paypal.Config{
+		ClientID:     func() ([]byte, error) { return s.hubCredential(idRef) },
+		ClientSecret: func() ([]byte, error) { return s.hubCredential(secretRef) },
+		WebhookID:    pc.WebhookID, APIBase: pc.APIBase, Sandbox: pc.Sandbox(), Verification: pc.WebhookVerification,
+		PaymentTerm: pc.PaymentTerm, SuspendAfter: pc.EffectiveSuspendAfter(), PlanID: pc.PlanID,
+		BrandName: pc.BrandName, Note: pc.Note, Now: now,
+	})
+}
+
+// billingSettings is the settings of provider name's engine as cfg states
+// them.
+func (s *Server) billingSettings(cfg *config.Config, name string) billing.Settings {
 	b := cfg.Billing
 	set := billing.Settings{
 		PassThrough: b.PassThroughOn(), CloudProvider: cfg.CloudCost.ProviderName(),
 		Currency: b.CurrencyCode(), RateFromUSD: b.RateFromUSD(), UsageLookback: b.EffectiveUsageLookback(),
 		Holder: leaseHolderIDOrProcess(),
 	}
-	for _, m := range b.Stripe.Meters {
-		set.Meters = append(set.Meters, billing.Meter{Kind: strings.TrimSpace(m.Kind),
-			Name: strings.TrimSpace(m.EventName), DivideBy: m.DivideBy})
+	switch name {
+	case config.BillingStripe:
+		for _, m := range b.Stripe.Meters {
+			set.Meters = append(set.Meters, billing.Meter{Kind: strings.TrimSpace(m.Kind),
+				Name: strings.TrimSpace(m.EventName), DivideBy: m.DivideBy})
+		}
+	case config.BillingPayPal:
+		set.Invoice = billing.InvoiceSettings{Kinds: b.PayPal.InvoiceKinds, Delay: b.PayPal.EffectiveInvoiceDelay(),
+			Prefix: b.PayPal.InvoicePrefix}
 	}
 	s.billing.mu.Lock()
 	set.Now = s.billing.now
@@ -203,9 +284,10 @@ func (s *Server) billingSettings(cfg *config.Config) billing.Settings {
 	return set
 }
 
-// billingEngine returns the engine over db the hub's configuration
-// describes, and the configuration.
-func (s *Server) billingEngine(db *statedb.DB) (*billing.Engine, *config.Config, error) {
+// billingEngineFor returns the engine over db of the billing system name —
+// the default one for "" — as the hub's configuration describes it, and the
+// configuration.
+func (s *Server) billingEngineFor(db *statedb.DB, name string) (*billing.Engine, *config.Config, error) {
 	cfg, err := s.loadHubConfig()
 	if err != nil {
 		return nil, nil, err
@@ -213,12 +295,28 @@ func (s *Server) billingEngine(db *statedb.DB) (*billing.Engine, *config.Config,
 	if cfg == nil || !cfg.Billing.ProviderEnabled() {
 		return nil, cfg, errBillingOff
 	}
-	p, err := s.billingProviderFor(cfg.Billing)
+	if name = strings.ToLower(strings.TrimSpace(name)); name == "" {
+		name = cfg.Billing.ProviderName()
+	}
+	p, err := s.billingProviderFor(cfg.Billing, name)
 	if err != nil {
 		return nil, cfg, err
 	}
-	e, err := billing.NewEngine(db, p, s.billingSettings(cfg))
+	e, err := billing.NewEngine(db, p, s.billingSettings(cfg, name))
 	return e, cfg, err
+}
+
+// billingEngineOf returns the engine of the billing system customerID's
+// account is at: its provider, which may not be the hub's default.
+func (s *Server) billingEngineOf(db *statedb.DB, customerID string) (*billing.Engine, *config.Config, error) {
+	a, found, err := db.GetBillingAccount(customerID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !found {
+		return s.billingEngineFor(db, "")
+	}
+	return s.billingEngineFor(db, a.Provider)
 }
 
 // watchBilling is the leader's billing duty, until ctx ends.
@@ -278,34 +376,80 @@ func (s *Server) billingPass(ctx context.Context, forced bool) {
 	}
 }
 
+// billingPassOnce runs a pass of every billing system the hub bills through,
+// one after another, and returns what they did together: the error is the
+// first one's, the others still run.
 func (s *Server) billingPassOnce(ctx context.Context) (billing.PassResult, error) {
+	cfg, err := s.loadHubConfig()
+	if err != nil {
+		return billing.PassResult{}, err
+	}
+	if cfg == nil || !cfg.Billing.ProviderEnabled() {
+		return billing.PassResult{}, errBillingOff
+	}
 	db, err := openUsageDB()
 	if err != nil {
 		return billing.PassResult{}, err
 	}
 	defer func() { _ = db.Close() }()
-	e, _, err := s.billingEngine(db)
-	if err != nil {
-		return billing.PassResult{}, err
-	}
-	pctx, cancel := context.WithTimeout(ctx, billingPassTimeout)
-	defer cancel()
-	res, err := e.Pass(pctx)
-	if res.Sent+res.Retried+res.Unconfirmed > 0 || len(res.Problems) > 0 || err != nil {
-		fields := map[string]interface{}{"provider": e.Provider().Name(), "planned": res.Planned, "sent": res.Sent,
-			"retried": res.Retried, "unconfirmed": res.Unconfirmed}
-		if len(res.Problems) > 0 {
-			fields["problems"] = strings.Join(res.Problems, "; ")
-		}
+	var total billing.PassResult
+	var firstErr error
+	var pruner *billing.Engine
+	for _, name := range cfg.Billing.ProviderNames() {
+		e, _, err := s.billingEngineFor(db, name)
 		if err != nil {
-			fields["error"] = err.Error()
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", name, err)
+			}
+			continue
 		}
-		if res.Retried+res.Unconfirmed > 0 || len(res.Problems) > 0 || err != nil {
-			s.log().Warn("billing", 0, "a billing pass did not send everything it planned", fields)
-		} else {
-			s.log().Info("billing", 0, "reported to the billing system", fields)
+		if pruner == nil {
+			pruner = e
+		}
+		// Each billing system its own time: one with a backlog, or that
+		// does not answer, does not leave the next none.
+		pctx, cancel := context.WithTimeout(ctx, billingPassTimeout)
+		res, err := e.Pass(pctx)
+		cancel()
+		s.logBillingPass(e.Provider().Name(), res, err)
+		total.Planned += res.Planned
+		total.Sent += res.Sent
+		total.Retried += res.Retried
+		total.Unconfirmed += res.Unconfirmed
+		total.Problems = append(total.Problems, res.Problems...)
+		if err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
+	if pruner != nil {
+		s.pruneBilling(pruner)
+	}
+	return total, firstErr
+}
+
+// logBillingPass logs what a provider's pass did, when it did anything.
+func (s *Server) logBillingPass(provider string, res billing.PassResult, err error) {
+	if res.Sent+res.Retried+res.Unconfirmed == 0 && len(res.Problems) == 0 && err == nil {
+		return
+	}
+	fields := map[string]interface{}{"provider": provider, "planned": res.Planned, "sent": res.Sent,
+		"retried": res.Retried, "unconfirmed": res.Unconfirmed}
+	if len(res.Problems) > 0 {
+		fields["problems"] = strings.Join(res.Problems, "; ")
+	}
+	if err != nil {
+		fields["error"] = err.Error()
+	}
+	if res.Retried+res.Unconfirmed > 0 || len(res.Problems) > 0 || err != nil {
+		s.log().Warn("billing", 0, "a billing pass did not send everything it planned", fields)
+	} else {
+		s.log().Info("billing", 0, "reported to the billing system", fields)
+	}
+}
+
+// pruneBilling prunes the journal and the notification IDs, at most once a
+// day: every provider's alike, so one engine does it.
+func (s *Server) pruneBilling(e *billing.Engine) {
 	st := &s.billing
 	now := s.billingNow()
 	st.mu.Lock()
@@ -321,7 +465,6 @@ func (s *Server) billingPassOnce(ctx context.Context) (billing.PassResult, error
 			s.log().Info("billing", 0, "pruned the billing journal", map[string]interface{}{"rows": j, "events": ev})
 		}
 	}
-	return res, err
 }
 
 // collectBilling publishes the billing journal's rows by state and the age of
@@ -340,20 +483,21 @@ func collectBilling(sc *metricsScrape) {
 	if db == nil {
 		return
 	}
-	provider := cfg.Billing.ProviderName()
-	sum, err := db.SummarizeBillingSync(provider, "")
-	if err != nil {
-		return
-	}
-	for _, state := range statedb.BillingSyncStates() {
-		hubmetrics.BillingJournalRows.Set(float64(sum.Counts[state]), provider, state)
-	}
-	age := 0.0
-	if !sum.OldestPendingCreated.IsZero() {
-		age = time.Since(sum.OldestPendingCreated).Seconds()
-		if age < 0 {
-			age = 0
+	for _, provider := range cfg.Billing.ProviderNames() {
+		sum, err := db.SummarizeBillingSync(provider, "")
+		if err != nil {
+			return
 		}
+		for _, state := range statedb.BillingSyncStates() {
+			hubmetrics.BillingJournalRows.Set(float64(sum.Counts[state]), provider, state)
+		}
+		age := 0.0
+		if !sum.OldestPendingCreated.IsZero() {
+			age = time.Since(sum.OldestPendingCreated).Seconds()
+			if age < 0 {
+				age = 0
+			}
+		}
+		hubmetrics.BillingOldestPending.Set(age, provider)
 	}
-	hubmetrics.BillingOldestPending.Set(age, provider)
 }

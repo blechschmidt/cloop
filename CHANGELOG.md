@@ -403,6 +403,55 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **Billing through PayPal: an invoice per customer and month, and a hub
+  administrator chooses the billing system per customer.** A hub could bill
+  only through Stripe's meters. PayPal bills by invoice, so with `paypal` in
+  `billing.providers` the cluster leader makes one invoice per linked customer
+  and calendar month, a day after the month ends (`invoice_delay_hours`), and
+  PayPal sends it to the customer's billing contact: a line for model usage,
+  executor runtime, storage and egress at the usage ledger's own prices, and
+  for the Azure cost passed through at cost, each pool's markup on a line of
+  its own. Usage the ledger records for a day after its month was invoiced, and
+  a cloud day finalised later, are lines of the next invoice that say so; a day
+  Azure revised down is a credit taken off its total. What each invoice billed
+  is kept per kind and day (migration 0113, additive), so nothing is billed
+  twice, even by two hub processes planning at once. A month left without an
+  invoice, for want of a billing contact or because only a credit was due, is
+  billed by the next invoice however long that takes, and a kind of usage
+  turned on later is billed from then, not back to when it was off. Unlinking a
+  PayPal customer, or linking it to Stripe, first sends a closing invoice for
+  what no invoice billed yet, and an invoice still to send is sent after an
+  unlink. Every invoice has a number derived from its journal row, which PayPal
+  refuses a second invoice under, and is looked up by it before one is made:
+  a lost answer, a restart, or a leader that dies between making the draft and
+  sending it ends in one invoice, sent once; every POST also carries a
+  `PayPal-Request-Id`. The provider signs in with the REST app's client
+  credentials and keeps the token until shortly before it expires, fetching a
+  new one at once when PayPal refuses it early. PayPal's notifications arrive
+  at `POST /api/billing/paypal/webhook`, which needs no session: a delivery is
+  checked for what costs nothing first (its signature headers, a transmission
+  time no older than four days, a certificate on PayPal's own host), then
+  verified by PayPal's verify-webhook-signature API or, with
+  `webhook_verification: local`, against PayPal's certificate and the body's
+  CRC32; it is taken once by its event ID, held to 1 MiB, and what verifies is
+  rate-limited, as are, per address and in all, the deliveries that ask
+  PayPal to verify them. `INVOICING.INVOICE.PAID`,
+  `CANCELLED`, `REFUNDED` and `UPDATED` and `BILLING.SUBSCRIPTION.*` make the
+  hub read the account back: an invoice unpaid past its due date holds the
+  customer's new runs, one unpaid for `suspend_after_days` (30) suspends them,
+  and paying or cancelling it releases them. With a `plan_id`, a customer
+  subscribes to a fixed base plan on PayPal's page (`POST
+  /api/customers/{id}/billing/checkout`) and the subscription counts too. The
+  client ID and secret go into the hub's secret store through `PUT
+  /api/billing/paypal` (hub administrators, recent sign-in), never into a file,
+  and `pkg/redact` recognises PayPal's access tokens. `billing.provider` is now
+  the default of `billing.providers`; `POST /api/customers/{id}/billing/account`
+  takes a `provider`, and a customer linked to a billing system the hub no
+  longer bills through can still be unlinked and is named by `cloop hub doctor`
+  (`billing.accounts`, `billing.paypal.*`). Audit action `billing.invoice.send`
+  records each invoice; metrics gain the `invoice` kind and the `paypal`
+  processor (Task 20529).
+
 - **Billing through Stripe: usage on meters, cloud cost on invoices, account
   standing from a signed webhook.** The hub knew what each customer used and
   could hold a customer whose billing was past due, but nothing reached an

@@ -747,6 +747,20 @@ var specs = []spec{
 		before:   isWordByte,
 	},
 	{
+		name:  "paypal-access-token",
+		label: "PayPal access token",
+		recognises: "`A21AA` followed by 40 or more letters, digits, `_` and `-`: the bearer token PayPal's OAuth " +
+			"token endpoint issues a REST app (about 97 characters). Not when `A21AA` ends a longer word. PayPal's " +
+			"client secrets have no shape of their own; the hub never writes one where a scrubber would need to " +
+			"find it.",
+		pattern:  `(?P<kind>A21AA)[0-9A-Za-z_\-]{40,}`,
+		keywords: []string{"A21AA"},
+		before:   isWordByte,
+		// Rejected only by its boundary: a candidate starting inside a
+		// rejected one follows one of its word bytes.
+		skipRejected: true,
+	},
+	{
 		name:  "aws-access-key-id",
 		label: "AWS access key ID",
 		recognises: "`AKIA`, `ASIA`, `ABIA` or `ACCA` followed by exactly 16 capitals and digits, " +

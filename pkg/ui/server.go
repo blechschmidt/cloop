@@ -2284,15 +2284,17 @@ func servedBeforeAuth(r *http.Request) bool {
 		isBillingWebhook(r)
 }
 
-// The billing webhook (Task 20528, isBillingWebhook) is the second kind:
+// The billing webhooks (Task 20528, isBillingWebhook) are the second kind:
 // Stripe presents a signature over the delivery's body, made with the
 // endpoint's signing secret, which billing_api.go checks within a tolerance
 // of the hub's clock before acting on anything — and takes each event once by
-// its ID. Stripe holds no session and no token of the hub's, and must not: a
-// dashboard credential that opened the webhook would let any leaked one
-// suspend or release a customer's runs. POST only; the endpoint answers 404
-// on a hub that bills through no billing system, and has a rate limit of its
-// own besides the per-address one.
+// its ID. PayPal (Task 20529) presents an RSA signature over the delivery's
+// transmission, the hub's webhook ID and the body's CRC32, verified by its API
+// or against its certificate. Neither holds a session or a token of the hub's,
+// and must not: a dashboard credential that opened a webhook would let any
+// leaked one suspend or release a customer's runs. POST only; each endpoint
+// answers 404 on a hub that does not bill through its billing system, and has
+// a rate limit of its own besides the per-address one.
 
 // The invitation page (Task 20523, isInvitePage) is the first kind: a static
 // document compiled into the binary, identical on every hub, carrying no

@@ -4,6 +4,7 @@ package billing
 
 import (
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -45,6 +46,26 @@ func PassThroughSubject(cloud, pool, currency, kind string) string {
 func PassThroughKey(provider, customerID, subject string, day time.Time, rev int) string {
 	return strings.Join([]string{statedb.BillingSyncPassThrough, keyPart(provider), keyPart(customerID), subject,
 		strconv.FormatInt(day.UTC().Unix(), 10), strconv.Itoa(rev)}, "/")
+}
+
+// InvoiceKey is the journal key of revision rev of customerID's invoice at
+// provider for the billing period starting at start.
+func InvoiceKey(provider, customerID string, start time.Time, rev int) string {
+	return strings.Join([]string{statedb.BillingSyncInvoice, keyPart(provider), keyPart(customerID),
+		strconv.FormatInt(start.UTC().Unix(), 10), strconv.Itoa(rev)}, "/")
+}
+
+// invoiceNumberEncoding is Crockford's base 32: capitals and digits with
+// nothing a person misreads (no I, L, O or U).
+var invoiceNumberEncoding = base32.NewEncoding("0123456789ABCDEFGHJKMNPQRSTVWXYZ").WithPadding(base32.NoPadding)
+
+// InvoiceNumber is the number of the invoice the journal row key makes: the
+// prefix, the period's year and month, and ten characters derived from key
+// alone — so every hub process sending the row names the same invoice, and
+// no two rows one. At most 24 characters, within the 25 PayPal takes.
+func InvoiceNumber(prefix, key string, period time.Time) string {
+	sum := sha256.Sum256([]byte("cloop-invoice\x00" + key))
+	return prefix + "-" + period.UTC().Format("0601") + "-" + invoiceNumberEncoding.EncodeToString(sum[:8])[:10]
 }
 
 // IdempotencyKey is the key a journal row is sent under: derived from the row's
@@ -90,4 +111,13 @@ func DecodePassThrough(request string) (PassThroughItem, error) {
 		return PassThroughItem{}, fmt.Errorf("billing: read a pass-through request: %w", err)
 	}
 	return it, nil
+}
+
+// DecodeInvoice reads the request of an invoice row.
+func DecodeInvoice(request string) (InvoiceSpec, error) {
+	var s InvoiceSpec
+	if err := json.Unmarshal([]byte(request), &s); err != nil {
+		return InvoiceSpec{}, fmt.Errorf("billing: read an invoice request: %w", err)
+	}
+	return s, nil
 }

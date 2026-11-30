@@ -84,6 +84,11 @@ var crossSiteWritable = map[string]string{
 	// which no page can compute, and its body is still read as JSON only
 	// (jsonbody.Read).
 	billingWebhookPath: "Stripe's signed notifications: the Stripe-Signature HMAC authenticates each delivery",
+	// PayPal's notifications (Task 20529), on the same terms: every delivery
+	// must carry PayPal's SHA256withRSA signature over its transmission, the
+	// hub's webhook ID and the body's CRC32, which PayPal's API or PayPal's
+	// certificate verifies and no page can make.
+	payPalWebhookPath: "PayPal's signed notifications: PayPal's RSA signature over the delivery authenticates it",
 }
 
 // forwardedTrusted reports whether r's X-Forwarded-* headers are believed: it
