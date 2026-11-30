@@ -19,8 +19,8 @@
 //   - The billing system notifies the hub of what happens to an account
 //     (Provider.HandleWebhook); the hub reads the account's standing back
 //     (Provider.AccountStatus) and moves the customer's billing status for cost
-//     control with it: past due holds new runs, unpaid and canceled suspend
-//     them, active and trialing release them.
+//     control with it: past due, and unpaid or canceled (suspended), hold the
+//     customer's runs, and active and trialing release them.
 //   - People pay on pages the billing system hosts (HostedPages), so card data
 //     never reaches the hub.
 //
@@ -115,9 +115,10 @@ const (
 
 // CostControl returns the customer's billing status for cost control that an
 // account in standing s means: active for active and trialing, past_due for
-// past_due (new runs are held), suspended for unpaid and canceled (runs are
-// held, and runs that are going stop at their next task boundary). "" for no
-// status, which changes nothing.
+// past_due, suspended for unpaid and canceled. past_due and suspended hold the
+// customer alike (pkg/quota.DecideCustomerHold): its new runs are refused, and
+// runs that are going stop at their next task boundary. "" for no status,
+// which changes nothing.
 func (s Status) CostControl() string {
 	switch s {
 	case StatusActive, StatusTrialing:

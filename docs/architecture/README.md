@@ -573,7 +573,13 @@ system that bills by invoice, makes one invoice per customer and month; a hub
 administrator chooses the billing system per customer. The billing system's
 signed notifications move the customer's billing status, and with it the
 hold. Payment details are taken on the billing system's own pages, never by
-the hub.
+the hub. [Running a hub for your customers](../guides/service-provider.md)
+puts these pieces together in the order a provider sets them up, and the
+security model says how the customer boundary carries through to nodes and
+bills ([customer isolation, end to end](../security/model.md#customer-isolation-end-to-end)),
+which cost data the hub trusts ([cost data](../security/model.md#cost-data-what-the-hub-trusts))
+and how the billing systems' notifications are checked
+([billing webhooks](../security/model.md#billing-webhooks)).
 
 **Joining and leaving.** A person gets an account by signing in or through SCIM
 provisioning (`pkg/scim`, `pkg/provision`). They ask for access with grant

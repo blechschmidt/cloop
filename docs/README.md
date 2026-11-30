@@ -233,6 +233,12 @@ Seven pages, best read in order. They are also listed on the
   keeping enrolled machines on the same build as the hub, signed by CI and
   upgraded from the Executors panel. Covers `edge.yml`, opting a machine in,
   rolling back, and what the channel does not promise.
+- **[Running a hub for your customers](guides/service-provider.md)**: the
+  whole setup for a service provider, in order. Customers, their people and
+  teams; the Azure identities and roles for the executor controller and the
+  hub; an executor pool and AKS nodes per customer; the tags that let Azure's
+  bill be split; Stripe and PayPal; budgets; and how to read what each
+  customer is invoiced.
 - **[Usage and billing data](guides/usage-ledger.md)**: what the hub records
   about each customer's usage (model spend, executor time, pool storage and
   egress), `cloop usage report`, setting prices, how long the records are kept,

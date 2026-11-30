@@ -403,6 +403,32 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **A guide to running a hub for customers, and an end-to-end proof of it.**
+  `docs/guides/service-provider.md` walks a service provider through the whole
+  setup in order: single sign-on, customers with their people and teams, the
+  two Azure identities and the one role each needs, an executor pool and AKS
+  nodes per customer, the tags that let Azure's bill be split, passing that
+  bill through, Stripe and PayPal, budgets, and how to read each line of a
+  customer's invoice. The security model gains sections on how the customer
+  boundary carries through to nodes and bills, which cost data the hub trusts,
+  and how billing notifications are checked; the threat model a section on
+  customers, cost data and billing. `tests/serviceprovider`
+  (`make test-serviceprovider`, and CI's `service-provider` job) runs a hub
+  with two customers, each with a team and a pool, against the executor
+  controller in a k3s cluster, a stand-in for Azure that brings each node the
+  controller asks for up as a real Kubernetes node, and stand-ins for Cost
+  Management, Retail Prices, Stripe and PayPal reached only over TLS on a
+  private address. It proves that each customer's runs land only on its own
+  tainted nodes, that node-hour estimates are replaced one for one by the
+  billed figures, that usage and cloud cost reach Stripe and PayPal exactly
+  once when the hub is killed mid-send, that a hard budget holds one customer
+  while the other's run goes on, that a past-due account holds its customer
+  until it pays, and that forged and stale notifications are refused and a
+  repeated one is acted on once. Requirements R-45 to R-49 hold these
+  guarantees in `.cloop/requirements.yaml`. The suite's hub runs its billing
+  ahead of the wall clock through `ui.SetBillingClock` and its cost syncs
+  through `cloudcost.SetClock`, which cloop itself never calls (Task 20531).
+
 - **A Billing tab: what each customer spends, for the hub's administrators
   and for each customer's own.** Spend, budgets, billing accounts and the
   cloud's bill for dedicated nodes were only in the CLI, the API and the

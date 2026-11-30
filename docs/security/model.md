@@ -4681,47 +4681,177 @@ Every write and every hold is on the audit trail
 ([`customer.*`](../reference/audit-events.md#customer)).
 
 With a billing system set up (`pkg/billing`), its word on an account also
-moves the billing status. Stripe's notifications reach the hub at a public
-webhook that holds no session: each delivery must carry a `Stripe-Signature`
-made with the endpoint's signing secret within the tolerance of the hub's
-clock, and is acted on once by its event ID; what does not authenticate is
-refused before it can spend the webhook's rate. The hub never takes a status
-from a notification: it reads the account's subscriptions back from Stripe,
-so a forged or replayed event could not move one even with a signature. A
-status a hub administrator set by hand is only ever tightened that way, never
-loosened, so paying on Stripe's own pages cannot lift a hold the hub's
-administrators put on a customer. Stripe's secret key and signing secret live
-in the secret store, set by a hub administrator from a recent sign-in, and the
-customer's people pay on Stripe's pages: card data never reaches the hub
-([`billing.*`](../reference/audit-events.md#billing)).
+moves the billing status, through a webhook that authenticates every
+notification and believes none of them ([billing webhooks](#billing-webhooks)).
+A status a hub administrator set by hand is only ever tightened that way,
+never loosened, so paying on the billing system's own pages cannot lift a hold
+the hub's administrators put on a customer.
 
-PayPal's notifications reach the hub at a public webhook of their own on the
-same terms. A delivery must carry PayPal's SHA256withRSA signature over its
+### Customer isolation, end to end
+
+[Customers](#customers) says who reaches what on a hub with customers. This is
+how the same boundary carries through to where a customer's work runs, what
+it is billed and who learns of it, for a hub one provider runs for several
+customers ([guide](../guides/service-provider.md)).
+
+- **Dispatch.** A run of a customer's project is dispatched only to an
+  executor or executor pool that customer owns, or to one no customer owns
+  (`TestADispatchNeverCrossesTheCustomerBoundary`). The check is made against
+  the executor the dispatch resolved, in the dispatch path every start takes,
+  failover's too. A customer's pool is handed that customer's runs alone
+  (`TestACustomersPoolSeesOnlyThatCustomersRuns`).
+- **Nodes.** A pool's dedicated nodes are labelled and tainted with its
+  customer and pool. Its runners select and tolerate exactly those, and every
+  other runner keeps off every dedicated node whatever its template tolerates
+  (`TestADedicatedPoolsRunnerSelectsAndToleratesItsOwnNodesAlone`,
+  `TestEveryOtherRunnerKeepsOffEveryDedicatedNodeWhateverItTolerates`). The
+  customer is the hub's word, read over the pool's credential, never the
+  ExecutorPool object's (`TestTheHubsCustomerDecidesNotTheObjects`).
+- **Teams.** A customer's team is shared only with that customer's projects
+  (`TestACustomersTeamIsSharedWithItsOwnProjectsAlone`), and being on one never
+  takes a person of another customer across the boundary.
+- **Usage and cost.** Usage is recorded against the customer the hub's own
+  record gives the project, read when it dispatches the run, never against
+  anything the run reports
+  (`TestUsageLedgerMetersARelayedRunFromDispatchToSettlement`). A node is
+  recorded against the customer that owns its pool, and the cloud's bill for
+  its machine or scale set goes to that customer whatever the resource's tags
+  say ([cost data](#cost-data-what-the-hub-trusts)).
+- **Billing.** Each customer is billed through the account it is linked to,
+  under its own key in the billing journal, so a customer's usage reaches that
+  customer's Stripe customer or that customer's PayPal invoices and no other
+  (`TestEachCustomerIsBilledThroughItsOwnBillingSystem`); the end-to-end test
+  below checks the cloud cost the same way.
+- **Holds.** One customer's budget, credit or billing status holds that
+  customer's runs and nodes and nobody else's ([customer budgets](#customer-budgets-whether-a-customer-may-spend)).
+
+`tests/serviceprovider` checks this chain with real processes
+(`TestServiceProviderEndToEnd`): two customers on one hub, each with a pool
+whose AKS nodes a stand-in for Azure brings up as real Kubernetes nodes. A
+watcher records the node of every runner Pod either customer's runs get, and
+fails on any that is not one of that customer's own tainted nodes. Each
+customer's usage and cloud cost reach its own billing system's account and
+nothing of the other's. A hard budget holds one customer's runs and nodes
+while the other's run scales its pool up and keeps running.
+
+What remains is the cluster's: whoever administers the cluster decides the
+nodes' labels and taints, and system Pods that tolerate every taint run on
+dedicated nodes too
+([threat model](threat-model.md#cross-cutting-customers-cost-data-and-billing)).
+
+### Cost data: what the hub trusts
+
+A customer is billed from three sources the hub does not produce itself, and
+each is trusted only for what it can know.
+
+- **The executor controller's node reports.** The controller reports each
+  dedicated node's creation, readiness and deletion, its size, region and cloud
+  resource ID. The hub records the node against the customer that owns the
+  pool, read from its own row: a report cannot name a customer, move a time
+  another report recorded, or bring back a node a report said went
+  (`TestRecordPoolNodesKeepsTheHubsCustomerAndEachInstantOnce`,
+  `TestThePoolControllerReportsItsNodesAsThePoolsCustomers`). A controller
+  can leave a node out of its reports; the cloud's own bill then still
+  carries it, attributed by tags or as overhead.
+- **Azure's public price list.** Estimates are priced at the Retail Prices
+  API's pay-as-you-go Linux hour for the node's size and region
+  (`TestThePriceIsTheLinuxPayAsYouGoHour`). The answer is unauthenticated, so
+  a wrong price can only make an estimate wrong, and an estimate is replaced
+  by the billed figure when the day's figures arrive
+  (`TestEstimatesAreReplacedByTheFiguresThatMatchThem`).
+- **Cost Management's billed figures.** The hub signs in with an identity that
+  may only read cost (Cost Management Reader, by workload identity or a client
+  secret opened only to sign in: `TestTheClientSecretIsOpenedOnlyToSignIn`,
+  `TestWorkloadIdentityExchangesTheFederatedToken`) and takes the amounts as
+  Azure reports them. Whose they are, it decides from its own record first: a
+  node's machine or its AKS scale set goes to the pool's customer that day
+  whatever its tags say (`TestTheRecordOfTheNodesOutranksTheirTags`), the
+  scale set a node someone labelled by hand merely sits in is not taken as one
+  customer's (`TestASharedScaleSetIsNotOneCustomers`), and a pool moved to
+  another customer never bills the old one
+  (`TestAMovedStaticPoolNeverBillsTheOldCustomer`).
+  Any other resource is attributed by its `cloop-customer` and `cloop-pool`
+  tags only where they agree with the hub's record of the pool's customer that
+  day; everything else is the provider's overhead, reported and never spread
+  over customers (`TestUnattributableCostGoesToTheProviderNeverToACustomer`).
+
+So the trust boundary for cost data is who may write tags in the cost scope:
+someone who can tag a resource with a customer's ID alone can bill that
+customer for it. Keep tag writes to the provider's administrators and the
+controller's identity. Model spend is a run's own claim, reported from inside
+its sandbox, unless the model relay measured it
+([per-identity attribution](#who-spent-it-per-identity-attribution)).
+
+### Billing webhooks
+
+Stripe's and PayPal's notifications reach the hub at public webhooks that hold
+no session, `/api/billing/stripe/webhook` and `/api/billing/paypal/webhook`.
+Every delivery authenticates itself, and the hub acts on none of what it says.
+
+**Stripe.** A delivery must carry a `Stripe-Signature` made with the
+endpoint's signing secret over the body as received, timed within the
+tolerance of the hub's clock (300 seconds by default) in either direction
+(`TestSignatureVerification`, `TestHandleWebhookAuthenticatesAndReadsTheEvent`,
+`TestWebhookRefusesWhatStripeDidNotSign`, `TestStripeWebhookTakesSignedNotificationsOnly`).
+What does not authenticate is refused before it can spend the webhook's rate
+(`TestStripeWebhookIsRateLimitedAndOffWithoutBilling`), with a
+[`billing.webhook.refuse`](../reference/audit-events.md#billing) row, at most
+thirty a minute.
+
+**PayPal.** A delivery must carry PayPal's SHA256withRSA signature over its
 transmission ID and time, the hub's webhook ID and the body's CRC32. The hub
 refuses it before anything else for what costs nothing to check: missing or
 malformed signature headers, a transmission time more than four days old or
-ahead of the hub's clock, a certificate URL off PayPal's own host (so the hub
+more than 15 minutes ahead of the hub's clock, a certificate URL off PayPal's
+own host (so the hub
 never fetches what a caller names), a body that is no event. It then verifies
 the signature, by PayPal's verify-webhook-signature API or, with local
 verification, against PayPal's certificate, whose chain is checked against the
 system's roots and whose name against PayPal's; a certificate address that
-held none is not fetched again for an hour, and a redirect is not followed.
+held none is not fetched again for an hour, and a redirect is not followed
+(`TestWebhookVerifiedByPayPalsAPI`, `TestWebhookVerifiedLocally`,
+`TestLocalVerificationIsOverTheBodyAsSent`, `TestPayPalWebhookTakesVerifiedNotificationsOnly`).
 Verifying by the API costs a request to PayPal, so the deliveries that may ask
 are rate-limited on their own, per address at the webhook's rate and at four
-times it in all: a flood of plausible forgeries from many addresses can delay
-PayPal's own deliveries, which PayPal retries for three days and which the
-leader's read of every account every six hours makes up for, but it cannot
-move a customer's status. PayPal's signature covers the body only through its
-CRC32, which is no cryptographic digest: someone holding a genuine delivery
-could make another body with the same checksum, and within the four days it is
-taken for, a new event ID. Such an event can only make the hub read an
-account back from PayPal; it carries nothing the hub believes. A replay is refused by its event ID while the hub
-remembers it, and by its age after. As with Stripe, the hub never takes a
-status from a notification but reads the customer's invoices and subscription
-back from PayPal, matching them to the customer by the reference the hub puts
-on each, so an event naming another customer's invoice moves nothing. PayPal's
-client ID and secret live in the secret store, and a PayPal invoice is paid on
-PayPal's page.
+times it in all (`TestPayPalWebhookVerificationIsRateLimited`): a flood of
+plausible forgeries from many addresses can delay PayPal's own deliveries,
+which PayPal retries for three days and which the leader's read of every
+account every six hours makes up for, but it cannot move a customer's status.
+
+**Once, and believed in nothing.** A notification is taken once by its event
+ID; the same event again is answered as a replay without acting
+(`TestWebhookReplayIsNotActedOnTwice`). A replay after the hub has forgotten
+the event's ID is refused by its age: its signature's time is past the
+tolerance. Even a genuine notification is only a cue:
+the hub reads the customer's subscriptions back from Stripe, or its
+outstanding invoices and subscription back from PayPal, matched to the
+customer by the reference the hub puts on each, and applies a read only over
+an older one (`TestWebhookOutOfOrderEventsLeaveTheLatestStanding`,
+`TestPayPalsNotificationsMoveTheStanding`). So a forged, replayed or
+out-of-order notification cannot move a customer's billing status, and an
+event naming another customer's invoice moves nothing. A status change is on
+the trail as [`billing.status.change`](../reference/audit-events.md#billing).
+
+PayPal's signature covers the body only through its CRC32, which is no
+cryptographic digest: someone holding a genuine delivery could make another
+body with the same checksum, and within the four days it is taken for, a new
+event ID. Such an event can only make the hub read an account back from
+PayPal; it carries nothing the hub believes.
+
+The credentials live in the secret store, set by a hub administrator from a
+recent sign-in: Stripe's secret key and signing secret, PayPal's client ID and
+secret. A customer's people pay on the billing system's own pages, so card
+data never reaches the hub ([`billing.*`](../reference/audit-events.md#billing)).
+`tests/serviceprovider` checks both webhooks of a running hub
+(`TestServiceProviderEndToEnd`). While Stripe says the customer is past due,
+it sends the Stripe webhook notifications signed with another secret, signed
+over another body, signed eleven minutes too early or too late, and unsigned:
+each is refused with 401 and recorded, makes the hub read nothing from Stripe,
+and holds nobody. The genuine notification is applied, and the same delivery
+again is answered as a replay without a second read. At the PayPal webhook, a
+delivery changed after it was signed is refused once PayPal's verification
+API says so, one transmitted five days ago is refused without asking the API,
+and a genuine one delivered twice is acted on once.
 
 ### Who spent it: per-identity attribution
 

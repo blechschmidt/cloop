@@ -213,8 +213,8 @@ type PayPalBillingConfig struct {
 	InvoiceKinds []string `yaml:"invoice_kinds,omitempty"`
 
 	// SuspendAfterDays is how long an invoice may be unpaid past its due
-	// date before the customer's runs are suspended, 1 to 365; 0 is 30.
-	// Past due before that holds new runs.
+	// date before the customer counts as suspended rather than past due, 1
+	// to 365; 0 is 30. Either holds the customer's runs.
 	SuspendAfterDays int `yaml:"suspend_after_days,omitempty"`
 
 	// PlanID is a base plan (P-…) a customer subscribes to on PayPal's page;

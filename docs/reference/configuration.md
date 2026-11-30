@@ -2611,11 +2611,11 @@ figures were not final, are invoiced by neither.
 | --- | --- | --- | --- |
 | `environment` | `live` | `live`, `sandbox` | Which of PayPal's APIs, and whose signing certificate. |
 | `api_base` | the environment's | an https URL | PayPal's API, for a proxy in between. |
-| `client_id_ref`, `client_secret_ref` | | a secret's name, `name#KEY` | The shared env secret holding the REST app's client ID and secret. Required. Settings → Billing (`PUT /api/billing/paypal`) stores them. |
+| `client_id_ref`, `client_secret_ref` | | a secret's name, `name#KEY` | The shared env secret holding the REST app's client ID and secret. Required. `PUT /api/billing/paypal` stores them. |
 | `webhook_id` | | capitals and digits | The ID PayPal shows for the hub's webhook, `/api/billing/paypal/webhook`. Without it every notification is refused, and a paid invoice releases its customer only when the leader next reads the account, up to six hours later. |
 | `webhook_verification` | `api` | `api`, `local` | `api` asks PayPal's verify-webhook-signature API about each delivery; `local` checks it against PayPal's certificate, fetched from PayPal's host. |
 | `payment_term` | `NET_30` | `DUE_ON_RECEIPT`, `NET_10`, `NET_15`, `NET_30`, `NET_45`, `NET_60`, `NET_90` | When an invoice is due. |
-| `suspend_after_days` | `30` | `1`–`365` | How long an invoice may be unpaid past its due date before the customer's runs are suspended. Until then, past due holds its new runs. |
+| `suspend_after_days` | `30` | `1`–`365` | How long an invoice may be unpaid past its due date before the customer counts as suspended rather than past due. Either holds the customer: new runs are refused, and running ones stop at their next task boundary. |
 | `invoice_delay_hours` | `24` | `1`–`168` | How long after a month ends its invoice is made. |
 | `invoice_prefix` | `CLOOP` | up to 8 capitals and digits | The start of every invoice number. |
 | `invoice_kinds` | all four | `model_cost_usd`, `executor_seconds`, `storage_gb_hours`, `egress_bytes` | The kinds of usage invoiced. |

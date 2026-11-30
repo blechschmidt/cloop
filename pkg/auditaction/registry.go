@@ -3538,8 +3538,8 @@ var registry = []Entry{
 		Read:      authz.PermAuditRead,
 		Note: "`status` and `previous_status` are active, trialing, past_due, unpaid or canceled ('' for none). When " +
 			"the change moves the customer's billing status for cost control, a customer.billing.set row with " +
-			"`source` naming the billing system is committed with it: past_due holds new runs, unpaid and " +
-			"canceled suspend the customer's runs, active and trialing release them.",
+			"`source` naming the billing system is committed with it: past_due, and unpaid or canceled " +
+			"(suspended), hold the customer's runs, and active and trialing release them.",
 	},
 	{
 		Action:    ActionBillingUsageReport,

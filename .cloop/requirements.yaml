@@ -1004,3 +1004,158 @@ requirements:
       - name: the permission matrix, the invitation and the stream a removal closes, over HTTP
         command: go test ./pkg/ui -run '^(TestCustomerAdministrationPermissionMatrix|TestACustomersAdministratorKeepsItsPeopleButAddsNobodyByName|TestARemovalCannotReleaseAnybodyFromTheBoundary|TestACustomersAdministratorNeedsNoRoleMapping|TestATeamsOwnerIsReadFreshBeforeACustomerAdministratorChangesIt|TestACustomersTeamNamesHaveNoDotOfTheirOwn|TestAnInvitationIsAcceptedOnceByItsAddress|TestAnInvitationCannotEndAHubAdministratorsStanding|TestADemotedAdministratorsInvitationsStopWorking|TestTheMembersCardOffersOnlyTheProjectsOwnCustomersTeams|TestRemovingACustomerMemberClosesTheirStreamAtOnce)$'
         timeout: 20m
+  - id: R-45
+    title: A customer's runs shall run only on that customer's executors and dedicated nodes, whose cloud cost is billed to that customer alone.
+    status: approved
+    priority: must
+    tags: [security, tenancy, customers, billing]
+    details: |-
+      A run of a customer's project is dispatched only to an executor or
+      executor pool that customer owns, or to one no customer owns. A pool's
+      runners select its dedicated nodes' cloop.io/customer and cloop.io/pool
+      labels and tolerate their taints, every other runner keeps off every
+      dedicated node whatever it tolerates, and the customer is the hub's word
+      from the pool's credential, never the ExecutorPool's. The hub records
+      each dedicated node against the customer that owns its pool, and the
+      cloud's bill for a node's machine or scale set goes to that customer
+      whatever its tags say; cost no customer is provably responsible for is
+      the provider's overhead. Proven end to end by tests/serviceprovider, where
+      two customers' runners land only on the nodes a fake Azure brought up
+      for their own pools. Promised in docs/security/model.md, "Customer
+      isolation, end to end".
+    tests:
+      - name: two customers' runs, nodes and bills, end to end (CLOOP_SERVICEPROVIDER_E2E=1)
+        command: go test ./tests/serviceprovider -run '^TestServiceProviderEndToEnd$' -count=1 -timeout 40m
+        timeout: 45m
+      - name: placement on dedicated nodes, and the customer the hub names
+        command: go test ./pkg/kubecontroller -run '^(TestADedicatedPoolsRunnerSelectsAndToleratesItsOwnNodesAlone|TestEveryOtherRunnerKeepsOffEveryDedicatedNodeWhateverItTolerates|TestATemplateMayNotNameTheControllersPlacementKeys|TestATemplateNamingAnotherPoolsNodesIsRefused|TestTheHubsCustomerDecidesNotTheObjects|TestAMintIsPlacedForTheHubsCustomerAndRefusedWhenThePoolMoved)$'
+      - name: a customer's pool sees that customer's runs alone, and nodes keep the hub's customer
+        command: go test ./pkg/executorpool ./pkg/statedb -run '^(TestACustomersPoolSeesOnlyThatCustomersRuns|TestAPoolWithLiveRunnersIsNotMovedToAnotherCustomerAndAMintForTheOldOneIsRefused|TestRecordPoolNodesKeepsTheHubsCustomerAndEachInstantOnce)$'
+      - name: whose cloud cost it is
+        command: go test ./pkg/cloudcost -run '^(TestTheRecordOfTheNodesOutranksTheirTags|TestUnattributableCostGoesToTheProviderNeverToACustomer|TestASharedScaleSetIsNotOneCustomers|TestAMovedStaticPoolNeverBillsTheOldCustomer)$'
+      - name: dispatch and node reports over HTTP
+        command: go test ./pkg/ui -run '^(TestADispatchNeverCrossesTheCustomerBoundary|TestThePoolControllerReportsItsNodesAsThePoolsCustomers)$'
+        timeout: 20m
+  - id: R-46
+    title: Every hour of a customer's usage and every final day of its cloud cost shall reach the customer's account at its billing system exactly once.
+    status: approved
+    priority: must
+    tags: [billing, correctness, customers]
+    details: |-
+      The usage ledger records each fact once under an id derived from it,
+      whichever hub process records it. The billing journal plans each report
+      under a key derived from the customer, the kind of usage or cloud cost,
+      the period and a revision, and sends it with an idempotency key and, for
+      a meter event, an identifier derived from that key. A report whose
+      sender died before it heard back is sent again under the same key, so
+      the billing system answers it from its memory instead of applying it
+      twice; one older than the billing system's memory is never sent blind,
+      but found at the billing system or settled by a person. A PayPal invoice
+      is found by its number before one is made. Late usage is reported as a
+      revision of its hour, never as the hour again. Proven end to end by
+      tests/serviceprovider, which kills the hub after Stripe applied a meter
+      event and after PayPal made an invoice. Promised in
+      docs/guides/usage-ledger.md and docs/guides/service-provider.md.
+    tests:
+      - name: usage and cloud cost reach Stripe and PayPal once across restarts (CLOOP_SERVICEPROVIDER_E2E=1)
+        command: go test ./tests/serviceprovider -run '^TestServiceProviderEndToEnd$' -count=1 -timeout 40m
+        timeout: 45m
+      - name: the billing engine reports once, retries idempotently and survives a leader's death
+        command: go test ./pkg/billing -run '^(TestUsageIsReportedOnceAndLateUsageAsARevision|TestRetriesAreIdempotent|TestLeaderFailoverDuringAReport|TestUnansweredUsageBecomesUnconfirmed|TestUnansweredInvoiceItemIsFoundAtStripe|TestALeaderDeadForADayIsNotResentBlind|TestAnInvoiceBillsTheMonthOnce|TestACrashBetweenCreateAndSendIsOneInvoice)$'
+      - name: a PayPal invoice is made once
+        command: go test ./pkg/billing/paypal -run '^(TestACrashBetweenCreateAndSendMakesOneInvoice|TestALostCreationIsFoundNotMadeAgain)$'
+      - name: the journal plans each key once and claims each row for one sender
+        command: go test ./pkg/statedb -run '^(TestBillingJournalPlansEachKeyOnce|TestBillingJournalClaimIsExclusive|TestBillingClaimOfALapsedAttemptIsUncertain|TestBillingJournalRetryKeepsTheFirstUncertainAttempt)$'
+      - name: the ledger records each fact once
+        command: go test ./pkg/metering -run '^(TestRecordWritesEachEventOnce|TestCostRowsAreBookedOnceAcrossMembers|TestRuntimeMeterCountsAFailedOverRunOnce)$'
+  - id: R-47
+    title: A dedicated node's estimated cost shall be replaced one for one by what the cloud billed for it, and passed through to its customer at cost, with any markup apart.
+    status: approved
+    priority: must
+    tags: [billing, correctness, customers]
+    details: |-
+      Each hour of a dedicated node's life is estimated once, at the cloud's
+      published price for its size and region. When the cloud's figures for a
+      pool's day arrive, every estimate of that pool and day is answered by an
+      event of the opposite quantity and the billed figure is recorded beside
+      it, so the day counts exactly what the cloud billed: no estimate is left
+      standing and none is reversed twice. A revised figure is reversed and
+      recorded again. Once the day is final, the billed figure is invoiced to
+      the customer at cost, in the currency it was billed in or converted
+      through USD, and the markup the provider set for the customer is a line
+      of its own. Proven end to end by tests/serviceprovider against a fake
+      Cost Management and Retail Prices API. Promised in
+      docs/guides/cloud-costs.md.
+    tests:
+      - name: node lifetimes, estimates, the cloud's figures and invoices (CLOOP_SERVICEPROVIDER_E2E=1)
+        command: go test ./tests/serviceprovider -run '^TestServiceProviderEndToEnd$' -count=1 -timeout 40m
+        timeout: 45m
+      - name: estimates replaced by the figures that match them
+        command: go test ./pkg/cloudcost -run '^(TestEstimatesAreReplacedByTheBilledFiguresDayByDay|TestEstimatesAreReplacedByTheFiguresThatMatchThem|TestChangingTheScopeReplacesWhatTheOldOnePosted|TestADayTheCloudNeverReportedKeepsItsEstimates|TestNodesOutsideTheScopeKeepTheirEstimates|TestANarrowManualSyncDoesNotSkipALastRequery)$'
+      - name: final days invoiced at cost, markup apart
+        command: go test ./pkg/billing -run '^(TestPassThroughInvoicesFinalDaysAtCostAndMarkupApart|TestPassThroughConvertsIntoTheBillingCurrency|TestCloudCostIsInvoicedAtCostOnceFinal)$'
+      - name: a reversed estimate counts for nothing against a budget
+        command: go test ./pkg/customerbudget -run '^TestAReversedEstimateNetsOut$'
+  - id: R-48
+    title: A customer held by a hard budget, used-up credit or an unpaid account shall start no run and gain no node, while other customers go on.
+    status: approved
+    priority: must
+    tags: [billing, tenancy, customers]
+    details: |-
+      Every dispatch of a held customer's project is refused with
+      customer_budget and the project paused, whichever path starts it. A run
+      in flight asks the hub before each task and stops at the boundary, and
+      one that cannot ask is stopped. The customer's executor pools are told
+      there is no demand and no room: the controller starts no runner, adds no
+      node, and removes the customer's idle dedicated nodes even below their
+      minimum. A CI pipeline of the customer's project is relayed nothing.
+      Other customers are not affected. When the hold lifts, the runs it
+      stopped are resumed by the hub, and a start it refused is not. Proven
+      end to end by tests/serviceprovider with a hard cap and with a past-due
+      Stripe subscription. Promised in docs/guides/customer-budgets.md and
+      docs/security/model.md, "Customer budgets: whether a customer may
+      spend".
+    tests:
+      - name: a budget and a past-due account hold one customer, end to end (CLOOP_SERVICEPROVIDER_E2E=1)
+        command: go test ./tests/serviceprovider -run '^TestServiceProviderEndToEnd$' -count=1 -timeout 40m
+        timeout: 45m
+      - name: when a customer is held
+        command: go test ./pkg/customerbudget -run '^(TestHardStopHoldsAtTheCapUntilThePeriodEnds|TestTheCustomersOwnCapAlwaysStops|TestCreditUsedUpHoldsWhateverTheMode|TestBillingStatusHolds|TestAZeroCapHoldsAtOnceAndAnnouncesNothing)$'
+      - name: a held customer's pool gets no demand, no room and no node
+        command: go test ./pkg/executorpool ./pkg/kubecontroller -run '^(TestAHeldCustomersPoolIsToldNoDemandAndNoRoom|TestAHeldCustomersPoolGrowsNoNodeAndLetsItsNodesGo)$'
+      - name: runs refused, stopped at the boundary, stopped when they cannot ask, and resumed when the hold lifts
+        command: go test ./pkg/ui -run '^(TestAHeldCustomersRunIsRefusedAndItsProjectPaused|TestTheBudgetBoundaryTellsARunItIsHeld|TestARunThatCannotBeToldIsStoppedWhenItsCustomerIsHeld|TestAHeldCustomersPipelinesRelayNothing|TestTheBudgetWatchResumesWhatALiftedHoldPaused)$'
+        timeout: 20m
+  - id: R-49
+    title: The hub shall act on a billing system's notification only when that billing system signed it recently, only once, and only by reading the customer's standing back from the billing system.
+    status: approved
+    priority: must
+    tags: [security, billing]
+    details: |-
+      Stripe's notifications are refused unless their Stripe-Signature is the
+      endpoint secret's HMAC over the body as received, timed within the
+      tolerance of the hub's clock. PayPal's are refused unless PayPal's
+      verification API (or PayPal's certificate, checked against the system's
+      roots) confirms the signature over the transmission and the body's CRC32,
+      and refused before anything is asked of PayPal when they are too old or
+      malformed. Only what authenticates spends the webhook's rate. A
+      notification is taken once by its event ID, and a replay is answered as
+      such without acting. The hub never takes a customer's standing from a
+      notification: it reads the account back from the billing system and
+      applies only a newer read, so a forged, replayed or out-of-order
+      notification cannot move a customer's billing status. Proven end to end
+      by tests/serviceprovider. Promised in docs/security/model.md, "Billing
+      webhooks".
+    tests:
+      - name: forged, stale and replayed notifications, end to end (CLOOP_SERVICEPROVIDER_E2E=1)
+        command: go test ./tests/serviceprovider -run '^TestServiceProviderEndToEnd$' -count=1 -timeout 40m
+        timeout: 45m
+      - name: Stripe's signature
+        command: go test ./pkg/billing/stripe -run '^(TestSignatureVerification|TestHandleWebhookAuthenticatesAndReadsTheEvent)$'
+      - name: PayPal's signature, by its API and locally
+        command: go test ./pkg/billing/paypal -run '^(TestWebhookVerifiedByPayPalsAPI|TestWebhookVerifiedLocally|TestLocalVerificationIsOverTheBodyAsSent)$'
+      - name: refused, replayed and out-of-order notifications leave the standing the billing system holds
+        command: go test ./pkg/billing -run '^(TestWebhookRefusesWhatStripeDidNotSign|TestWebhookReplayIsNotActedOnTwice|TestWebhookOutOfOrderEventsLeaveTheLatestStanding|TestPayPalsNotificationsMoveTheStanding)$'
+      - name: the hub's webhooks over HTTP, and their rates
+        command: go test ./pkg/ui -run '^(TestStripeWebhookTakesSignedNotificationsOnly|TestPayPalWebhookTakesVerifiedNotificationsOnly|TestStripeWebhookIsRateLimitedAndOffWithoutBilling|TestPayPalWebhookVerificationIsRateLimited)$'
+        timeout: 20m
