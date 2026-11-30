@@ -960,6 +960,64 @@ var (
 	})
 )
 
+// Billing (Task 20528): what the hub reports to a billing system, and the
+// notifications it takes from one (pkg/billing). The cluster leader reports;
+// any member takes a notification. The counters are per process, the gauges
+// describe the shared journal and are exported by the leader alone.
+//
+// `processor` is the billing system (stripe). `kind` is BillingKind* below,
+// `outcome` BillingReport* or BillingWebhook*, `state` a journal state
+// (pending, sent, unconfirmed, skipped).
+var (
+	BillingReports = Default.MustRegister(Definition{
+		Name:   "cloop_billing_reports_total",
+		Help:   "Requests this hub process sent the billing system from the billing journal, by processor, kind (customer, usage, pass_through) and outcome: sent (confirmed), retry (failed, sent again later under the same idempotency key) or unconfirmed (sent without an answer longer ago than the billing system keeps idempotency keys, and held for a person to settle).",
+		Type:   TypeCounter,
+		Labels: []string{"processor", "kind", "outcome"},
+	})
+
+	BillingWebhookEvents = Default.MustRegister(Definition{
+		Name:   "cloop_billing_webhook_events_total",
+		Help:   "Notifications this hub process took at the billing webhook, by processor and outcome: applied (an account's standing changed), unchanged (read back, nothing changed), ignored (nothing to act on), replay (an event acted on already), refused (no valid signature, or one older than the tolerance), limited (over the webhook's rate limit), too_large (a body over the limit), error (could not be acted on; the billing system retries).",
+		Type:   TypeCounter,
+		Labels: []string{"processor", "outcome"},
+	})
+
+	BillingJournalRows = Default.MustRegister(Definition{
+		Name:   "cloop_billing_journal_rows",
+		Help:   "Rows of the billing journal by processor and state: pending (to send), sent, unconfirmed (a person must settle them before anything is sent again for them) and skipped. Exported by the cluster leader only.",
+		Type:   TypeGauge,
+		Labels: []string{"processor", "state"},
+	})
+
+	BillingOldestPending = Default.MustRegister(Definition{
+		Name:   "cloop_billing_oldest_pending_seconds",
+		Help:   "Seconds since the oldest billing journal row still pending was planned, by processor: 0 when none is. Usage the billing system has not confirmed for hours means its invoices will lack it. Exported by the cluster leader only.",
+		Type:   TypeGauge,
+		Labels: []string{"processor"},
+	})
+)
+
+// BillingReports kinds and outcomes, and BillingWebhookEvents outcomes.
+const (
+	BillingKindCustomer    = "customer"
+	BillingKindUsage       = "usage"
+	BillingKindPassThrough = "pass_through"
+
+	BillingReportSent        = "sent"
+	BillingReportRetry       = "retry"
+	BillingReportUnconfirmed = "unconfirmed"
+
+	BillingWebhookApplied   = "applied"
+	BillingWebhookUnchanged = "unchanged"
+	BillingWebhookIgnored   = "ignored"
+	BillingWebhookReplay    = "replay"
+	BillingWebhookRefused   = "refused"
+	BillingWebhookLimited   = "limited"
+	BillingWebhookTooLarge  = "too_large"
+	BillingWebhookError     = "error"
+)
+
 // CloudCostSyncs outcomes and CloudCostThrottled APIs.
 const (
 	CloudCostSyncOK        = "ok"

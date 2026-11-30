@@ -757,6 +757,9 @@ type Server struct {
 	// cloudCost is the cloud whose bill cloud_cost passes through, made
 	// when the leader first needs it (Task 20526). See cloudcost.go.
 	cloudCost cloudCostState
+	// billing is the billing system the hub reports to and takes its
+	// customers' standing from (Task 20528). See billing.go.
+	billing billingState
 	// knowledgeEmbed is the embedding client knowledge.embeddings names
 	// (Task 20471), kept while the section is unchanged.
 	knowledgeEmbed knowledgeEmbedState
@@ -1697,6 +1700,11 @@ func (s *Server) Run(ctx context.Context) error {
 	// ledger (Task 20526): the leader estimates the nodes' hours and, once a
 	// day, replaces them with the cloud's billed figures. See cloudcost.go.
 	s.runLeaderDuty(watcherCtx, "cloud-cost", s.watchCloudCost)
+	// Reports customers' usage and the cloud cost passed through to them to
+	// the billing system (Task 20528): the leader plans the billing journal
+	// and sends it, each request once whichever member sends it. See
+	// billing.go.
+	s.runLeaderDuty(watcherCtx, "billing", s.watchBilling)
 	// Customers' budgets (Task 20527): the leader records each hold's start
 	// and end once, sends each alert threshold once per period, and resumes
 	// the projects a lifted hold had paused. Every dispatch decides a hold
@@ -2272,8 +2280,19 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 func servedBeforeAuth(r *http.Request) bool {
 	return isPublicShell(r) || isPublicIcon(r) || isPublicAsset(r) || isCSPReport(r) || isCIFederationEndpoint(r) ||
 		isDeviceGrantEndpoint(r) || isSCIMEndpoint(r) || isModelRelayEndpoint(r) || isKnowledgeRunEndpoint(r) ||
-		isPoolControllerEndpoint(r) || isPublicChart(r) || isDeviceInstallScript(r) || isInvitePage(r)
+		isPoolControllerEndpoint(r) || isPublicChart(r) || isDeviceInstallScript(r) || isInvitePage(r) ||
+		isBillingWebhook(r)
 }
+
+// The billing webhook (Task 20528, isBillingWebhook) is the second kind:
+// Stripe presents a signature over the delivery's body, made with the
+// endpoint's signing secret, which billing_api.go checks within a tolerance
+// of the hub's clock before acting on anything — and takes each event once by
+// its ID. Stripe holds no session and no token of the hub's, and must not: a
+// dashboard credential that opened the webhook would let any leaked one
+// suspend or release a customer's runs. POST only; the endpoint answers 404
+// on a hub that bills through no billing system, and has a rate limit of its
+// own besides the per-address one.
 
 // The invitation page (Task 20523, isInvitePage) is the first kind: a static
 // document compiled into the binary, identical on every hub, carrying no

@@ -50,7 +50,7 @@ the other.
 
 ## Who may read these
 
-Reading all 295 of the actions below requires the `audit.read` permission, held by `admin`.
+Reading all 306 of the actions below requires the `audit.read` permission, held by `admin`.
 
 The trail is one table behind one pair of admin-only endpoints, so the
 permission does not vary by action today. It is recorded per action anyway,
@@ -76,7 +76,7 @@ whichever one happened to be opened.
 
 | Home | Meaning | Actions |
 | --- | --- | --- |
-| `control-plane` | the hub's own state.db | 261 |
+| `control-plane` | the hub's own state.db | 272 |
 | `project` | the project's .cloop/state.db | 30 |
 | `either` | whichever chain the decision was scoped to | 4 |
 
@@ -88,10 +88,10 @@ Everything else is recorded in the hub's own state.db.
 
 ## Actions by family
 
-295 actions in 56 families. Every action is listed: this section is the whole
+306 actions in 57 families. Every action is listed: this section is the whole
 vocabulary of the `event_type` column.
 
-[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (4) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (17) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`team.*`](#team) (5) · [`customer.*`](#customer) (20) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
+[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (4) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (17) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`team.*`](#team) (5) · [`customer.*`](#customer) (20) · [`billing.*`](#billing) (11) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
 
 ### task.*
 
@@ -1247,6 +1247,34 @@ Payload keys:
 - `customer.member.remove` — Removes the named membership only: somebody in the customer through its identity-provider or SCIM group stays in it until the group changes. Offboarding a person leaves their customer memberships in place, so that taking their access away never also releases them from their customer's boundary. `held` is true when a customer's administrator removed them: they stay held at the boundary, reaching nothing, until a hub administrator lets them go (`customer.member.release`).
 - `customer.suspend` — From this row on the customer's projects start no new run, and its people's open streams and sandbox terminals into what it owns are closed. `reason` is the administrator's.
 - `customer.update` — `previous` holds the fields as they were. Relinking a group changes who belongs to the customer.
+
+### billing.*
+
+| Action | Entity | Home | Stability | Fires when |
+| --- | --- | --- | --- | --- |
+| `billing.account.link` | `customer` | control-plane | beta | A customer is linked to an account at the billing system: asked for (state pending), or done (state linked). |
+| `billing.account.unlink` | `customer` | control-plane | beta | A hub administrator stops billing a customer through the billing system. |
+| `billing.clear` | `billing` | control-plane | beta | A hub administrator turns the billing system off and removes its credentials. |
+| `billing.configure` | `billing` | control-plane | beta | A hub administrator sets or changes the billing system, its credentials, meters, checkout prices or pass-through. |
+| `billing.journal.resolve` | `billing` | control-plane | beta | A hub administrator settles a report the hub could not: delivered, to be sent again, or skipped. |
+| `billing.journal.unconfirmed` | `billing` | control-plane | beta | A report sent without an answer is older than the billing system keeps idempotency keys, and could not be found there. |
+| `billing.pass_through.invoice` | `customer` | control-plane | beta | Cloud cost passed through to a customer, its markup, or a correction of either, is added to the customer's next invoice. |
+| `billing.session.open` | `customer` | control-plane | beta | A customer's administrator, or a hub administrator, opens a page the billing system hosts: checkout or the customer portal. |
+| `billing.status.change` | `customer` | control-plane | beta | The billing system's word on a customer's account changes, as the hub read it back after a notification. |
+| `billing.usage.report` | `customer` | control-plane | beta | The cluster leader reports a customer's usage to the billing system's meters, once per customer and pass. |
+| `billing.webhook.refuse` | `billing` | control-plane | beta | A notification to the billing webhook is refused: no signature, a wrong one, or one older than the tolerance. |
+
+Payload keys, on every action above: `provider`, `customer`, `slug`, `state`, `provider_customer`, `existing`, `link_gen`, `report_from`, `previous_provider`, `status`, `previous_status`, `subscription`, `detail`, `lines`, `kinds`, `from`, `to`, `key`, `keys`, `amount`, `currency`, `day`, `pool`, `kind`, `revision`, `provider_ref`, `attempts`, `uncertain_since`, `error`, `action`, `reason`, `secret_key_set`, `webhook_secret_set`, `meters`, `checkout_prices`, `pass_through`, `mode`, `remote`, `via`, `os_user`
+
+- `billing.account.link` — `provider_customer` is the billing system's ID of the customer once linked; `existing` says the link took an account that existed rather than creating one. `report_from` is the first hour whose usage is reported to it.
+- `billing.account.unlink` — Reports still waiting to be sent for the customer are skipped. Its billing status for cost control is left as it was.
+- `billing.configure` — `secret_key_set` and `webhook_secret_set` say whether the request stored a new credential in the secret store; the credentials themselves are never in the row. `meters` maps the ledger's kinds to the billing system's meters.
+- `billing.journal.unconfirmed` — Sending it again could bill it twice, so the hub stops: a hub administrator checks the billing system and settles it (billing.journal.resolve).
+- `billing.pass_through.invoice` — `amount` is in `currency`; a negative amount is a credit for a figure the cloud revised down. `day`, `pool` and `kind` (cloud_cost_actual or cloud_cost_markup) name what it invoices, `provider_ref` the billing system's invoice item.
+- `billing.session.open` — `kind` is checkout or portal. The page's address is a credential and is not recorded.
+- `billing.status.change` — `status` and `previous_status` are active, trialing, past_due, unpaid or canceled ('' for none). When the change moves the customer's billing status for cost control, a customer.billing.set row with `source` naming the billing system is committed with it: past_due holds new runs, unpaid and canceled suspend the customer's runs, active and trialing release them.
+- `billing.usage.report` — `lines` is how many meter events were confirmed, `kinds` the quantity reported per kind of usage in the ledger's units, and `from`/`to` the hours they cover. Each event is in the billing_sync journal by its key.
+- `billing.webhook.refuse` — At most thirty rows a minute; the cloop_billing_webhook_events_total counter counts every refusal.
 
 ### audit.*
 

@@ -73,6 +73,13 @@ type customerBudgetView struct {
 // that does not exist 404. write refuses a customer's administrator of a
 // customer that is not active, whose caps cannot change until it is resumed.
 func (s *Server) customerBudgetAccess(w http.ResponseWriter, r *http.Request, write bool) (customer.Customer, customerManager, bool) {
+	return s.customerAdminAccess(w, r, write, "budget", "its own caps cannot change")
+}
+
+// customerAdminAccess is customerBudgetAccess for a route about what (its
+// "budget", its "billing"); refused is what a customer that is not active
+// cannot do until a hub administrator resumes it.
+func (s *Server) customerAdminAccess(w http.ResponseWriter, r *http.Request, write bool, what, refused string) (customer.Customer, customerManager, bool) {
 	store := s.customerStore()
 	if store == nil {
 		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, "this hub has no customer store open"))
@@ -105,16 +112,16 @@ func (s *Server) customerBudgetAccess(w http.ResponseWriter, r *http.Request, wr
 		return customer.Customer{}, customerManager{}, false
 	case role != customer.RoleAdmin:
 		apierror.WriteError(w, apierror.New(apierror.CodeForbidden,
-			"only "+c.Label()+"'s administrators (customer.admin) and the hub's see its budget"))
+			"only "+c.Label()+"'s administrators (customer.admin) and the hub's see its "+what))
 		return customer.Customer{}, customerManager{}, false
 	case s.callerSubject(r) == nil:
 		apierror.WriteError(w, apierror.New(apierror.CodeForbidden,
-			"a customer's administrators see its budget from a signed-in session: an API token carries roles, "+
+			"a customer's administrators see its "+what+" from a signed-in session: an API token carries roles, "+
 				"and being "+c.Label()+"'s administrator is not one"))
 		return customer.Customer{}, customerManager{}, false
 	case write && !c.Active():
 		writeJSONStatus(w, http.StatusConflict, map[string]any{
-			"error": c.Label() + " is " + c.Status + ": its own caps cannot change until a hub administrator resumes it",
+			"error": c.Label() + " is " + c.Status + ": " + refused + " until a hub administrator resumes it",
 			"code":  "customer_" + c.Status})
 		return customer.Customer{}, customerManager{}, false
 	}

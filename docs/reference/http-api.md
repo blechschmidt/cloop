@@ -93,11 +93,11 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-423 endpoints, by the permission each one requires:
+435 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `public` (no permission) | 82 |
+| `public` (no permission) | 83 |
 | `audit.read` | 5 |
 | `config.write` | 19 |
 | `executor.manage` | 51 |
@@ -116,8 +116,8 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `session.admin` | 2 |
 | `task.mutate` | 43 |
 | `token.admin` | 6 |
-| `user.manage` | 40 |
-| `view.prefs` | 20 |
+| `user.manage` | 47 |
+| `view.prefs` | 24 |
 
 | Method | Path | Permission | Scope |
 |--------|------|------------|-------|
@@ -129,6 +129,12 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/approvals/count` | `public` | global |
 | GET | `/api/audit` | `audit.read` | global |
 | GET | `/api/audit/verify` | `audit.read` | global |
+| GET | `/api/billing` | `user.manage` | global |
+| GET | `/api/billing/journal` | `user.manage` | global |
+| POST | `/api/billing/journal/resolve` | `user.manage` | global |
+| PUT | `/api/billing/stripe` | `user.manage` | global |
+| DELETE | `/api/billing/stripe` | `user.manage` | global |
+| POST | `/api/billing/stripe/webhook` | `public` | global |
 | GET | `/api/budget` | `project.read` | project |
 | PUT | `/api/budget/global` | `config.write` | global |
 | PUT | `/api/budget/project` | `config.write` | project |
@@ -182,6 +188,12 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/customers/{id}` | `view.prefs` | global |
 | PATCH | `/api/customers/{id}` | `user.manage` | global |
 | PUT | `/api/customers/{id}/billing` | `user.manage` | global |
+| GET | `/api/customers/{id}/billing/account` | `view.prefs` | customer |
+| POST | `/api/customers/{id}/billing/account` | `user.manage` | global |
+| DELETE | `/api/customers/{id}/billing/account` | `user.manage` | global |
+| POST | `/api/customers/{id}/billing/checkout` | `view.prefs` | customer |
+| GET | `/api/customers/{id}/billing/invoices` | `view.prefs` | customer |
+| POST | `/api/customers/{id}/billing/portal` | `view.prefs` | customer |
 | GET | `/api/customers/{id}/budget` | `view.prefs` | customer |
 | PUT | `/api/customers/{id}/budget` | `user.manage` | global |
 | DELETE | `/api/customers/{id}/budget` | `user.manage` | global |

@@ -137,6 +137,12 @@ var publicRouteAllowlist = map[string]string{
 	"POST /api/device/deny": "refusing a code a terminal asked for (Task 20412): self-scoped, browser sessions only, " +
 		"and denying grants nothing",
 	"GET /api/me": "reports the caller's own permissions; the UI cannot render without it",
+	"POST /api/billing/stripe/webhook": "Stripe's notifications (Task 20528). Stripe holds no session and must hold " +
+		"no credential of the hub's: every delivery is authenticated by the Stripe-Signature HMAC over its body " +
+		"with the endpoint's signing secret, compared in constant time, refused outside a five-minute tolerance " +
+		"of the hub's clock and taken once by its event ID; the route has a rate limit of its own and a 1 MiB " +
+		"body, and answers 404 on a hub that bills through no billing system. Served before authentication too " +
+		"(isBillingWebhook)",
 	"GET /api/approvals": "the caller's own approvals inbox (Task 20427): every item is admitted by the rule its " +
 		"decision route enforces — secret.grant hub-wide and on the request's subject, the delegation ceiling for a " +
 		"fleet-wide ask, never one's own request; token.admin and every role of the token under an enforced " +

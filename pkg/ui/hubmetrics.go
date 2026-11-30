@@ -232,6 +232,11 @@ func registerHubCollectors() {
 			Collect:  withScrape(collectCloudCost),
 		},
 		hubmetrics.CollectorSpec{
+			Name:     "billing",
+			Families: []*hubmetrics.Metric{hubmetrics.BillingJournalRows, hubmetrics.BillingOldestPending},
+			Collect:  withScrape(collectBilling),
+		},
+		hubmetrics.CollectorSpec{
 			Name: "knowledge_index",
 			Families: []*hubmetrics.Metric{hubmetrics.KnowledgeIndexDocuments, hubmetrics.KnowledgeIndexChunks,
 				hubmetrics.KnowledgeIndexBytes, hubmetrics.KnowledgeIndexVectors},

@@ -968,6 +968,45 @@ const (
 	// its budget's alert thresholds, once per threshold, cap and period.
 	ActionCustomerBudgetThreshold Action = "customer.budget.threshold"
 
+	// ── billing ────────────────────────────────────────────────────────────
+
+	// ActionBillingConfigure records a hub administrator setting or changing
+	// the billing system the hub reports usage to, its credentials or its
+	// meters (Task 20528).
+	ActionBillingConfigure Action = "billing.configure"
+	// ActionBillingClear records the billing system turned off and its
+	// credentials removed from the secret store.
+	ActionBillingClear Action = "billing.clear"
+	// ActionBillingAccountLink records a customer linked to an account at the
+	// billing system: asked for, and done.
+	ActionBillingAccountLink Action = "billing.account.link"
+	// ActionBillingAccountUnlink records a customer no longer billed through
+	// the billing system.
+	ActionBillingAccountUnlink Action = "billing.account.unlink"
+	// ActionBillingStatusChange records the billing system's word on a
+	// customer's account changing: active, trialing, past_due, unpaid or
+	// canceled.
+	ActionBillingStatusChange Action = "billing.status.change"
+	// ActionBillingUsageReport records a customer's usage reported to the
+	// billing system's meters.
+	ActionBillingUsageReport Action = "billing.usage.report"
+	// ActionBillingPassThroughInvoice records cloud cost passed through to a
+	// customer, or its markup, added to the customer's next invoice.
+	ActionBillingPassThroughInvoice Action = "billing.pass_through.invoice"
+	// ActionBillingJournalUnconfirmed records a report the hub sent without
+	// an answer longer ago than the billing system keeps idempotency keys:
+	// it is not sent again until a person decides.
+	ActionBillingJournalUnconfirmed Action = "billing.journal.unconfirmed"
+	// ActionBillingJournalResolve records a person settling such a report:
+	// delivered, to be sent again, or skipped.
+	ActionBillingJournalResolve Action = "billing.journal.resolve"
+	// ActionBillingWebhookRefuse records a notification to the billing
+	// webhook refused for its signature.
+	ActionBillingWebhookRefuse Action = "billing.webhook.refuse"
+	// ActionBillingSessionOpen records a page the billing system hosts
+	// opened for a customer: a checkout or the customer portal.
+	ActionBillingSessionOpen Action = "billing.session.open"
+
 	// ── audit ──────────────────────────────────────────────────────────────
 
 	// ActionAuditGap records audit events that could not be appended to the

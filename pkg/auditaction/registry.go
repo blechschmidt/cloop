@@ -3468,6 +3468,131 @@ var registry = []Entry{
 			"crossed it, in `currency`.",
 	},
 
+	// ── billing ────────────────────────────────────────────────────────────
+	// The hub's side of billing customers through a billing system (Task
+	// 20528): what it reported, what the billing system said of an account,
+	// and who configured it. No row carries a credential, a hosted page's
+	// address or a card detail — the hub never holds the last.
+	{
+		Action:    ActionBillingConfigure,
+		Home:      HomeControlPlane,
+		Entity:    "billing",
+		Trigger:   "A hub administrator sets or changes the billing system, its credentials, meters, checkout prices or pass-through.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`secret_key_set` and `webhook_secret_set` say whether the request stored a new credential in the " +
+			"secret store; the credentials themselves are never in the row. `meters` maps the ledger's kinds to the " +
+			"billing system's meters.",
+	},
+	{
+		Action:    ActionBillingClear,
+		Home:      HomeControlPlane,
+		Entity:    "billing",
+		Trigger:   "A hub administrator turns the billing system off and removes its credentials.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+	},
+	{
+		Action:    ActionBillingAccountLink,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A customer is linked to an account at the billing system: asked for (state pending), or done (state linked).",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`provider_customer` is the billing system's ID of the customer once linked; `existing` says the link " +
+			"took an account that existed rather than creating one. `report_from` is the first hour whose usage is " +
+			"reported to it.",
+	},
+	{
+		Action:    ActionBillingAccountUnlink,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A hub administrator stops billing a customer through the billing system.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "Reports still waiting to be sent for the customer are skipped. Its billing status for cost control is left as it was.",
+	},
+	{
+		Action:    ActionBillingStatusChange,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "The billing system's word on a customer's account changes, as the hub read it back after a notification.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`status` and `previous_status` are active, trialing, past_due, unpaid or canceled ('' for none). When " +
+			"the change moves the customer's billing status for cost control, a customer.billing.set row with " +
+			"`source` naming the billing system is committed with it: past_due holds new runs, unpaid and " +
+			"canceled suspend the customer's runs, active and trialing release them.",
+	},
+	{
+		Action:    ActionBillingUsageReport,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "The cluster leader reports a customer's usage to the billing system's meters, once per customer and pass.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`lines` is how many meter events were confirmed, `kinds` the quantity reported per kind of usage in the " +
+			"ledger's units, and `from`/`to` the hours they cover. Each event is in the billing_sync journal by its key.",
+	},
+	{
+		Action:    ActionBillingPassThroughInvoice,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "Cloud cost passed through to a customer, its markup, or a correction of either, is added to the customer's next invoice.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`amount` is in `currency`; a negative amount is a credit for a figure the cloud revised down. `day`, " +
+			"`pool` and `kind` (cloud_cost_actual or cloud_cost_markup) name what it invoices, `provider_ref` the " +
+			"billing system's invoice item.",
+	},
+	{
+		Action:    ActionBillingJournalUnconfirmed,
+		Home:      HomeControlPlane,
+		Entity:    "billing",
+		Trigger:   "A report sent without an answer is older than the billing system keeps idempotency keys, and could not be found there.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "Sending it again could bill it twice, so the hub stops: a hub administrator checks the billing system " +
+			"and settles it (billing.journal.resolve).",
+	},
+	{
+		Action:    ActionBillingJournalResolve,
+		Home:      HomeControlPlane,
+		Entity:    "billing",
+		Trigger:   "A hub administrator settles a report the hub could not: delivered, to be sent again, or skipped.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+	},
+	{
+		Action:    ActionBillingWebhookRefuse,
+		Home:      HomeControlPlane,
+		Entity:    "billing",
+		Trigger:   "A notification to the billing webhook is refused: no signature, a wrong one, or one older than the tolerance.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "At most thirty rows a minute; the cloop_billing_webhook_events_total counter counts every refusal.",
+	},
+	{
+		Action:    ActionBillingSessionOpen,
+		Home:      HomeControlPlane,
+		Entity:    "customer",
+		Trigger:   "A customer's administrator, or a hub administrator, opens a page the billing system hosts: checkout or the customer portal.",
+		Payload:   billingPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "`kind` is checkout or portal. The page's address is a credential and is not recorded.",
+	},
+
 	// ── audit ──────────────────────────────────────────────────────────────
 	// The trail's record of itself. A row that could not be appended leaves
 	// no trace in a hash chain — the next append links to the last one that
@@ -3688,4 +3813,11 @@ var (
 	customerBudgetPayload = []string{"customer", "slug", "currency", "mode", "caps", "internal_caps", "thresholds",
 		"previous", "amount", "grant", "note", "status", "previous_status", "source", "code", "reasons", "detail",
 		"period", "resumes_at", "project", "outcome", "scope", "threshold", "cap", "spent", "via", "reason", "os_user"}
+
+	// billingPayload is what the billing rows carry (Task 20528).
+	billingPayload = []string{"provider", "customer", "slug", "state", "provider_customer", "existing", "link_gen",
+		"report_from", "previous_provider", "status", "previous_status", "subscription", "detail", "lines", "kinds",
+		"from", "to", "key", "keys", "amount", "currency", "day", "pool", "kind", "revision", "provider_ref",
+		"attempts", "uncertain_since", "error", "action", "reason", "secret_key_set", "webhook_secret_set", "meters",
+		"checkout_prices", "pass_through", "mode", "remote", "via", "os_user"}
 )

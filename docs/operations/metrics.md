@@ -170,6 +170,7 @@ cloop_hub_ca_runs_blocking                cloop_hub_ca_members_behind
 cloop_knowledge_index_documents           cloop_knowledge_index_chunks
 cloop_knowledge_index_bytes               cloop_knowledge_index_vectors
 cloop_cloud_cost_sync_age_seconds         cloop_cloud_cost_unattributed
+cloop_billing_journal_rows                cloop_billing_oldest_pending_seconds
 ```
 
 So `sum()` and `max()` over the cluster both give the right answer. A
@@ -1275,6 +1276,59 @@ max(cloop_cloud_cost_sync_age_seconds) > 172800
 
 ```promql
 max by (currency) (cloop_cloud_cost_unattributed) > 100
+```
+
+### Billing
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `cloop_billing_reports_total` | counter | `processor`, `kind`, `outcome` |
+| `cloop_billing_webhook_events_total` | counter | `processor`, `outcome` |
+| `cloop_billing_journal_rows` | gauge | `processor`, `state` |
+| `cloop_billing_oldest_pending_seconds` | gauge | `processor` |
+
+With `billing.provider` set, the cluster leader reports each linked customer's
+usage to the billing system's meters and invoices the cloud cost passed through
+to it, and every hub process takes the billing system's notifications.
+`processor` is the billing system (`stripe`).
+
+Everything the hub sends is planned first, as a row of the billing journal,
+and sent under an idempotency key derived from what it reports.
+`cloop_billing_reports_total` counts the requests a member sent, by `kind`
+(`customer`, `usage`, `pass_through`) and `outcome`: `sent`, `retry` (sent
+again later under the same key) or `unconfirmed`. An unconfirmed row was sent
+without an answer longer ago than the billing system keeps idempotency keys,
+so sending it again could bill it twice: the hub stops, and a hub administrator
+checks the billing system and settles the row
+(`POST /api/billing/journal/resolve`).
+
+`cloop_billing_webhook_events_total` counts notifications by `outcome`:
+`applied` (an account's standing changed), `unchanged`, `ignored` (nothing to
+act on), `replay` (an event acted on already), `refused` (no valid signature,
+or one older than the tolerance), `limited`, `too_large` and `error` (the
+billing system delivers it again).
+
+`cloop_billing_journal_rows` holds the journal's rows by `state` (`pending`,
+`sent`, `unconfirmed`, `skipped`) and `cloop_billing_oldest_pending_seconds`
+the age of the oldest row still to send. Both come from the leader only and are
+absent while no billing system is set up.
+
+**A report needs a person**
+
+```promql
+max(cloop_billing_journal_rows{state="unconfirmed"}) > 0
+```
+
+**Usage is not reaching the invoices**
+
+```promql
+max(cloop_billing_oldest_pending_seconds) > 6 * 3600
+```
+
+**Someone is sending forged notifications**
+
+```promql
+sum(increase(cloop_billing_webhook_events_total{outcome="refused"}[1h])) > 10
 ```
 
 ## Disk

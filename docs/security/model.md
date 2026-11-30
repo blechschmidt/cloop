@@ -4680,6 +4680,21 @@ the customer sees the budget.
 Every write and every hold is on the audit trail
 ([`customer.*`](../reference/audit-events.md#customer)).
 
+With a billing system set up (`pkg/billing`), its word on an account also
+moves the billing status. Stripe's notifications reach the hub at a public
+webhook that holds no session: each delivery must carry a `Stripe-Signature`
+made with the endpoint's signing secret within the tolerance of the hub's
+clock, and is acted on once by its event ID; what does not authenticate is
+refused before it can spend the webhook's rate. The hub never takes a status
+from a notification: it reads the account's subscriptions back from Stripe,
+so a forged or replayed event could not move one even with a signature. A
+status a hub administrator set by hand is only ever tightened that way, never
+loosened, so paying on Stripe's own pages cannot lift a hold the hub's
+administrators put on a customer. Stripe's secret key and signing secret live
+in the secret store, set by a hub administrator from a recent sign-in, and the
+customer's people pay on Stripe's pages: card data never reaches the hub
+([`billing.*`](../reference/audit-events.md#billing)).
+
 ### Who spent it: per-identity attribution
 
 The two daily budgets above only work if something counts spend against them.

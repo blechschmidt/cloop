@@ -614,17 +614,14 @@ func (d *DB) SetCustomerBilling(row CustomerBillingRow, audit CustomerBudgetAudi
 			return nil, err
 		}
 		prev = existing
-		if existing.Status == row.Status && existing.Reason == row.Reason {
+		written, err := setCustomerBillingTx(tx, row, existing)
+		if err != nil {
+			return nil, fmt.Errorf("statedb: record the billing status of %s: %w", c.Slug, err)
+		}
+		if !written {
 			return nil, nil
 		}
 		changed = true
-		if _, err := tx.Exec(`INSERT INTO customer_billing(`+customerBillingColumns+`) VALUES(?,?,?,?,?,?)
-			ON CONFLICT(customer_id) DO UPDATE SET status = excluded.status, reason = excluded.reason,
-				source = excluded.source, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
-			row.CustomerID, row.Status, row.Reason, row.Source, formatOptionalTime(row.ChangedAt), row.ChangedBy,
-		); err != nil {
-			return nil, fmt.Errorf("statedb: record the billing status of %s: %w", c.Slug, classifyDriverErr(err))
-		}
 		if audit == nil {
 			return nil, nil
 		}
@@ -643,6 +640,28 @@ func (d *DB) SetCustomerBilling(row CustomerBillingRow, audit CustomerBudgetAudi
 		return prev, prev, false, nil
 	}
 	return row, prev, true, nil
+}
+
+// setCustomerBillingTx writes row over existing, the row as the transaction
+// read it, and reports whether it did: the status and reason an account has
+// already are not written again. row.Status must be a billing status.
+func setCustomerBillingTx(tx *sql.Tx, row, existing CustomerBillingRow) (bool, error) {
+	if existing.Status == row.Status && existing.Reason == row.Reason {
+		return false, nil
+	}
+	switch row.Status {
+	case CustomerBillingActive, CustomerBillingPastDue, CustomerBillingSuspended:
+	default:
+		return false, fmt.Errorf("unknown billing status %q", row.Status)
+	}
+	if _, err := tx.Exec(`INSERT INTO customer_billing(`+customerBillingColumns+`) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(customer_id) DO UPDATE SET status = excluded.status, reason = excluded.reason,
+			source = excluded.source, changed_at = excluded.changed_at, changed_by = excluded.changed_by`,
+		row.CustomerID, row.Status, row.Reason, row.Source, formatOptionalTime(row.ChangedAt), row.ChangedBy,
+	); err != nil {
+		return false, classifyDriverErr(err)
+	}
+	return true, nil
 }
 
 // ── holds ────────────────────────────────────────────────────────────────────

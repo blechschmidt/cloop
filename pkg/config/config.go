@@ -3851,7 +3851,7 @@ func (c *Config) validateAndClamp(path string) {
 	c.clampCloudCost(path, warn)
 	// Billing currency (Task 20527): a currency that is no ISO code, or one
 	// with no rate from USD, falls back to USD.
-	c.clampBilling(warn)
+	c.clampBilling(path, warn)
 	// Retention janitor: zero means "use the package default" for every
 	// field, so an out-of-range value falls back to zero and the hub runs the
 	// default policy. That is the conservative reading here — the opposite of

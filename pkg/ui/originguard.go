@@ -68,15 +68,23 @@ var multipartRoutes = map[string]bool{
 }
 
 // crossSiteWritable lists the routes that must accept a state-changing request
-// a page on another site made, with the reason. It is empty, and the reason it
-// is empty is worth stating: the one route that usually needs to be here — an
-// OIDC callback the provider POSTs to with response_mode=form_post — does not
-// exist, because the hub asks for the default response mode and the provider
-// redirects the browser to the callback with a GET. The CI federation
-// endpoints and the executor agents are not browsers and need no entry: a
-// client that sends neither Sec-Fetch-Site nor Origin is admitted. A route
-// added here is one any page on the Internet can drive.
-var crossSiteWritable = map[string]string{}
+// a page on another site made, with the reason. The one route that usually
+// needs to be here — an OIDC callback the provider POSTs to with
+// response_mode=form_post — does not exist, because the hub asks for the
+// default response mode and the provider redirects the browser to the callback
+// with a GET. The CI federation endpoints and the executor agents are not
+// browsers and need no entry: a client that sends neither Sec-Fetch-Site nor
+// Origin is admitted. A route added here is one any page on the Internet can
+// drive, so it must authenticate what it is sent by something no page holds.
+var crossSiteWritable = map[string]string{
+	// Stripe's notifications (Task 20528). Stripe sends no Origin, so the
+	// guard would admit it anyway; the entry says the route answers for
+	// itself, whatever a proxy in front of the hub adds: every delivery must
+	// carry Stripe's HMAC over its body under the endpoint's signing secret,
+	// which no page can compute, and its body is still read as JSON only
+	// (jsonbody.Read).
+	billingWebhookPath: "Stripe's signed notifications: the Stripe-Signature HMAC authenticates each delivery",
+}
 
 // forwardedTrusted reports whether r's X-Forwarded-* headers are believed: it
 // came from loopback, from an address in ui.trusted_proxies, or from another
@@ -219,7 +227,8 @@ func (s *Server) hostGuard(next http.Handler) http.Handler {
 //     preflight, and the hub grants none;
 //   - a request another cluster member forwarded: that member ran this guard
 //     on it and signed what it passed on;
-//   - the routes in crossSiteWritable, of which there are none.
+//   - the routes in crossSiteWritable: the billing webhook, which
+//     authenticates every delivery by a signature no page can make.
 func (s *Server) forgeryGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !sameorigin.Unsafe(r.Method) {

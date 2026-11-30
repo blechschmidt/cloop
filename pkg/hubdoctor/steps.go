@@ -187,6 +187,10 @@ func steps(dir string, cfg *config.Config, opts Options, wal walSample, rep *Rep
 		step{"cloudcost", "Cloud cost pass-through", func(_ context.Context, add addFn) {
 			checkCloudCost(dir, cfg, add)
 		}},
+		// And the billing system the hub reports customers' usage to: its
+		// credentials, and the reports that wait for it or for a person (Task
+		// 20528).
+		step{"billing", "Billing", func(_ context.Context, add addFn) { checkBilling(dir, cfg, add) }},
 		// Beside the storage the projects live in: whether any registered
 		// project's directory overlaps what the hub must never bind (Task 20418).
 		step{"projects.confinement", "Project directories", func(_ context.Context, add addFn) {

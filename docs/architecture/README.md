@@ -566,7 +566,12 @@ billed, with cost it cannot attribute kept as the provider's overhead
 by the month, and its prepaid credit and billing status can hold it too
 (`pkg/customerbudget`): every dispatch asks, a held customer's running runs
 stop at their next task boundary, and its executor pools grow no further
-([customer budgets](../guides/customer-budgets.md)).
+([customer budgets](../guides/customer-budgets.md)). With a billing system set
+up (`pkg/billing`), the leader reports each linked customer's usage to its
+meters and invoices the cloud cost passed through at cost; the billing
+system's signed notifications move the customer's billing status, and with it
+the hold. Payment details are taken on the billing system's own pages, never
+by the hub.
 
 **Joining and leaving.** A person gets an account by signing in or through SCIM
 provisioning (`pkg/scim`, `pkg/provision`). They ask for access with grant
@@ -983,6 +988,7 @@ each one is for.
 | `pkg/metering` | the per-customer usage ledger: what the hub records of model spend, executor time, pool storage and egress, each fact once under an id derived from it, the runtime meter a run is timed with, the hourly and daily rollups, and `cloop usage report` |
 | `pkg/customerbudget` | per-customer cost control: monthly caps on model, compute and cloud spend in the hub's billing currency, the customer's own lower caps, prepaid credit and billing status, evaluated from the usage ledger into the hold `pkg/quota` names, and `cloop customer budget` |
 | `pkg/cloudcost` | passing a cloud's bill for customer-dedicated nodes through to the customers: each node-hour estimated at Azure's public price, Azure's billed cost read daily from Cost Management and attributed by tags checked against the hub's record, the reversals that replace estimates, the provider overhead, and `cloop cost cloud` |
+| `pkg/billing` | billing customers through a billing system: the provider-neutral interface and account status model, the billing journal that makes every report idempotent across restarts and cluster members, usage reported per customer and hour from the rollups, cloud cost passed through as invoice items at cost with markup apart, notifications acted on once and in any order; `pkg/billing/stripe` is Stripe over its REST API, with a fake of it for tests |
 | `pkg/approvalnotify` | telling approvers that a request or a token is waiting for them |
 | `pkg/claudecodeauth` | Claude Code sign-in per identity, driven from the browser |
 | `pkg/copilotauth` | keeping each person's Copilot CLI separate from everyone else's |

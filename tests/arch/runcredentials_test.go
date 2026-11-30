@@ -152,6 +152,10 @@ var publicRoutes = map[string]runRoute{
 		why: "exchanges a forge-signed OIDC assertion for a CI session; a run credential is no assertion"},
 	"/api/csp-report": {class: refusedClass, handlers: []string{"handleCSPReport"},
 		why: "takes no credential and reads nothing: it counts a browser's report"},
+	// Stripe's notifications (Task 20528).
+	"/api/billing/stripe/webhook": {class: refusedClass, handlers: []string{"handleStripeWebhook"},
+		why: "takes Stripe's signature over the body and no credential: a run credential is no signature, and " +
+			"the endpoint answers nothing of any project"},
 	"/api/device/code": {class: refusedClass, handlers: []string{"handleDeviceCode"},
 		why: "a terminal asking for a sign-in code; it takes no credential"},
 	"/api/device/token": {class: refusedClass, handlers: []string{"handleDeviceToken"},
@@ -260,6 +264,7 @@ var beforeAuth = map[string]string{
 	"isPublicChart":            "/charts/cloop-executor-controller.tgz",
 	"isDeviceInstallScript":    "/install.sh/{enrollment}",
 	"isInvitePage":             "/invite",
+	"isBillingWebhook":         "/api/billing/stripe/webhook",
 }
 
 // listeners classifies every function in pkg/ui that serves HTTP on a

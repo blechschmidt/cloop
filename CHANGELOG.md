@@ -403,6 +403,48 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **Billing through Stripe: usage on meters, cloud cost on invoices, account
+  standing from a signed webhook.** The hub knew what each customer used and
+  could hold a customer whose billing was past due, but nothing reached an
+  invoice and someone had to set the billing status by hand. With
+  `billing.provider: stripe`, a hub administrator links a customer to a Stripe
+  customer (one the hub creates, or one that exists) and the cluster leader
+  reports the customer's usage from the hourly rollups as Billing Meter events,
+  one per customer, meter and hour, for the kinds `billing.stripe.meters`
+  names (`divide_by` turns seconds into hours). Usage the ledger records late is
+  reported later as the difference, never twice. The cloud cost passed through
+  to the customer is added to its next invoice at cost once Azure's figures for
+  the day are final, one item per day, pool and kind, naming the pool, the day
+  and where to find the figure in Azure Cost Management, with any markup as an
+  item of its own and corrections as further items. Every request is planned
+  first as a row of the new billing journal and sent under an idempotency key
+  derived from what it reports, so a restart, a second cluster member, or a
+  leader that dies mid-report sends nothing twice; a request Stripe never
+  answered is looked for once Stripe may have forgotten its key, and held for a
+  person to settle when it cannot be found
+  (`POST /api/billing/journal/resolve`). Stripe's notifications arrive at
+  `POST /api/billing/stripe/webhook`, which needs no session: each delivery
+  must carry a valid `Stripe-Signature` within five minutes of the hub's clock,
+  is taken once by its event ID, and is at most 1 MiB; what authenticates is
+  rate-limited, and forgeries cannot spend that rate. The hub reads the
+  account's subscriptions back rather than trusting the notification, so events
+  arriving out of order or twice change nothing, and reads every account again
+  at least every six hours; `past_due` holds the customer's new runs, `unpaid`
+  and `canceled` suspend them, `active` and `trialing` release them. A billing
+  status a hub administrator set by hand is only ever tightened by Stripe,
+  never lifted. `cloop hub doctor` reports billing (`billing.*` findings). Customers subscribe on Stripe Checkout and manage
+  payment methods in the Stripe customer portal (`POST
+  /api/customers/{id}/billing/checkout|portal`), so card data never touches the
+  hub. Stripe's secret key and the webhook's signing secret are stored in the
+  hub's secret store by `PUT /api/billing/stripe` (hub administrators, with a
+  recent sign-in), never in a file, and `pkg/redact` now recognises `sk_live_`,
+  `rk_live_`, test-mode keys and `whsec_` secrets wherever cloop scrubs text.
+  New audit actions `billing.*`, metrics `cloop_billing_*`, and
+  `/api/billing`, `/api/billing/journal` and
+  `/api/customers/{id}/billing/account|invoices`. Migration 0112 adds new
+  tables only. Tested against a fake of Stripe's API, not yet against a live
+  Stripe account (Task 20528).
+
 - **Customer budgets: monthly caps, prepaid credit and billing holds stop a
   customer's runs.** The hub recorded what each customer spent but nothing
   limited it, so a customer could run up any bill. A hub administrator can now

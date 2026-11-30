@@ -527,6 +527,26 @@ func positives(r *rand.Rand) []Positive {
 		Text:    "Join Acme on cloop: https://hub.example.com/invite#" + inv + " (open for 7 days)",
 		Secrets: []string{inv}, Keep: []string{"Join Acme on cloop: https://hub.example.com/invite#", " (open for 7 days)"}})
 
+	// Stripe's credentials (Task 20528): a live secret key in an environment
+	// file, a restricted key in a settings document, a test key in a curl
+	// line from Stripe's own docs, and the webhook's signing secret.
+	liveKey := "sk_live_51" + generated(r, base62, 97)
+	add(Positive{Name: "stripe-secret-key/env-file", Detector: "stripe-secret-key",
+		Text:    "STRIPE_SECRET_KEY=" + liveKey + "\nSTRIPE_API_VERSION=2026-11-18.endive",
+		Secrets: []string{liveKey}, Keep: []string{"STRIPE_SECRET_KEY=", "STRIPE_API_VERSION=2026-11-18.endive"}})
+	restricted := "rk_live_51" + generated(r, base62, 97)
+	add(Positive{Name: "stripe-secret-key/settings-json", Detector: "stripe-secret-key",
+		Text:    `{"provider": "stripe", "secret_key": "` + restricted + `", "pass_through": true}`,
+		Secrets: []string{restricted}, Keep: []string{`{"provider": "stripe", "secret_key": "`, `", "pass_through": true}`}})
+	testKey := "sk_test_" + generated(r, base62, 24)
+	add(Positive{Name: "stripe-secret-key/curl", Detector: "stripe-secret-key",
+		Text:    "curl https://api.stripe.com/v1/customers -u " + testKey + ": -d name=Acme",
+		Secrets: []string{testKey}, Keep: []string{"curl https://api.stripe.com/v1/customers -u ", ": -d name=Acme"}})
+	whsec := "whsec_" + generated(r, base62, 32)
+	add(Positive{Name: "stripe-webhook-secret/env-file", Detector: "stripe-webhook-secret",
+		Text:    "STRIPE_WEBHOOK_SECRET=" + whsec + "\n# from the endpoint's page in the Dashboard",
+		Secrets: []string{whsec}, Keep: []string{"STRIPE_WEBHOOK_SECRET=", "# from the endpoint's page in the Dashboard"}})
+
 	return out
 }
 
@@ -666,5 +686,14 @@ func negatives(r *rand.Rand) []Negative {
 			"http://u:%s@proxy:3128 https://ci:****@git.example.com/acme/x.git")
 	add("an Atlassian token's prefix, documented",
 		"Atlassian API tokens start with ATATT3xFfGF0 and end in a checksum; Jira issue ATATT-1234 tracks the rotation.")
+
+	// Stripe's public identifiers (Task 20528): a publishable key, which every
+	// page taking a card carries, and the IDs of the objects a webhook log
+	// names.
+	add("stripe publishable key and object ids",
+		"const stripe = Stripe('pk_live_51"+generated(r, base62, 97)+"');\n"+
+			"evt_"+generated(r, base62, 24)+" customer.subscription.updated cus_"+generated(r, base62, 14)+
+			" sub_"+generated(r, base62, 24)+" price_"+generated(r, base62, 24)+" in_"+generated(r, base62, 24)+
+			" whsec_ rotated; desk_live_rotation_window_ok")
 	return out
 }

@@ -723,6 +723,30 @@ var specs = []spec{
 		skipRejected: true,
 	},
 	{
+		name:  "stripe-secret-key",
+		label: "Stripe secret or restricted key",
+		recognises: "`sk_live_…` secret keys and `rk_live_…` restricted keys, and their test-mode `sk_test_…` and " +
+			"`rk_test_…` twins, with a body of 20 or more letters and digits (24 in older keys, 99 in newer ones). " +
+			"Publishable keys (`pk_live_…`) are public and are left alone, as is `sk_live_` ending a longer word.",
+		pattern:  `(?P<kind>[rs]k_(?:live|test)_)[0-9A-Za-z]{20,}`,
+		keywords: []string{"k_live_", "k_test_"},
+		before:   isWordByte,
+		// Rejected by its boundary or for a placeholder body. Every byte of a
+		// match is a word byte, so a candidate starting inside a rejected one
+		// follows a word byte and is rejected too, before its body is looked
+		// at.
+		skipRejected: true,
+	},
+	{
+		name:  "stripe-webhook-secret",
+		label: "Stripe webhook signing secret",
+		recognises: "`whsec_` followed by 20 or more letters, digits, `+`, `/` and `=`: the secret Stripe signs a " +
+			"webhook endpoint's deliveries with. Not when `whsec_` ends a longer word.",
+		pattern:  `(?P<kind>whsec_)[0-9A-Za-z+/=]{20,}`,
+		keywords: []string{"whsec_"},
+		before:   isWordByte,
+	},
+	{
 		name:  "aws-access-key-id",
 		label: "AWS access key ID",
 		recognises: "`AKIA`, `ASIA`, `ABIA` or `ACCA` followed by exactly 16 capitals and digits, " +

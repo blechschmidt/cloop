@@ -125,6 +125,12 @@ func TestEveryUnsafeRouteRefusesAPageElsewhere(t *testing.T) {
 			{"urlencoded form body", map[string]string{"Origin": own}, "application/x-www-form-urlencoded", `a=b`, "UNSUPPORTED_MEDIA_TYPE"},
 		}
 		for _, call := range unsafeRouteCalls(t, srv) {
+			if _, ok := crossSiteWritable[call.path]; ok {
+				// It authenticates every request itself, by a signature no
+				// page can make, and reads its body as JSON only:
+				// TestStripeWebhookTakesSignedNotificationsOnly.
+				continue
+			}
 			for _, c := range cases {
 				if c.want == "UNSUPPORTED_MEDIA_TYPE" && isCIRelay(call.path) {
 					// The relay's body is the Anthropic API's, and its
@@ -206,7 +212,8 @@ func TestUnsafeRoutesAdmitTheHubsOwnPagesAndBearerTokens(t *testing.T) {
 		r.Header.Set("Content-Type", "multipart/form-data; boundary=b")
 		before := reached
 		guarded.ServeHTTP(httptest.NewRecorder(), r)
-		if got, want := reached == before+1, multipartRoutes[call.path] || isCIRelay(call.path); got != want {
+		_, exempt := crossSiteWritable[call.path]
+		if got, want := reached == before+1, multipartRoutes[call.path] || isCIRelay(call.path) || exempt; got != want {
 			t.Errorf("%s %s with a multipart body: admitted=%v, want %v", call.method, call.path, got, want)
 		}
 	}

@@ -1036,6 +1036,7 @@ var hubHealthDocAnchors = []struct{ prefix, anchor string }{
 	{"egress.", "doctor-egress"},
 	{"knowledge.", "doctor-knowledge"},
 	{"cloudcost.", "doctor-cloudcost"},
+	{"billing.", "doctor-billing"},
 	{"projects.", "doctor-projects"},
 	{"storage.", "doctor-storage"},
 	{"statedb.", "doctor-storage"},
