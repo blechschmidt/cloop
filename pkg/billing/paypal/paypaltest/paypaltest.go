@@ -623,9 +623,14 @@ func (s *Server) makeCerts() error {
 	if err != nil {
 		return err
 	}
+	// Valid from long before any clock a test pins to, not from a day before
+	// the real one: a test whose clock is fixed in the past verifies the chain
+	// at that instant, and a certificate starting yesterday would have made it
+	// fail as soon as the calendar passed the pinned day.
 	now := time.Now()
+	notBefore := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "paypaltest root"},
-		NotBefore: now.Add(-24 * time.Hour), NotAfter: now.Add(10 * 365 * 24 * time.Hour), IsCA: true,
+		NotBefore: notBefore, NotAfter: now.Add(10 * 365 * 24 * time.Hour), IsCA: true,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
 	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
 	if err != nil {
@@ -638,7 +643,7 @@ func (s *Server) makeCerts() error {
 		return err
 	}
 	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: CertName,
-		Organization: []string{"PayPal fake"}}, NotBefore: now.Add(-24 * time.Hour),
+		Organization: []string{"PayPal fake"}}, NotBefore: notBefore,
 		NotAfter: now.Add(5 * 365 * 24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, s.caCert, &s.leafKey.PublicKey, caKey)
