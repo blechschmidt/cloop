@@ -162,7 +162,13 @@ act('toggleCompletedTasks', function() {
   showCompletedTasks = !showCompletedTasks;
   const btn = document.getElementById('toggleCompletedBtn');
   if (btn) btn.textContent = showCompletedTasks ? 'Hide completed' : 'Show completed';
-  if (appState) renderTasks(appState);
+  // With no state the press used to change the label and nothing else, which
+  // is what "I select Show completed and the completed tasks do not show"
+  // looks like from the outside (Task 51). Read the state the page is
+  // missing instead; render() comes back through here with the toggle already
+  // set, so the press takes effect as soon as the answer lands.
+  if (!appState) { requestFullState(); return; }
+  renderTasks(appState);
 });
 
 function renderTasks(s) {

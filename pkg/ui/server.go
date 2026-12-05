@@ -3378,6 +3378,15 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+		} else if !errors.Is(err, statedb.ErrProjectNotFound) {
+			// As on the WebSocket path (Task 51): a stream that opens without
+			// its baseline is a hole the client has to fill over HTTP, and
+			// silence about it cost an operator a long search. A directory
+			// that is not a project is an absence, not a fault, and stays
+			// quiet.
+			s.log().WithContext(r.Context()).Warn(logger.EventStep, 0,
+				"stream: opened without its project's state; the client will read it over HTTP",
+				map[string]interface{}{"project": c.workDir, "error": err.Error()})
 		}
 
 		// The Event History sync point, as on the WebSocket path (Task 20384).
@@ -3756,6 +3765,22 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 					_ = wsWrite(ctx, conn, msg)
 				}
 			}
+		} else if !errors.Is(err, statedb.ErrProjectNotFound) {
+			// Said rather than swallowed (Task 51). This frame is the only
+			// full state a stream ever carries; the deltas that follow are
+			// merged into it. Withholding it silently left the client with no
+			// baseline for them, and the dashboard showing a project built out
+			// of whatever had changed since. The client recovers by reading
+			// /api/state itself, but an operator looking at why a task list
+			// came up short deserves to find this in the log.
+			//
+			// A directory that is not a cloop project is not that: there is no
+			// state to open and the page has nothing to show either way, so it
+			// is left as quiet as it has always been — the same distinction
+			// handleState draws between a fault and an absence (Task 20254).
+			s.log().WithContext(ctx).Warn(logger.EventStep, 0,
+				"stream: opened without its project's state; the client will read it over HTTP",
+				map[string]interface{}{"project": workDir, "error": err.Error()})
 		}
 
 		// Where the Event History pushes this stream will receive begin

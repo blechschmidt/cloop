@@ -195,6 +195,27 @@ function harnessRefused(d, idx) {
   return true;
 }
 
+// requestFullState reads the selected project's whole state and renders it.
+//
+// The page's baseline normally arrives as the opening task_update of a new
+// stream, and the deltas that follow are merged into it. This is the recovery
+// for having no baseline at all — the opening frame never arrived, or the
+// stream the page has was opened before the project was selected — and it is
+// the only thing that can restore a plan a delta cannot describe.
+//
+// One read at a time: a project under a live run produces deltas every second
+// or so, and a fetch per delta would be a request storm for a page that is
+// one answer away from being correct.
+let fullStatePending = false;
+function requestFullState() {
+  if (fullStatePending || noneOpen()) return;
+  fullStatePending = true;
+  api(pUrl('/api/state'))
+    .then(s => { try { render(s); } catch(_) {} })
+    .catch(() => {})
+    .then(() => { fullStatePending = false; });
+}
+
 // applyStateDiff merges a server-side state_diff envelope into the local
 // appState and then re-renders. The envelope shape (Task 20132):
 //
@@ -209,9 +230,19 @@ function harnessRefused(d, idx) {
 // as a field-merge; removing a task that's already gone is a no-op. This
 // keeps the client consistent if it receives a diff before its initial
 // /api/state response (race on first connect) or after a reconnect/resync.
+//
+// A delta is only meaningful against the state it was computed from, so one
+// that arrives while this page holds no state is refused and the full state
+// is read instead (Task 51). Merging it into an empty object instead
+// *fabricated* a project out of the delta: the plan became the handful of
+// tasks that happened to change, every task the delta did not mention was
+// absent, and since Task 20134 took the per-switch /api/state refetch away
+// nothing restored them. What the user saw was a project whose completed
+// tasks were simply missing, with "Show completed" revealing nothing — for
+// as long as the page stayed open.
 function applyStateDiff(diff) {
   if (!diff || typeof diff !== 'object') return;
-  if (!appState) appState = {};
+  if (!appState) { requestFullState(); return; }
   if (!appState.plan)       appState.plan       = {tasks: []};
   if (!appState.plan.tasks) appState.plan.tasks = [];
 

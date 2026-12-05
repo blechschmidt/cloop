@@ -49,6 +49,34 @@ let wsConn = null;      // active WebSocket
 let sseUsed = false;    // true when we fell back to SSE
 let streamOpens = 0;   // streams opened; past the first, a reconnect
 
+// wsOpened is every socket this page has constructed and not yet seen close,
+// in order (Task 51). wsConn alone was not enough to guarantee "one stream
+// per page": a superseded socket's close handler ran after connectWS() had
+// already installed the new socket in wsConn and cleared the slot, so the next
+// switch found nothing to close and left a live, project-scoped subscription
+// behind — one per switch, until the hub's per-IP WebSocket cap refused the
+// page any further streams. The list is the record a single variable could
+// not keep; it is kept short by closeStraySockets and by every close.
+let wsOpened = [];
+
+// closeStraySockets closes every socket this page has open.
+//
+// Called from connectWS, so a project switch cannot leave a subscription to
+// the project being left behind. A stray socket is not merely wasteful: the
+// hub goes on loading and pushing that project's state to this page for as
+// long as it is in the room, and each one spends one of the eight connections
+// the hub admits per IP — a budget shared by every tab the user has open.
+function closeStraySockets() {
+  const stray = wsOpened;
+  wsOpened = [];
+  for (const old of stray) {
+    // Says "this close was ours" to the handler below, which must neither
+    // reconnect nor report the stream as lost.
+    old._intentional = true;
+    try { old.close(); } catch(_) {}
+  }
+}
+
 // ── Presence ─────────────────────────────────────────────────────────────────
 
 // myClientID: set on first WS presence message so we can highlight "you".
@@ -493,6 +521,13 @@ function _wsURL() {
 }
 
 function connectWS() {
+  // Every socket still open, not just the one in wsConn: each close is
+  // marked intentional so onclose neither probes /api/state nor schedules a
+  // backoff reconnect — the new stream below handles that. Above the SSE
+  // branch because the invariant is "one stream per page" whichever kind of
+  // stream this page ended up with.
+  closeStraySockets();
+  wsConn = null;
   // Already fell back to SSE: re-open that stream instead of retrying an
   // upgrade this proxy has shown it will block. The reconnect still matters
   // — every caller of connectWS() is a project switch, and the server scopes
@@ -502,13 +537,6 @@ function connectWS() {
   if (sseUsed) {
     connectSSE();
     return;
-  }
-  if (wsConn) {
-    // Mark this close as intentional so onclose doesn't probe /api/state and
-    // schedule a backoff reconnect — the immediate new WebSocket() handles it.
-    wsConn._intentional = true;
-    wsConn.close();
-    wsConn = null;
   }
   const url   = _wsURL();
   const dot   = document.getElementById('liveDot');
@@ -521,6 +549,7 @@ function connectWS() {
   let ws;
   try { ws = new WebSocket(url); } catch(_) { _fallbackToSSE(); return; }
   wsConn = ws;
+  wsOpened.push(ws);
 
   ws.onopen = () => {
     wsBackoff = 1000; // reset on successful connect
@@ -563,6 +592,20 @@ function connectWS() {
 
   ws.onclose = (ev) => {
     const intentional = !!(ws && ws._intentional);
+    // This socket is no longer anyone's to close.
+    wsOpened = wsOpened.filter(s => s !== ws);
+    // A socket the page has already *replaced* says nothing about the live one
+    // (Task 51). close() only starts a handshake, so this handler runs after
+    // connectWS() has installed the successor in wsConn — and clearing the slot
+    // here was what let a live subscription survive every project switch. It
+    // must not clear the dot either: the stream the user is on is connected,
+    // and saying otherwise made the indicator lie for a second on every switch.
+    //
+    // Only when there *is* a successor. With wsConn empty this close is the
+    // page's last stream going away, whoever closed it, and the probe below is
+    // how a lapsed session is noticed — including a second refusal, which must
+    // still reach the banner that says the sign-in ended (Task 20330).
+    if (wsConn && wsConn !== ws) return;
     wsConn = null;
     if (dot) dot.classList.remove('connected');
     // Intentional close (project switch) is already followed by a new

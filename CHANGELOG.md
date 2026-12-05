@@ -1892,6 +1892,28 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **A project's completed tasks no longer go missing from the Tasks tab.**
+  "Show completed" showed nothing for a project the user had been in and out
+  of, while the hub, its API and its database all held every task. Two things
+  behind it, both in the page. A project switch leaked the stream it switched
+  away from — `close()` only starts a handshake, and the old socket's close
+  handler then cleared the slot its successor was already in, so the next
+  switch found nothing to close — until a page held eight live subscriptions to
+  projects nobody was looking at, which is the whole of what the hub admits per
+  IP across all of one person's tabs; past that it refused the page any further
+  stream. And a `state_diff` that arrived with no state to merge into was
+  merged into an empty object anyway, so the plan became the few tasks the
+  delta named and the project's whole completed history was simply absent —
+  permanently, since a stream carries a full state only when it opens. A page
+  now keeps one stream however long it is browsed, closing every socket it
+  opened on each switch and no longer letting a superseded socket's late close
+  disown the live one, blank the live indicator or schedule a reconnect; a
+  delta with no baseline is refused and the full state read instead, once at a
+  time; and "Show completed" pressed before any state has arrived asks for that
+  state rather than moving its own label and stopping. A stream whose opening
+  frame is withheld because the project's state could not be read says so in
+  the hub's log instead of leaving the client a silent hole (Task 51).
+
 - **A run a lifted customer hold stopped now resumes on its executor pool.**
   When a customer's budget hold or past-due account stopped a run of a project
   bound to an executor pool, lifting the hold left the run paused, saying to
