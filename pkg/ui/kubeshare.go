@@ -366,11 +366,37 @@ func (o ownerStanding) denyReason() string {
 // readOwnerStanding reads owner's standing — a normalised owner key
 // (secretbroker.NormalizeOwner) — from the control plane's database.
 func readOwnerStanding(db *statedb.DB, owner string) (ownerStanding, error) {
-	var out ownerStanding
-	bindings, err := db.ListRoleBindings()
-	if err != nil {
-		return out, err
+	return ownerStandingsReader(db)(owner)
+}
+
+// ownerStandingsReader answers readOwnerStanding for any number of owners
+// from one read of the deny bindings and the directory, made on the first
+// question: a person's spend walking every budget shared with them asks once
+// per share (budget_shares.go).
+func ownerStandingsReader(db *statedb.DB) func(owner string) (ownerStanding, error) {
+	var (
+		read     bool
+		bindings []statedb.RoleBindingRow
+		users    []statedb.SCIMUserRow
+		err      error
+	)
+	return func(owner string) (ownerStanding, error) {
+		if !read {
+			read = true
+			if bindings, err = db.ListRoleBindings(); err == nil {
+				users, err = db.ListSCIMUsers()
+			}
+		}
+		if err != nil {
+			return ownerStanding{}, err
+		}
+		return standingIn(bindings, users, owner), nil
 	}
+}
+
+// standingIn is owner's standing among bindings and users.
+func standingIn(bindings []statedb.RoleBindingRow, users []statedb.SCIMUserRow, owner string) ownerStanding {
+	var out ownerStanding
 	for i, b := range bindings {
 		if b.Effect != statedb.RoleEffectDeny || b.Project != "" || b.Executor != "" {
 			continue
@@ -387,17 +413,13 @@ func readOwnerStanding(db *statedb.DB, owner string) (ownerStanding, error) {
 			break
 		}
 	}
-	users, err := db.ListSCIMUsers()
-	if err != nil {
-		return out, err
-	}
 	for i, u := range users {
 		if !u.Active && scimUserIs(u, owner) {
 			out.deactivated = &users[i]
 			break
 		}
 	}
-	return out, nil
+	return out
 }
 
 // scimUserIs reports whether provisioned user u is the hub identity owner.

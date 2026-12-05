@@ -85,6 +85,7 @@
         ['Running tasks', n('tasks'),    'stopped'],
         ['Project memberships', n('memberships'), 'removed'],
         ['Team memberships', n('team_memberships'), 'removed'],
+        ['Budget shares', n('budget_shares'), 'removed'],
         ['Grants over personal secrets', c('grants'), 'revoked'],
         ['Personal secrets', c('secrets'), keep ? 'kept (legal hold)' : 'destroyed'],
         ['Pending grant requests', c('requests'), 'withdrawn'],
@@ -231,6 +232,7 @@
         ['Running tasks stopped', n('tasks_stopped')],
         ['Project memberships removed', n('memberships_revoked')],
         ['Team memberships removed', n('team_memberships_revoked')],
+        ['Budget shares removed', n('budget_shares_removed')],
         ['Grants over personal secrets revoked', n('grants_revoked')],
         ['Shared credentials given back', n('shares_removed')],
         keep ? ['Personal secrets kept (legal hold)', n('secrets_kept')]

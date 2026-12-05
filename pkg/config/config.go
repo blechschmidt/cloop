@@ -2480,11 +2480,25 @@ type QuotasConfig struct {
 
 	// Bindings narrow (or widen) limits per claim value.
 	Bindings []QuotaBinding `yaml:"bindings,omitempty"`
+
+	// BudgetSharing lets each person share their daily budget with named
+	// colleagues from the Budget tab (Task 20535): a colleague whose own
+	// daily_token_budget or daily_cost_usd is spent then carries on, on the
+	// sharer's budget, up to the caps the sharer set. On unless set to false.
+	// Turning it off keeps the shares people made but makes them inert: no
+	// run draws on one, and nobody can make or change one.
+	BudgetSharing *bool `yaml:"budget_sharing,omitempty"`
 }
 
 // Configured reports whether any quota policy was written.
 func (q QuotasConfig) Configured() bool {
 	return len(q.Defaults) > 0 || len(q.Bindings) > 0
+}
+
+// BudgetSharingEnabled reports whether people may share their daily budgets:
+// true unless ui.quotas.budget_sharing is set to false.
+func (q QuotasConfig) BudgetSharingEnabled() bool {
+	return q.BudgetSharing == nil || *q.BudgetSharing
 }
 
 // QuotaBinding is one claim→limits binding in ui.quotas.bindings. It mirrors

@@ -237,6 +237,15 @@ type TeamMembershipRef struct {
 	Identity string `json:"identity"`
 }
 
+// BudgetShareRef is one budget share naming the identity (Task 20535): a
+// share of their own daily budget, or a colleague's budget shared with them.
+// Removed outright: a departed person's budget pays for nobody's runs, and
+// nobody's budget pays for theirs.
+type BudgetShareRef struct {
+	Owner  string `json:"owner"`
+	Sharee string `json:"sharee"`
+}
+
 // Failure records a surface that could not be severed, so a partial run is
 // legible instead of being reported as a success.
 type Failure struct {
@@ -271,6 +280,10 @@ type Plan struct {
 	// group drops them; the deny binding keeps them out meanwhile.
 	TeamMemberships []TeamMembershipRef `json:"team_memberships"`
 
+	// BudgetShares are the budget shares naming this identity either way
+	// (Task 20535). Removed in the credential transaction.
+	BudgetShares []BudgetShareRef `json:"budget_shares"`
+
 	// Credentials is what the identity keeps on the hub — personal secrets,
 	// the grants over them, pending requests, Claude logins (Task 20400).
 	// Destroyed after the transaction, or kept under a legal hold.
@@ -302,7 +315,8 @@ type HoldRef struct {
 func (p Plan) Empty() bool {
 	return len(p.Sessions) == 0 && len(p.Tokens) == 0 && len(p.Glasses) == 0 &&
 		len(p.Denies) == 0 && len(p.Leases) == 0 && len(p.Tasks) == 0 &&
-		len(p.Memberships) == 0 && len(p.TeamMemberships) == 0 && p.Credentials.Empty()
+		len(p.Memberships) == 0 && len(p.TeamMemberships) == 0 && len(p.BudgetShares) == 0 &&
+		p.Credentials.Empty()
 }
 
 // Report is the outcome of a run. A dry run returns the Plan with DryRun set
@@ -328,6 +342,9 @@ type Report struct {
 	// TeamMembershipsRevoked are the named team memberships actually removed
 	// (Task 20478).
 	TeamMembershipsRevoked []TeamMembershipRef `json:"team_memberships_revoked,omitempty"`
+
+	// BudgetSharesRemoved are the budget shares actually removed (Task 20535).
+	BudgetSharesRemoved []BudgetShareRef `json:"budget_shares_removed,omitempty"`
 
 	// What became of the stored credentials (Task 20400). Under a legal hold
 	// SecretsKept replaces SecretsDeleted, and each Claude copy reports Kept.
@@ -585,6 +602,9 @@ func Run(o Options) (Report, error) {
 			Team: m.TeamSlug, Identity: m.IdentityKey,
 		})
 	}
+	for _, b := range applied.BudgetShares {
+		rep.BudgetSharesRemoved = append(rep.BudgetSharesRemoved, BudgetShareRef{Owner: b.Owner, Sharee: b.Sharee})
+	}
 
 	// 2. Leases. Released after the credentials so a task that reacts to losing
 	//    its secrets cannot re-authenticate to get them back.
@@ -702,15 +722,16 @@ func credentialAuditEvents(plan Plan, o Options, a statedb.OffboardApplied) ([]*
 	// The summary comes first so a reviewer reading the chain in order meets
 	// the operation before its parts.
 	if err := add(auditaction.ActionUserOffboard, map[string]any{
-		"sessions":    len(a.Sessions),
-		"tokens":      len(a.Tokens),
-		"glasses":     len(a.Glasses),
-		"denies":      len(a.DenyBindingIDs),
-		"leases":      len(plan.Leases),
-		"tasks":       len(plan.Tasks),
-		"projects":    len(plan.Projects),
-		"memberships": len(a.Members),
-		"teams":       len(a.TeamMembers),
+		"sessions":      len(a.Sessions),
+		"tokens":        len(a.Tokens),
+		"glasses":       len(a.Glasses),
+		"denies":        len(a.DenyBindingIDs),
+		"leases":        len(plan.Leases),
+		"tasks":         len(plan.Tasks),
+		"projects":      len(plan.Projects),
+		"memberships":   len(a.Members),
+		"teams":         len(a.TeamMembers),
+		"budget_shares": len(a.BudgetShares),
 		// The stored footprint, as planned: it is destroyed after this
 		// transaction commits, and each piece has its own row then.
 		"personal_secrets": len(plan.Credentials.Secrets),
@@ -761,6 +782,18 @@ func credentialAuditEvents(plan Plan, o Options, a statedb.OffboardApplied) ([]*
 		}
 		if err := add(auditaction.ActionUserOffboardMembership, map[string]any{
 			"count": len(a.Members), "projects": projects, "teams": teams}); err != nil {
+			return nil, err
+		}
+	}
+	if len(a.BudgetShares) > 0 {
+		// Each share by both its people: once the rows are gone, "whose
+		// budget did they spend, and who spent theirs" has no other answer.
+		shares := make([]string, 0, len(a.BudgetShares))
+		for _, b := range a.BudgetShares {
+			shares = append(shares, b.Owner+" → "+b.Sharee)
+		}
+		if err := add(auditaction.ActionUserOffboardBudgetShare, map[string]any{
+			"count": len(a.BudgetShares), "shares": shares}); err != nil {
 			return nil, err
 		}
 	}

@@ -164,6 +164,23 @@ func BuildPlan(o Options) (Plan, error) {
 		}
 	}
 
+	// Budget shares naming the person either way (Task 20535), read the same
+	// way and for the same reason: Run removes them by identity.
+	if shares, err := o.DB.ListBudgetShares(); err != nil {
+		plan.Warnings = append(plan.Warnings,
+			fmt.Sprintf("could not enumerate budget shares: %v", err))
+	} else {
+		keys := map[string]bool{}
+		for _, k := range target.OwnerKeys() {
+			keys[k] = true
+		}
+		for _, b := range shares {
+			if keys[b.Owner] || keys[b.Sharee] {
+				plan.BudgetShares = append(plan.BudgetShares, BudgetShareRef{Owner: b.Owner, Sharee: b.Sharee})
+			}
+		}
+	}
+
 	// A legal hold placed on any spelling of the person (Task 20415) keeps
 	// what they stored, as --keep-credentials does. Unreadable holds keep it
 	// too: an offboarding that cannot tell whether evidence is under a hold

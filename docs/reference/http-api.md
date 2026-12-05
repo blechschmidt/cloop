@@ -93,11 +93,11 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-443 endpoints, by the permission each one requires:
+447 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `public` (no permission) | 84 |
+| `public` (no permission) | 87 |
 | `audit.read` | 5 |
 | `config.write` | 19 |
 | `executor.manage` | 51 |
@@ -106,7 +106,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `project.readers` | 2 |
 | `project.share` | 3 |
 | `project.write` | 17 |
-| `run.start` | 6 |
+| `run.start` | 7 |
 | `run.stop` | 3 |
 | `sandbox.attach` | 2 |
 | `secret.grant` | 15 |
@@ -142,6 +142,10 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/budget` | `project.read` | project |
 | PUT | `/api/budget/global` | `config.write` | global |
 | PUT | `/api/budget/project` | `config.write` | project |
+| DELETE | `/api/budget/shared-with-me/{owner}` | `public` | global |
+| GET | `/api/budget/shares` | `public` | global |
+| PUT | `/api/budget/shares/{identity}` | `run.start` | global |
+| DELETE | `/api/budget/shares/{identity}` | `public` | global |
 | POST | `/api/chat` | `task.mutate` | project |
 | GET | `/api/chat/history` | `project.read` | project |
 | POST | `/api/chat/plan` | `task.mutate` | project |

@@ -205,8 +205,14 @@ var publicRoutes = map[string]runRoute{
 	"/api/approvals":          {class: refusedClass, handlers: []string{"handleApprovals"}, why: behindAuth},
 	"/api/approvals/count":    {class: refusedClass, handlers: []string{"handleApprovalsCount"}, why: behindAuth},
 	"/api/quota/me":           {class: refusedClass, handlers: []string{"handleQuotaMe"}, why: behindAuth},
-	"/api/glasses/link":       {class: refusedClass, handlers: []string{"handleGlassesLinkGet", "handleGlassesLinkCreate", "handleGlassesLinkRevoke"}, why: behindAuth},
-	"/api/glasses/telemetry":  {class: refusedClass, handlers: []string{"handleGlassesTelemetryIngest"}, why: behindAuth},
+	// A person's daily budget and its shares (Task 20535): self-scoped, for
+	// a person's own session or token.
+	"/api/budget/shares":            {class: refusedClass, handlers: []string{"handleBudgetShares"}, why: behindAuth},
+	"/api/budget/shares/{identity}": {class: refusedClass, handlers: []string{"handleBudgetShareStop"}, why: behindAuth},
+	"/api/budget/shared-with-me/{owner}": {class: refusedClass, handlers: []string{"handleBudgetShareGiveBack"},
+		why: behindAuth},
+	"/api/glasses/link":      {class: refusedClass, handlers: []string{"handleGlassesLinkGet", "handleGlassesLinkCreate", "handleGlassesLinkRevoke"}, why: behindAuth},
+	"/api/glasses/telemetry": {class: refusedClass, handlers: []string{"handleGlassesTelemetryIngest"}, why: behindAuth},
 	"/api/glasses/telemetry/config": {class: refusedClass, handlers: []string{"handleGlassesTelemetryClientConfig"},
 		why: behindAuth},
 }

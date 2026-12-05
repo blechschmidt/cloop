@@ -3663,6 +3663,13 @@ seconds, so the run ends at the first task boundary after the budget runs out,
 with `quota.spend_refused` in the audit trail naming the identity, the limit
 and the usage. The other ceilings only limit the next request.
 
+If colleagues share their daily budgets with the identity, a lower limit does
+not stop its runs: once its own budget is spent they carry on, on the shared
+ones ([sharing a daily budget](../security/model.md#sharing-a-daily-budget)).
+Set the limit to `0`, which no share lifts, or deny the identity. The Budget
+tab of each colleague lists who they share with, and `quota.budget_share_used`
+rows name the runs that drew on a share.
+
 `cloop hub quota list` shows *how much* an identity is over. To see *where it
 went*, use `GET /api/cost/identities?window=today` across the fleet, or
 `cloop cost report --by-identity` inside one project. See

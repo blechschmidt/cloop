@@ -359,11 +359,12 @@ func (svc *modelRelayService) admit(s *claudeproxy.Session, _ string) *claudepro
 	if hub == nil || s.Payer == "" {
 		return nil
 	}
-	e := hub.quotas()
-	if e == nil {
+	if hub.quotas() == nil {
 		return nil
 	}
-	err := e.CheckSpendIdentity(s.Payer)
+	// With the budgets colleagues shared with the payer (Task 20535): a call
+	// is refused only once none of them has room either.
+	err := hub.checkSpendShared(nil, s.Payer)
 	if err == nil {
 		return nil
 	}
@@ -423,7 +424,10 @@ func (svc *modelRelayService) onSpend(s *claudeproxy.Session, sp claudeproxy.Spe
 	hubmetrics.ModelRelayCostUSD.Add(usd)
 
 	if hub := modelRelayHub.Load(); hub != nil && s.Payer != "" {
-		hub.RecordQuotaSpend(s.Payer, float64(sp.Tokens()), usd)
+		// The payer's own budget while it has room, then one a colleague
+		// shared with them (Task 20535); a run says once that it moved.
+		hub.chargeSpend(s.Payer, float64(sp.Tokens()), usd,
+			sharedBudgetRun{key: "relay:" + s.ID, relaySession: s.ID, project: s.Project})
 	}
 	// And on the usage ledger, as the API counted it (Task 20524).
 	recordRelayUsage(svc.auditDB, svc.usageBy, metering.SourceModelRelay, s, sp, usd)

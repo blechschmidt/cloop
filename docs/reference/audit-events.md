@@ -50,7 +50,7 @@ the other.
 
 ## Who may read these
 
-Reading all 308 of the actions below requires the `audit.read` permission, held by `admin`.
+Reading all 312 of the actions below requires the `audit.read` permission, held by `admin`.
 
 The trail is one table behind one pair of admin-only endpoints, so the
 permission does not vary by action today. It is recorded per action anyway,
@@ -76,7 +76,7 @@ whichever one happened to be opened.
 
 | Home | Meaning | Actions |
 | --- | --- | --- |
-| `control-plane` | the hub's own state.db | 274 |
+| `control-plane` | the hub's own state.db | 278 |
 | `project` | the project's .cloop/state.db | 30 |
 | `either` | whichever chain the decision was scoped to | 4 |
 
@@ -88,10 +88,10 @@ Everything else is recorded in the hub's own state.db.
 
 ## Actions by family
 
-308 actions in 57 families. Every action is listed: this section is the whole
+312 actions in 57 families. Every action is listed: this section is the whole
 vocabulary of the `event_type` column.
 
-[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (4) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (17) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`team.*`](#team) (5) · [`customer.*`](#customer) (21) · [`billing.*`](#billing) (12) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
+[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (7) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (18) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`team.*`](#team) (5) · [`customer.*`](#customer) (21) · [`billing.*`](#billing) (12) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
 
 ### task.*
 
@@ -847,6 +847,9 @@ Payload keys, on every action above: `id`, `effect`, `claim`, `value`, `role`, `
 
 | Action | Entity | Home | Stability | Fires when |
 | --- | --- | --- | --- | --- |
+| `quota.budget_share` | `budget_share` | control-plane | stable | A person shares their daily budget with another person on the Budget tab, or changes the daily caps of a share they made. |
+| `quota.budget_share_used` | `project` | control-plane | stable | A run's spend starts going to a budget a colleague shared with the person the run is for, because that person's own daily budget is spent. |
+| `quota.budget_unshare` | `budget_share` | control-plane | stable | A budget share ends: its owner stops it, or the person it names gives it back. |
 | `quota.denied` | `quota` | control-plane | stable | Admission control refuses an operation because the caller is at a resource ceiling. |
 | `quota.override_cleared` | `quota` | control-plane | stable | A per-identity override is removed and the identity returns to the default ceiling. |
 | `quota.override_set` | `quota` | control-plane | stable | A per-identity quota override is written, from the UI or the CLI. |
@@ -854,14 +857,20 @@ Payload keys, on every action above: `id`, `effect`, `claim`, `value`, `role`, `
 
 Payload keys:
 
+- `quota.budget_share` — `owner`, `sharee`, `daily_usd_cap`, `daily_token_cap`, `previous_usd_cap`, `previous_token_cap`, `created`
+- `quota.budget_share_used` — `project`, `identity`, `owner`, `tokens`, `usd`, `resource`
+- `quota.budget_unshare` — `owner`, `sharee`, `daily_usd_cap`, `daily_token_cap`, `cause`
 - `quota.denied` — `limit`, `used`, `requested`, `source`, `transient`, `method`, `path`
 - `quota.override_cleared` — `target`, `identity`, `cleared_limits`, `reason`, `via`, `os_user`
 - `quota.override_set` — `target`, `identity`, `limits`, `unset`, `reason`, `via`, `os_user`
 - `quota.spend_refused` — `identity`, `resource`, `limit`, `used`, `source`, `project`, `run_id`, `reason`, `outcome`
 
+- `quota.budget_share` — `entity_id` is `<owner>→<sharee>`. A cap of 0 is no cap of the share's own: the owner's daily budget still bounds it. Sharing moves who pays for the person's runs once their own budget is spent; it gives them no credential.
+- `quota.budget_share_used` — Once per run and share: the run's later spend on the same share is counted, not recorded again. `resource` names the person's own budget that was spent.
+- `quota.budget_unshare` — `cause` is `stopped` (the owner) or `given_back` (the person). An offboarding removes shares under `user.offboard_budget_share` instead.
 - `quota.denied` — The identity is the row's actor and the resource is its entity id, so neither repeats in the payload.
 - `quota.override_set` — Two emitters with different shapes: the UI writes `target` plus one key per resource, the CLI writes `identity` with the limits nested under `limits`.
-- `quota.spend_refused` — Enforced between tasks, not mid-task: a task already running is allowed to finish. A host_budget stop names the run and the budget's own message, and no identity: the host-wide budget is nobody's.
+- `quota.spend_refused` — Enforced between tasks, not mid-task: a task already running is allowed to finish. A host_budget stop names the run and the budget's own message, and no identity: the host-wide budget is nobody's. A run is stopped only once the budgets shared with its identity have no room left either (`quota.budget_share_used`).
 
 ### resource_ceiling.*
 
@@ -996,6 +1005,7 @@ Payload keys, on every action above: `scope`
 | `user.hold_place` | `user` | control-plane | stable | A legal hold is placed on an identity, or its reason restated (`cloop hub user hold`), or an offboarding run with --keep-credentials records the hold it was given. |
 | `user.hold_release` | `user` | control-plane | stable | A legal hold is released. |
 | `user.offboard` | `user` | control-plane | stable | An identity is offboarded, summarising every surface the operation touched. |
+| `user.offboard_budget_share` | `user` | control-plane | stable | Offboarding removes the identity's budget shares: the shares of its own daily budget, and every colleague's budget shared with it. |
 | `user.offboard_claude` | `user` | control-plane | stable | Offboarding ends the identity's Claude Code logins on every hub member: cancels one in flight, logs each home out and removes it. |
 | `user.offboard_deny` | `user` | control-plane | stable | Offboarding writes deny bindings so a stale IdP mapping cannot re-admit the identity. |
 | `user.offboard_glasses` | `user` | control-plane | stable | Offboarding revokes the identity's display-glasses links. |
@@ -1016,6 +1026,7 @@ Payload keys:
 - `user.hold_place` — `identity`, `hold_reason`, `placed_at`, `reason`, `via`, `os_user`, `identity_input`, `subjects`, `emails`
 - `user.hold_release` — `identity`, `hold_reason`, `placed_at`, `placed_by`, `reason`, `via`, `os_user`
 - `user.offboard` — `sessions`, `tokens`, `glasses`, `denies`, `leases`, `tasks`, `projects`, `memberships`, `teams`, `personal_secrets`, `personal_grants`, `grant_requests`, `claude_homes`, `legal_hold`, `warnings`, `identity`, `identity_input`, `subjects`, `emails`, `reason`, `via`
+- `user.offboard_budget_share` — `count`, `shares`, `identity`, `identity_input`, `subjects`, `emails`, `reason`, `via`
 - `user.offboard_claude` — `copies`, `removed`, `logged_out`, `logins_cancelled`, `unreached`, `kept`, `identity`, `identity_input`, `subjects`, `emails`, `reason`, `via`
 - `user.offboard_deny` — `count`, `bindings`, `claims`, `identity`, `identity_input`, `subjects`, `emails`, `reason`, `via`
 - `user.offboard_glasses` — `count`, `links`, `identity`, `identity_input`, `subjects`, `emails`, `reason`, `via`

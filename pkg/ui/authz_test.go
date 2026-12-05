@@ -137,6 +137,15 @@ var publicRouteAllowlist = map[string]string{
 	"POST /api/device/deny": "refusing a code a terminal asked for (Task 20412): self-scoped, browser sessions only, " +
 		"and denying grants nothing",
 	"GET /api/me": "reports the caller's own permissions; the UI cannot render without it",
+	"GET /api/budget/shares": "the caller's own daily budget and the budget shares naming them (Task 20535): " +
+		"self-scoped like /api/quota/me — the handler takes no identity and answers only for the person the " +
+		"session or token acts for, so there is nobody else's to reach; a static token is told it has no budget",
+	"DELETE /api/budget/shares/{identity}": "the caller stopping a share of their own daily budget (Task 20535): " +
+		"self-scoped — the share removed is always the caller's own, keyed by the identity the session acts " +
+		"for, and ending it only takes away; a person demoted below run.start must still be able to stop " +
+		"colleagues spending their budget",
+	"DELETE /api/budget/shared-with-me/{owner}": "the caller giving back a budget a colleague shared with them " +
+		"(Task 20535): self-scoped — it removes only a share naming the caller, and only takes away",
 	"POST /api/billing/stripe/webhook": "Stripe's notifications (Task 20528). Stripe holds no session and must hold " +
 		"no credential of the hub's: every delivery is authenticated by the Stripe-Signature HMAC over its body " +
 		"with the endpoint's signing secret, compared in constant time, refused outside a five-minute tolerance " +

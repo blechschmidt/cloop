@@ -415,6 +415,11 @@ function handleRealtimeMsg(type, data, scope) {
       // itself (Task 20427). Lease and grant churn does not.
       if (/^(request_|offboarded$)/.test((data && data.event) || '')) approvalsChanged(data);
       break;
+    case 'budget_shares':
+      // A budget share changed (Task 20535): an open Budget tab re-reads the
+      // caller's own view, which is all the route answers.
+      if (activeTab === 'budget') panelIf('budget', 'loadBudgetShares');
+      break;
     case 'approvals_update':
       // A token started waiting, was approved or revoked, or the notifier
       // recorded a request change no dashboard handler made (Task 20427).

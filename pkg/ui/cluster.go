@@ -439,6 +439,9 @@ func (s *Server) startClusterBus() {
 	n.Subscribe(busTopicEdit, s.onBusEdit)
 	n.Subscribe(busTopicInvalidate, s.onBusInvalidate)
 	n.Subscribe(busTopicOffboard, s.onBusOffboard)
+	// A budget share changed on another member (Task 20535): this member's
+	// dashboards of its people re-read their Budget tab.
+	n.Subscribe(busTopicBudgetShares, s.onBusBudgetShares)
 	// Another process took a hub CA rotation step (Task 20438): re-read the
 	// CAs now rather than at the next minute's tick, and report on them soon
 	// (Task 20446).

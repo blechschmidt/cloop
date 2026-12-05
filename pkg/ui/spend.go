@@ -47,6 +47,7 @@ package ui
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -174,6 +175,9 @@ func (s *Server) openSpendCursor(workDir, identity string) {
 		s.log().Warn(logger.EventAuthz, 0, "spend: open cursor",
 			map[string]interface{}{"error": err.Error(), "project": workDir})
 	}
+	// A new run starts on its own person's budget, and says so again if it
+	// comes to draw on a shared one (Task 20535).
+	s.budgetDraws.forget(workDir)
 }
 
 // drainSpend books every cost row this hub has not yet charged, and reports
@@ -187,6 +191,16 @@ func (s *Server) drainSpend(workDir string) (identity string, denial error) {
 	if e == nil || workDir == "" {
 		return "", nil
 	}
+
+	// A run starting on a budget a colleague shared says so in its log and on
+	// the audit trail (Task 20535) once spendMu is let go: deferred first, so
+	// it runs after the unlock below.
+	var announce []func()
+	defer func() {
+		for _, f := range announce {
+			f()
+		}
+	}()
 
 	spendMu.Lock()
 	defer spendMu.Unlock()
@@ -239,10 +253,9 @@ func (s *Server) drainSpend(workDir string) (identity string, denial error) {
 			// otherwise cancel out every honest row beside it — turning
 			// under-reporting, which the threat model accepts, into a way to
 			// zero the bill outright.
-			tokens += nonNegative(float64(row.InputTokens)) +
-				nonNegative(float64(row.OutputTokens)) +
-				nonNegative(float64(row.ThinkingTokens))
-			usd += nonNegative(row.EstimatedUSD)
+			tokens = boundedSpend(tokens + boundedSpend(float64(row.InputTokens)) +
+				boundedSpend(float64(row.OutputTokens)) + boundedSpend(float64(row.ThinkingTokens)))
+			usd = boundedSpend(usd + boundedSpend(row.EstimatedUSD))
 			if row.RowID > next {
 				next = row.RowID
 			}
@@ -265,7 +278,12 @@ func (s *Server) drainSpend(workDir string) (identity string, denial error) {
 			break
 		}
 		if !relayed {
-			e.Spend(cursor.Identity, tokens, usd)
+			// To the person's own budget while it has room, then to one a
+			// colleague shared with them (Task 20535, budget_shares.go).
+			if f := s.chargeSpendDeferred(cdb, cursor.Identity, tokens, usd,
+				sharedBudgetRun{key: workDir, workDir: workDir, project: policyProjectPath(workDir)}); f != nil {
+				announce = append(announce, f)
+			}
 		}
 		at = next
 		if len(rows) < spendDrainBatch {
@@ -273,13 +291,25 @@ func (s *Server) drainSpend(workDir string) (identity string, denial error) {
 		}
 	}
 
-	return cursor.Identity, e.CheckSpendIdentity(cursor.Identity)
+	return cursor.Identity, s.checkSpendShared(cdb, cursor.Identity)
 }
 
-// nonNegative clamps a self-reported amount at zero.
-func nonNegative(v float64) float64 {
-	if v < 0 {
+// spendCeiling is the most one booking counts: far past any day's real
+// spend, and finite, so that no report — and no sum of reports — sets a daily
+// counter to infinity.
+const spendCeiling = 1e15
+
+// boundedSpend is a self-reported amount as the hub books it: zero or more,
+// and at most spendCeiling. NaN counts as nothing; +Inf, which SQLite stores
+// for an overflowing REAL, as the ceiling, so a run that reports it is held
+// to its budget as one that over-reports is, and two huge rows cannot add up
+// to an infinity that would zero the honest rows beside them.
+func boundedSpend(v float64) float64 {
+	switch {
+	case math.IsNaN(v) || v <= 0:
 		return 0
+	case v > spendCeiling:
+		return spendCeiling
 	}
 	return v
 }
@@ -384,9 +414,11 @@ func (s *Server) enforceSpendBudget(workDir string) {
 	// Say so in the project's own live log before stopping it. The dashboard
 	// shows that log, so this is where the person watching actually finds out
 	// why their run ended; an audit row they cannot read is not an explanation.
+	// The budgets colleagues shared with them are named too, when there are
+	// any: none of them had room either (Task 20535).
 	s.broadcastLog(workDir, fmt.Sprintf(
-		"cloop: daily %s budget exhausted for %s (used %.2f of %.2f) — stopping run\n",
-		d.Resource, identity, d.Used, d.Limit))
+		"cloop: daily %s budget exhausted for %s (used %.2f of %.2f)%s — stopping run\n",
+		d.Resource, identity, d.Used, d.Limit, s.sharesExplanation(identity)))
 
 	s.stopRunForBudget(workDir)
 }

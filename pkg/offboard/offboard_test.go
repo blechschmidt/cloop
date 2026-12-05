@@ -816,3 +816,53 @@ func TestRunRemovesProjectMemberships(t *testing.T) {
 		t.Errorf("the audit row does not name the projects: %s", evs[0].Payload)
 	}
 }
+
+// TestRunRemovesBudgetShares: a departing identity's budget shares go both
+// ways (Task 20535) — the shares of their own daily budget and every
+// colleague's budget shared with them, under each spelling — in the
+// credential transaction, with a row naming them. A share between two
+// colleagues stays.
+func TestRunRemovesBudgetShares(t *testing.T) {
+	db := testDB(t)
+	putSession(t, db, "s1", "sub-dana", "dana@example.com")
+	for _, r := range []statedb.BudgetShareRow{
+		{Owner: "dana@example.com", Sharee: "erin@example.com", DailyUSDCap: 5},
+		{Owner: "erin@example.com", Sharee: "sub:sub-dana"},
+		{Owner: "erin@example.com", Sharee: "fred@example.com"},
+	} {
+		if _, _, err := db.PutBudgetShare(r, 0, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dry, err := Run(func() Options { o := baseOptions(db, "dana@example.com"); o.DryRun = true; return o }())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dry.BudgetShares) != 2 || dry.Empty() {
+		t.Fatalf("the plan lists budget shares %+v, want dana's two", dry.BudgetShares)
+	}
+	if rows, _ := db.ListBudgetShares(); len(rows) != 3 {
+		t.Fatalf("a dry run removed budget shares: %d left", len(rows))
+	}
+
+	rep, err := Run(baseOptions(db, "dana@example.com"))
+	if err != nil || !rep.OK() {
+		t.Fatalf("Run: %v %+v", err, rep.Failures)
+	}
+	if len(rep.BudgetSharesRemoved) != 2 {
+		t.Fatalf("removed %+v, want dana's two budget shares", rep.BudgetSharesRemoved)
+	}
+	rows, _ := db.ListBudgetShares()
+	if len(rows) != 1 || rows[0].Sharee != "fred@example.com" {
+		t.Fatalf("after offboarding dana the shares are %+v", rows)
+	}
+	evs, _, err := db.ListAuditEvents(statedb.AuditFilter{EventType: "user.offboard_budget_share"})
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("budget share audit rows: %d (%v), want 1", len(evs), err)
+	}
+	if !strings.Contains(evs[0].Payload, "dana@example.com → erin@example.com") ||
+		!strings.Contains(evs[0].Payload, "erin@example.com → sub:sub-dana") {
+		t.Errorf("the audit row does not name the shares: %s", evs[0].Payload)
+	}
+}

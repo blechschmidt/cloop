@@ -425,6 +425,12 @@ but not for anything reachable from a network.`,
 				fmt.Printf("Quotas: %d binding(s), %d default limit(s)\n",
 					len(cfg.UI.Quotas.Bindings), len(cfg.UI.Quotas.Defaults))
 			}
+			// Whether people may share their daily budgets with colleagues
+			// (Task 20535): on unless ui.quotas.budget_sharing is false.
+			srv.SetBudgetSharing(cfg.UI.Quotas.BudgetSharingEnabled())
+			if !cfg.UI.Quotas.BudgetSharingEnabled() {
+				fmt.Println("Budget sharing: off (ui.quotas.budget_sharing)")
+			}
 		}
 
 		// Rebuild the gauge counters from what actually exists, before the

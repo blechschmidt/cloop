@@ -197,6 +197,10 @@ Seven pages, best read in order. They are also listed on the
   project's readers list, the other projects whose runs get its files
   read-only. Keeping it in the Overview's Readers section, with
   `cloop project readers` or over the HTTP API, and who may see and change it.
+- **[Sharing your daily budget](guides/budget-sharing.md)**: letting named
+  colleagues' runs carry on, on your daily budget once theirs is spent, each up
+  to a cap you set. Sharing from the Budget tab, what a colleague sees, and how
+  an administrator turns it off.
 - **[Running an agent in CI](guides/ci-pipelines.md)**: letting a GitHub
   Actions job use Claude through the hub, so the repository doesn't need an
   `ANTHROPIC_API_KEY` secret. Covers OIDC federation, which pipelines are

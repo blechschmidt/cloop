@@ -1,6 +1,8 @@
-// ── Budget tab (Tasks 20002, 20016, 20131, 20229) ────────────────────────────
+// ── Budget tab (Tasks 20002, 20016, 20131, 20229, 20535) ─────────────────────
 //
-// Spend and rate limits, global and per project; the Claude Code login that
+// The signed-in person's own daily budget and the colleagues it is shared
+// with, both ways (Task 20535); spend and rate limits, global and per
+// project; the Claude Code login that
 // the claudecode provider runs under and its subscription usage; the Anthropic
 // API's own rate-limit headers; and what this project's .cloop directory costs
 // on disk and what reclaims it.
@@ -144,6 +146,240 @@
     function _setVal(id, v) {
       const el = document.getElementById(id);
       if (el) el.value = (v === null || v === undefined) ? '' : v;
+    }
+
+    // ── Your daily budget, and sharing it (Task 20535) ─────────────────────────
+    //
+    // On a hub with single sign-on each person's runs spend that person's daily
+    // budget. Once it is used up they carry on, on budgets colleagues shared
+    // with them, oldest first; and the person may let named colleagues do the
+    // same with theirs, each up to a daily cap. /api/budget/shares answers for
+    // the caller alone. The section stays hidden on a hub without sign-on,
+    // where there is no budget per person to show.
+    let _bsEditing = null, _bsLast = null;
+
+    // loadBudgetShares re-reads the section. What is typed in the share form
+    // survives a reload a colleague's change set off (a broadcast); clear is
+    // for the caller's own save or stop, after which the form starts over.
+    function loadBudgetShares(clear) {
+      const sec = document.getElementById('budgetShareSection');
+      if (!sec) return Promise.resolve();
+      return api('/api/budget/shares').then(d => {
+        const kept = clear === true ? null : _bsFormState();
+        _renderBudgetShares(d || {});
+        if (kept) _bsRestoreForm(kept);
+      }).catch(err => {
+        const body = document.getElementById('budgetShareBody');
+        if (body) body.innerHTML = '<div class="du-note">Could not load your budget: ' +
+          esc((err && err.message) || String(err)) + '</div>';
+      });
+    }
+
+    function _bsMoney(v) { return '$' + Number(v || 0).toFixed(2); }
+    function _bsTok(v) { return _fmtTokens(Math.round(Number(v || 0))); }
+
+    // _bsCaps describes a share's caps; whose is the budget that bounds a
+    // share with no cap of its own.
+    function _bsCaps(sh, whose) {
+      const parts = [];
+      if (sh.daily_usd_cap > 0) parts.push(_bsMoney(sh.daily_usd_cap) + ' a day');
+      if (sh.daily_token_cap > 0) parts.push(_bsTok(sh.daily_token_cap) + ' tokens a day');
+      return parts.length ? parts.join(', ') : 'no cap: up to ' + whose + ' daily budget';
+    }
+    function _bsWho(key) { return esc(key).replace('@', '@<wbr>'); }
+    function _bsUsed(sh) { return _bsMoney(sh.used_usd) + ' · ' + _bsTok(sh.used_tokens) + ' tokens'; }
+    function _bsRoom(room) {
+      room = room || {};
+      const usd = room.usd === null || room.usd === undefined ? 'no dollar limit' : _bsMoney(room.usd);
+      const tok = room.tokens === null || room.tokens === undefined ? 'no token limit' : _bsTok(room.tokens) + ' tokens';
+      return usd + ' · ' + tok;
+    }
+
+    function _bsOwnLine(label, used, limit, fmt) {
+      if (limit === undefined || limit === null) {
+        return '<div style="font-size:12px;margin-bottom:8px">' + label + ': ' + fmt(used) +
+          ' <span class="du-note">(no limit)</span></div>';
+      }
+      const pct = _budgetBarPct(used, limit);
+      const col = _barColor(pct, 80) || 'var(--accent)';
+      return '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;' +
+        'font-size:12px;margin-bottom:4px;gap:8px"><span>' + label + '</span><span class="du-note">' + fmt(used) +
+        ' / ' + fmt(limit) + ' (' + pct + '%)</span></div><div style="height:8px;background:var(--border);' +
+        'border-radius:4px;overflow:hidden"><div style="height:100%;width:' + pct + '%;background:' + col +
+        '"></div></div></div>';
+    }
+
+    function _renderBudgetShares(d) {
+      const sec = document.getElementById('budgetShareSection');
+      const body = document.getElementById('budgetShareBody');
+      if (!sec || !body) return;
+      _bsLast = d;
+      if (!d.enabled) {
+        // Nothing per person to show without sign-on; with it, say why sharing is off.
+        sec.style.display = (h.oidc() && d.reason) ? '' : 'none';
+        body.innerHTML = '<div class="du-note">' + esc(d.reason || 'Budget sharing is not available here.') + '</div>';
+        return;
+      }
+      sec.style.display = '';
+      const own = d.own || {}, lim = own.limits || {}, used = own.used || {};
+      const resets = d.resets_at ? new Date(d.resets_at).toLocaleString() : 'midnight UTC';
+      const received = Array.isArray(d.shared_with_me) ? d.shared_with_me : [];
+      const mine = Array.isArray(d.my_shares) ? d.my_shares : [];
+      let html = '';
+
+      html += _bsOwnLine('Spent today', used.daily_cost_usd || 0, lim.daily_cost_usd, _bsMoney);
+      html += _bsOwnLine('Tokens today', used.daily_token_budget || 0, lim.daily_token_budget, _bsTok);
+      if (lim.daily_cost_usd === undefined && lim.daily_token_budget === undefined) {
+        html += '<p class="du-note">No daily limit is set for you, so your runs never need a budget shared ' +
+          'with you. People you share yours with can still spend from it.</p>';
+      } else if (lim.daily_cost_usd === 0 || lim.daily_token_budget === 0) {
+        html += '<p class="du-note"><strong class="du-warn">Your daily limit is 0.</strong> An administrator ' +
+          'set it, so your runs spend nothing, from your own budget or a shared one.</p>';
+      } else if (own.spent) {
+        const anyRoom = received.some(x => x.available);
+        html += '<p class="du-note"><strong class="du-warn">Your own daily budget is used up.</strong> ' +
+          (anyRoom ? 'Your runs carry on, on a budget shared with you.'
+                   : 'New runs are refused until it resets at ' + esc(resets) + '.') + '</p>';
+      } else {
+        html += '<p class="du-note">Resets at ' + esc(resets) + '.</p>';
+      }
+
+      if (received.length) {
+        html += '<h3 style="margin:16px 0 6px;font-size:13px;font-weight:600">Shared with you</h3><div class="table-scroll" style="overflow-x:auto">' +
+          '<table class="audit-table"><thead><tr><th>From</th><th>Their cap for you</th><th>You used today</th>' +
+          '<th>Left for you</th><th></th></tr></thead><tbody>';
+        received.forEach(sh => {
+          const status = sh.available ? _bsRoom(sh.room)
+            : '<span class="du-warn">none now</span><div class="du-note">' + esc(sh.why || '') + '</div>';
+          html += '<tr><td>' + _bsWho(sh.owner) + '</td><td>' + esc(_bsCaps(sh, 'their')) + '</td><td>' +
+            esc(_bsUsed(sh)) + '</td><td>' + status + '</td><td style="text-align:right">' +
+            '<button class="btn" type="button" style="padding:3px 8px;font-size:12px" data-act="giveBackBudgetShare" ' +
+            'data-arg="' + esc(sh.owner) + '">Give back</button></td></tr>';
+        });
+        html += '</tbody></table></div>';
+      }
+
+      html += '<h3 style="margin:16px 0 6px;font-size:13px;font-weight:600">You share your budget with</h3>';
+      if (!mine.length) {
+        html += '<p class="du-note">Nobody yet.</p>';
+      } else {
+        html += '<div class="table-scroll" style="overflow-x:auto"><table class="audit-table"><thead><tr>' +
+          '<th>Person</th><th>Cap</th><th>Used today</th><th></th></tr></thead><tbody>';
+        // An uncapped share of a budget with no limit has none either: say so.
+        const unlimited = lim.daily_cost_usd === undefined && lim.daily_token_budget === undefined;
+        mine.forEach(sh => {
+          const caps = unlimited && !(sh.daily_usd_cap > 0) && !(sh.daily_token_cap > 0)
+            ? 'no cap: you have no daily limit, so neither has this share' : _bsCaps(sh, 'your');
+          html += '<tr><td>' + _bsWho(sh.sharee) + '</td><td>' + esc(caps) + '</td><td>' +
+            esc(_bsUsed(sh)) + '</td><td style="text-align:right;white-space:nowrap">' +
+            '<button class="btn" type="button" style="padding:3px 8px;font-size:12px" data-act="editBudgetShare" ' +
+            'data-arg="' + esc(sh.sharee) + '">Edit</button> ' +
+            '<button class="btn" type="button" style="padding:3px 8px;font-size:12px" data-act="stopBudgetShare" ' +
+            'data-arg="' + esc(sh.sharee) + '">Stop</button></td></tr>';
+        });
+        html += '</tbody></table></div>';
+      }
+
+      const canShare = canGlobal('run.start');
+      html += '<div class="settings-section" style="margin-top:12px' + (canShare ? '' : ';display:none') + '">' +
+        '<div class="form-row" style="flex-wrap:wrap">' +
+        '<div class="form-group" style="flex:2;min-width:180px"><label class="form-label" for="bsWith">Share with ' +
+        '(email, or sub:&lt;subject&gt;)</label><input class="form-input" id="bsWith" type="text" autocomplete="off" ' +
+        'placeholder="colleague@example.com"></div>' +
+        '<div class="form-group" style="min-width:120px"><label class="form-label" for="bsUSD">Dollars a day ' +
+        '(0 = no cap)</label><input class="form-input" id="bsUSD" type="number" min="0" step="0.01" placeholder="e.g. 5">' +
+        '</div><div class="form-group" style="min-width:120px"><label class="form-label" for="bsTokens">Tokens a day ' +
+        '(0 = no cap)</label><input class="form-input" id="bsTokens" type="number" min="0" step="1000" ' +
+        'placeholder="e.g. 200000"></div></div>' +
+        '<button class="btn primary" type="button" id="bsSave" data-act="saveBudgetShare">Share my budget</button> ' +
+        '<button class="btn" type="button" id="bsCancel" data-act="cancelBudgetShareEdit" style="display:none">Cancel</button>' +
+        ' <span class="du-note">' + mine.length + ' of ' + (d.max_shares || 100) + '</span></div>';
+      body.innerHTML = html;
+      _bsEditing = null;
+    }
+
+    function _bsFormState() {
+      const w = document.getElementById('bsWith');
+      if (!w) return null;
+      const st = {with: w.value, usd: document.getElementById('bsUSD').value,
+        tok: document.getElementById('bsTokens').value, editing: _bsEditing,
+        focus: document.activeElement && document.activeElement.id};
+      return (st.with || st.usd || st.tok || st.editing) ? st : null;
+    }
+
+    function _bsRestoreForm(st) {
+      const w = document.getElementById('bsWith');
+      if (!w) return;
+      if (st.editing && ((_bsLast && _bsLast.my_shares) || []).some(x => x.sharee === st.editing)) {
+        editBudgetShare(st.editing);
+      }
+      w.value = st.with;
+      document.getElementById('bsUSD').value = st.usd;
+      document.getElementById('bsTokens').value = st.tok;
+      const f = st.focus && document.getElementById(st.focus);
+      if (f && f.focus) f.focus();
+    }
+
+    // editBudgetShare puts a share's caps in the form, the person fixed.
+    function editBudgetShare(sharee) {
+      const row = ((_bsLast && _bsLast.my_shares) || []).find(x => x.sharee === sharee);
+      const w = document.getElementById('bsWith');
+      if (!row || !w) return;
+      w.value = row.sharee;
+      w.readOnly = true;
+      document.getElementById('bsUSD').value = row.daily_usd_cap || '';
+      document.getElementById('bsTokens').value = row.daily_token_cap || '';
+      document.getElementById('bsSave').textContent = 'Save caps';
+      document.getElementById('bsCancel').style.display = '';
+      _bsEditing = sharee;
+      document.getElementById('bsUSD').focus();
+    }
+
+    function cancelBudgetShareEdit() { _renderBudgetShares(_bsLast || {}); }
+
+    function saveBudgetShare() {
+      const withEl = document.getElementById('bsWith');
+      const who = (withEl && withEl.value || '').trim();
+      if (!who) { toast('Enter the email of the person to share your budget with', 'err'); return; }
+      const num = id => {
+        const v = (document.getElementById(id).value || '').trim();
+        return v === '' ? 0 : Number(v);
+      };
+      const usd = num('bsUSD'), tok = num('bsTokens');
+      if (!(usd >= 0) || !(tok >= 0)) { toast('A cap is zero (no cap) or a positive number', 'err'); return; }
+      const editing = _bsEditing;
+      apiMethod('PUT', '/api/budget/shares/' + encodeURIComponent(who), {daily_usd_cap: usd, daily_token_cap: tok})
+        .then(d => {
+          if (!d || d.error) { toast((d && d.error) || 'Could not share your budget', 'err'); return; }
+          toast(editing ? 'Caps saved for ' + who : 'Your budget is shared with ' + who, 'ok');
+          loadBudgetShares(true);
+        }).catch(err => {
+          const m = (err && err.message) || String(err);
+          if (m !== '401' && m !== 'FORBIDDEN' && m !== 'REAUTH_REQUIRED') toast('Could not share your budget: ' + m, 'err');
+        });
+    }
+
+    function stopBudgetShare(sharee) {
+      if (!confirm('Stop sharing your budget with ' + sharee + '? Their runs stop spending it from their next booking.')) return;
+      apiMethod('DELETE', '/api/budget/shares/' + encodeURIComponent(sharee))
+        .then(d => _bsEnded(d, 'You no longer share your budget with ' + sharee), _bsEndFailed);
+    }
+
+    function giveBackBudgetShare(owner) {
+      if (!confirm('Give back the budget ' + owner + ' shared with you? Your runs stop spending it.')) return;
+      apiMethod('DELETE', '/api/budget/shared-with-me/' + encodeURIComponent(owner))
+        .then(d => _bsEnded(d, 'You gave back the budget ' + owner + ' shared with you'), _bsEndFailed);
+    }
+
+    function _bsEnded(d, done) {
+      if (!d || d.error) { toast((d && d.error) || 'Could not end the share', 'err'); return; }
+      toast(done, 'ok');
+      loadBudgetShares(true);
+    }
+
+    function _bsEndFailed(err) {
+      const m = (err && err.message) || String(err);
+      if (m !== '401' && m !== 'FORBIDDEN') toast('Could not end the share: ' + m, 'err');
     }
 
     // ── Anthropic rate-limits panel ──────────────────────────────────────────────
@@ -659,6 +895,7 @@
     // open runs on every visit to the tab. Disk & Retention used to load only
     // when Settings was opened, which left it saying "Loading..." here.
     function open() {
+      loadBudgetShares();
       loadBudget(); loadClaudeUsage(); loadRateLimits(); loadClaudeAuthStatus(); loadDiskUsage();
     }
     // The three sign-in buttons: Claude.ai, the Anthropic Console, or SSO.
@@ -667,8 +904,23 @@
     return h.mount({
       open, claudeLogin, loadBudget, loadClaudeUsage, loadRateLimits, saveBudgetGlobal,
       saveBudgetProject, loadClaudeAuthStatus, startClaudeAuthLogin, submitClaudeAuthCode,
-      cancelClaudeAuthLogin, logoutClaudeAuth, copyClaudeAuthURL, loadDiskUsage
+      cancelClaudeAuthLogin, logoutClaudeAuth, copyClaudeAuthURL, loadDiskUsage,
+      loadBudgetShares, editBudgetShare, cancelBudgetShareEdit, saveBudgetShare, stopBudgetShare, giveBackBudgetShare
     }, 'budget', `
+      <div class="section" id="budgetShareSection" style="display:none">
+        <div class="section-title" style="display:flex;align-items:center;gap:12px">
+          Your Daily Budget
+          <button class="btn" style="padding:4px 10px;font-size:12px;margin-left:auto" data-act="loadBudgetShares">&#8635; Refresh</button>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin-top:6px;margin-bottom:12px">
+          Your runs spend your own daily budget first. Once it is used up, they carry on, on budgets colleagues
+          share with you, oldest first. Share yours below and the people you name can do the same with yours,
+          each up to the cap you set and never past your own budget. Nobody receives your Claude login or any
+          other credential.
+        </p>
+        <div id="budgetShareBody"><div style="font-size:13px;color:var(--muted)">Loading...</div></div>
+      </div>
+
       <div class="section">
         <div class="section-title" style="display:flex;align-items:center;gap:12px">
           Global Budget

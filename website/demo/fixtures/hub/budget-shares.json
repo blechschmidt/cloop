@@ -1,0 +1,32 @@
+[
+ {
+  "request": "GET /api/budget/shares",
+  "body": {
+   "enabled": true,
+   "identity": "dana@demo.example.com",
+   "day": "2026-11-16",
+   "resets_at": "2026-11-17T00:00:00Z",
+   "max_shares": 100,
+   "own": {
+    "limits": {},
+    "used": {
+     "daily_cost_usd": 0.11274899999999999,
+     "daily_token_budget": 18663
+    }
+   },
+   "my_shares": [
+    {
+     "owner": "dana@demo.example.com",
+     "sharee": "sam@demo.example.com",
+     "daily_usd_cap": 3,
+     "daily_token_cap": 0,
+     "used_usd": 0,
+     "used_tokens": 0,
+     "since": "2026-11-16T09:31:12.000000000Z",
+     "updated_at": "2026-11-16T09:31:12.000000000Z"
+    }
+   ],
+   "shared_with_me": []
+  }
+ }
+]

@@ -1159,3 +1159,35 @@ requirements:
       - name: the hub's webhooks over HTTP, and their rates
         command: go test ./pkg/ui -run '^(TestStripeWebhookTakesSignedNotificationsOnly|TestPayPalWebhookTakesVerifiedNotificationsOnly|TestStripeWebhookIsRateLimitedAndOffWithoutBilling|TestPayPalWebhookVerificationIsRateLimited)$'
         timeout: 20m
+  - id: R-50
+    title: A person shall be able to let named colleagues spend their daily budget, and a shared budget shall pay only within its owner's own budget and the caps the owner set.
+    status: approved
+    priority: must
+    tags: [security, quotas, budgets]
+    details: |-
+      On a hub with single sign-on a person shares their daily budget from
+      the Budget tab with a colleague named by email or subject, optionally
+      capped in dollars and tokens per UTC day. The colleague's runs spend
+      their own budget first and then the oldest share with room: the spend
+      drain, the model relay and run admission decide through one function,
+      so a run is refused or stopped for budget only when no budget that
+      could pay has room. A share pays nothing past its caps or its owner's
+      own budget, once its owner is denied on the hub or suspended, across a
+      customer boundary, or while the hub cannot tell the owner's limit; a
+      booking bigger than a share's room spills to the next share or back to
+      the person, so an inflated report takes from a colleague no more than
+      they allowed; a daily limit of 0 is never lifted. A share moves no
+      credential. Making or widening one needs run.start, a signed-in session
+      and a recent sign-in; either person may end it; a team cannot be named;
+      ui.quotas.budget_sharing: false makes every share inert; offboarding
+      removes every share naming the person. Promised in
+      docs/guides/budget-sharing.md and docs/security/model.md, "Sharing a
+      daily budget".
+    tests:
+      - name: the rules of a share
+        command: go test ./pkg/quota -run '^(TestBudgetShareCapReached|TestPickShareTakesTheFirstThatCanPay|TestValidateShareCaps|TestRoomOnIsTheSmallerOfCapAndOwnerBudget|TestViewSpentDaily|TestAllocateChargeTakesNoMoreThanEachShareLeaves|TestViewZeroDaily)$'
+      - name: shares stored, counted per day and removed by offboarding
+        command: go test ./pkg/statedb ./pkg/offboard -run '^(TestBudgetShareIsOneRowUpdatedInPlace|TestBudgetShareRefusesWhatNoListMayHold|TestBudgetSharesPerOwnerAreBounded|TestBudgetShareUseAddsUpPerDayAndPrunes|TestOffboardingRemovesBudgetSharesBothWays|TestRunRemovesBudgetShares)$'
+      - name: who pays for a run, and the routes that change it
+        command: go test ./pkg/ui -run '^(TestABudgetShareCarriesARunPastItsPersonsOwnBudget|TestABudgetShareNeverPaysPastItsOwnersBudget|TestNoBudgetShareCountsWhenSharingIsOff|TestABudgetShareOfADeniedOwnerPaysNothing|TestNoBudgetShareIsDrawnOnAnUnknownLimit|TestTheModelRelayChargesThroughBudgetShares|TestBudgetShareRoutes|TestBudgetShareRoutesWhenSharingIsOff|TestBudgetSharesAdmitARunOverHTTP|TestAnInflatedReportTakesNoMoreThanTheShareAllows|TestASpendSpillsFromOneShareToTheNext|TestAZeroLimitIsNotLiftedByAShare|TestADenyOnAnySpellingOfTheOwnerStopsTheShare|TestGivingBackEndsEveryShareFromThatOwner|TestAnAPITokenCannotShareABudget|TestBudgetSharesStayInsideTheCustomer|TestBudgetShareNoticeReachesOnlyItsPeople|TestAnIdPGroupCustomerIsReadFromTheSignIn)$'
+        timeout: 20m

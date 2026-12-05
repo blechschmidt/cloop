@@ -962,6 +962,18 @@ func (s *Server) routeTable() []routeSpec {
 		{Pattern: "GET /api/budget", Handler: s.handleBudgetGet, Perm: read, Scope: scopeProject},
 		{Pattern: "PUT /api/budget/project", Handler: s.handleBudgetProjectSave, Perm: cfgWrite, Scope: scopeProject},
 		{Pattern: "PUT /api/budget/global", Handler: s.handleBudgetGlobalSave, Perm: cfgWrite, Scope: scopeGlobal},
+		// A person's daily budget, shared with named colleagues (Task
+		// 20535): budget_shares.go. The view answers for the caller alone.
+		// Making or widening a share is for someone whose runs spend a
+		// budget, signed in (the handler refuses an API token), and asks a
+		// recent sign-in: a stolen cookie must not hand its thief the
+		// victim's budget. Ending one — the owner stopping it, or the
+		// colleague giving it back — needs nothing but being one of its two
+		// people.
+		{Pattern: "GET /api/budget/shares", Handler: s.handleBudgetShares, Perm: public, Scope: scopeGlobal},
+		{Pattern: "PUT /api/budget/shares/{identity}", Handler: s.handleBudgetShareSet, Perm: start, Scope: scopeGlobal, Sudo: sudoWrites},
+		{Pattern: "DELETE /api/budget/shares/{identity}", Handler: s.handleBudgetShareStop, Perm: public, Scope: scopeGlobal},
+		{Pattern: "DELETE /api/budget/shared-with-me/{owner}", Handler: s.handleBudgetShareGiveBack, Perm: public, Scope: scopeGlobal},
 		{Pattern: "GET /api/ratelimits", Handler: s.handleRateLimits, Perm: read, Scope: scopeGlobal},
 		{Pattern: "GET /api/claude-usage", Handler: s.handleClaudeUsage, Perm: read, Scope: scopeGlobal},
 		{Pattern: "GET /api/claudecode-limits", Handler: s.handleClaudeCodeLimitsGet, Perm: read, Scope: scopeProject},

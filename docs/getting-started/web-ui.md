@@ -506,7 +506,10 @@ decisions, each with its own documentation.
   because the defaults on this page are for one person on one machine. Turning
   SSO on also gives each user their own Claude Code sign-in on the Budget tab,
   which is otherwise one account for the whole hub. See
-  [per-user Claude Code logins](../security/claude-code-identity.md).
+  [per-user Claude Code logins](../security/claude-code-identity.md). The
+  Budget tab then also shows each user their own daily budget, and lets them
+  share it with named colleagues: see
+  [sharing your daily budget](../guides/budget-sharing.md).
 - **Where the work runs.** Running the harness next to the dashboard is fine on
   a laptop, but not when a model writes the code on someone else's behalf.
   [The configuration reference](../reference/configuration.md#execution-backends-executors)

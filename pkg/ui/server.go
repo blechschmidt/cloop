@@ -910,6 +910,16 @@ type Server struct {
 	quotaMu       sync.RWMutex
 	quotaEnforcer *quota.Enforcer
 
+	// budgetSharingOff is ui.quotas.budget_sharing: false (Task 20535). The
+	// shares people made stay, inert: no run draws on one, and nobody makes
+	// or changes one. budget_shares.go.
+	budgetSharingOff atomic.Bool
+
+	// budgetDraws remembers, per project, the share its current run's spend
+	// last went to, so the run says so once in its log and on the audit
+	// trail when it starts on a share rather than at every booking.
+	budgetDraws budgetDrawLog
+
 	// tokens verifies the scoped API tokens that authenticate CI, scripts,
 	// and edge devices (Task 20175). Lazily opened on the first request that
 	// presents a `cloop_pat_…` credential — and never on hubs that have none

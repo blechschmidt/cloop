@@ -403,6 +403,34 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **People can share their daily budget with named colleagues.** On a hub with
+  single sign-on each person's runs spend that person's daily budget
+  (`daily_token_budget`, `daily_cost_usd`), and once it was spent their runs
+  were refused or stopped, even when a colleague had budget to spare. The
+  Budget tab now opens with **Your Daily Budget**: what you have spent today
+  against your limits, the budgets colleagues shared with you and what is left
+  of each, and the people you share yours with. You name a colleague by email
+  (or `sub:<subject>`) and may cap what they use of your budget per day, in
+  dollars, tokens or both. Their runs spend their own budget first; once it is
+  gone, the hub charges what they spend to yours, oldest share first, each
+  share paying at most what its cap and your own budget leave, so a run that
+  over-reports its cost takes no more from you than you allowed. A share moves
+  no credential, and a daily limit of 0 is never lifted. The spend drain, the
+  model relay and run admission all decide through one function, so a run is
+  refused or stopped for budget only when no budget that could pay has room,
+  and its log says once when it starts on a share. A share pays nothing once
+  its owner is denied on the hub or suspended at the identity provider, across
+  a customer boundary, or while the hub cannot tell the owner's limit after a
+  restart. Making or widening a share needs `run.start`, a signed-in session
+  and a recent sign-in; either person may end it. Offboarding removes every
+  share naming the person. A run's reported cost is now booked between zero
+  and a finite ceiling, so no row, and no sum of rows, sets a daily counter to
+  infinity. Routes `/api/budget/shares` and
+  `/api/budget/shared-with-me/{owner}`; audit actions `quota.budget_share`,
+  `quota.budget_unshare`, `quota.budget_share_used` and
+  `user.offboard_budget_share`; `ui.quotas.budget_sharing: false` turns it off.
+  Migration 0114 is additive. See docs/guides/budget-sharing.md (Task 20535).
+
 - **The Helm chart can autoscale the hub.** With `autoscaling.enabled`, a
   HorizontalPodAutoscaler sets the number of hub replicas between
   `autoscaling.minReplicas` and `autoscaling.maxReplicas` (2 and 4 by default)

@@ -194,7 +194,9 @@ func (s *Server) admitSpend(w http.ResponseWriter, r *http.Request) bool {
 	if subject == nil {
 		return true
 	}
-	if err := e.CheckSpend(subject); err != nil {
+	// With the budgets colleagues shared with the caller (Task 20535): a run
+	// is refused only when none of them has room either.
+	if err := s.checkSubjectSpend(subject, tokenFromRequest(r) != nil); err != nil {
 		s.writeQuotaDenial(w, r, err)
 		return false
 	}
@@ -221,10 +223,10 @@ func (s *Server) quotaIdentity(r *http.Request) string {
 
 // RecordQuotaSpend books token and dollar consumption against an identity.
 // Exported so the run-accounting path can call it once a run reports cost.
+// Once the identity's own daily budget is spent it goes to a budget a
+// colleague shared with them, while one has room (Task 20535, chargeSpend).
 func (s *Server) RecordQuotaSpend(identity string, tokens, usd float64) {
-	if e := s.quotas(); e != nil {
-		e.Spend(identity, tokens, usd)
-	}
+	s.chargeSpend(identity, tokens, usd, sharedBudgetRun{})
 }
 
 // writeQuotaDenial renders a *quota.Denial as the wire contract.
@@ -868,7 +870,7 @@ func (s *Server) autorunAdmission(r *http.Request, workDir string) (refusal map[
 		}
 		return out
 	}
-	if err := e.CheckSpend(subject); err != nil {
+	if err := s.checkSubjectSpend(subject, tokenFromRequest(r) != nil); err != nil {
 		return denied(err), nil
 	}
 	if _, err := e.Admit(subject, quota.ResConcurrentTasks, 1); err != nil {

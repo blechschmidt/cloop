@@ -783,6 +783,57 @@ func (e *Enforcer) ViewFor(subject *authz.Subject) View {
 	}
 }
 
+// ViewForIdentity returns one identity's limits and usage for a caller that
+// holds an identity string rather than a live subject: the limits resolved as
+// CheckSpendIdentity resolves them, from the claims this process last saw for
+// the identity, else from what the identity key encodes. Read-only: it records
+// nothing about the identity.
+func (e *Enforcer) ViewForIdentity(identity string) View {
+	if e == nil || identity == "" {
+		return View{Identity: identity}
+	}
+	bucket := e.dayBucket(e.now())
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.syncSharedLocked()
+	eff := e.resolver.Resolve(e.subjectForIdentityLocked(identity), e.overrides[identity])
+	_, overridden := e.overrides[identity]
+	return View{
+		Identity:   identity,
+		Limits:     eff.Limits,
+		Usage:      e.usageLocked(identity, bucket),
+		Sources:    eff.Sources,
+		Overridden: overridden,
+	}
+}
+
+// Today is the UTC day bucket the daily counters are kept in now, as
+// YYYY-MM-DD: what anything counted beside them per day must key on, so that
+// it rolls over at the same instant they do (Task 20535).
+func (e *Enforcer) Today() string {
+	if e == nil {
+		return time.Now().UTC().Format("2006-01-02")
+	}
+	return e.dayBucket(e.now())
+}
+
+// KnownSubject returns a copy of the claims this process last saw for
+// identity, and whether it has seen any: the other spellings of the person —
+// an email beside a subject — that a record keyed on one of them may use.
+func (e *Enforcer) KnownSubject(identity string) (authz.Subject, bool) {
+	if e == nil || identity == "" {
+		return authz.Subject{}, false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s, ok := e.subjects[identity]
+	if !ok || s == nil {
+		return authz.Subject{}, false
+	}
+	return *s, true
+}
+
 // ReloadOverrides re-reads every override from the store (Task 20354). Another
 // hub process sharing this control plane wrote one, and this process's copy —
 // read once at Load — would otherwise go on enforcing the old limit until a

@@ -550,6 +550,22 @@ func (s *Store) Get(idOrSlug string) (Customer, bool) {
 	return Customer{}, false
 }
 
+// FollowsIdPGroups reports whether any customer takes members from an
+// identity provider's group claim: whether a person's customers can depend on
+// groups only their own sign-in carries.
+func (s *Store) FollowsIdPGroups() bool {
+	if s == nil {
+		return false
+	}
+	snap := s.current()
+	for _, i := range snap.linked {
+		if snap.customers[i].IdPGroup != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // NeedsDirectory reports whether any customer follows a provisioned group,
 // i.e. whether a decision has to ask the SCIM directory for a person's groups.
 func (s *Store) NeedsDirectory() bool { return s != nil && s.current().scim }

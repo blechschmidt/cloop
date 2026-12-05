@@ -4645,6 +4645,97 @@ Live limits and usage are exported as Prometheus gauges on the hub's `/metrics`
 (`cloop_quota_limit`, `cloop_quota_usage`, `cloop_quota_denials_total`), behind
 `audit.read`, because the payload names every identity and its spend.
 
+### Sharing a daily budget
+
+A person can let named colleagues use their daily budget from the Budget tab
+([how to](../guides/budget-sharing.md)). Once a colleague's own
+`daily_token_budget` or `daily_cost_usd` is spent, their runs carry on and what
+they spend is charged to the sharer's counters instead, up to the daily caps
+the sharer set for that colleague.
+
+**A share changes only whose counters a charge goes to.** It raises no limit:
+the sharer's own budget bounds every draw on it, the sharer's runs and every
+colleague's together, and a share's caps only narrow what one colleague may
+take of it in a UTC day. It moves no credential either: a run that spends a
+shared budget authenticates the way its own person's runs always do. Lending a
+Claude credential is a separate decision, made on the Secrets page
+([sharing your Claude credential](../guides/secrets.md#sharing-your-claude-credential-with-colleagues)).
+
+**One function decides which budget pays**, `chargeSpend` in
+`pkg/ui/budget_shares.go`, with the rules in `pkg/quota/share.go`. The spend
+drain and the model relay both charge through it: the person's own budget while
+it has room, then the shares that can still pay, oldest first. Run admission
+(`POST /api/run` and a new project's first run) and the relay's per-call check
+ask the same question, so a run is refused for budget only when no budget that
+could pay for it has room.
+
+**Each share pays at most its room**: the less of what its caps and its
+owner's budget leave for the day (`quota.AllocateCharge`). A booking bigger
+than that spills to the next share, and what no share can take is charged to
+the person themselves. This matters because a run's cost rows are its own
+report: a run that claims a million dollars takes from a colleague only what
+the colleague let it have, and the rest lands on its own person, as it did
+before sharing existed. A reported cost is booked between zero and a finite
+ceiling of 10^15 per booking: NaN as nothing, an overflowing row as the
+ceiling, so no sum of rows reaches infinity.
+
+A share cannot pay when:
+
+- its own dollar or token cap for the day is used up;
+- its owner's own daily budget is used up;
+- its owner is denied on the hub: by a deny binding or a deactivation in the
+  directory on their email or their subject (a share records the owner's
+  subject when it is made, so this holds while they are signed out), or by a
+  runtime deny binding matching any claim their newest live sign-in carries.
+  The colleague is told only that the hub cannot spend the budget at the
+  moment;
+- the two people are on different sides of a customer boundary: one belongs to
+  a customer the other is not in, or one belongs to a customer and the other
+  to none. A person's groups are read from their newest live sign-in session,
+  never from what an API token's request left in the quota enforcer's memory.
+  When a customer takes members from an identity-provider group, a share pays,
+  and can be made, only while both people have a live sign-in. A share across
+  the boundary is not shown to its sharee at all;
+- limits come from group or role claims and the hub has not seen the owner
+  sign in since it started, so it cannot tell how much of their budget is left.
+
+The person spending is held to the same doubts: a hub that cannot be sure
+their own budget is really spent keeps charging them rather than move the
+charge onto a colleague, the doubt that keeps the drain from stopping a run on
+a default limit after a restart. And **a daily limit of 0 is never lifted**: an
+administrator's "none allowed" means a person's runs spend no budget at all,
+shared or not.
+
+**Who may change a share.** Making or widening one needs `run.start` at hub
+scope, a signed-in session (an API token is refused) and a recent interactive
+sign-in (sudo mode), because a stolen cookie or a leaked token could otherwise
+give its thief the victim's budget. Ending one needs nothing but being one of
+its two people, by any credential: the owner stops it
+(`DELETE /api/budget/shares/{identity}`) or the colleague gives it back
+(`DELETE /api/budget/shared-with-me/{owner}`). A share names one person, by
+email or `sub:<subject>`; a team cannot be named, because a team's members are
+chosen by administrators and who spends a budget is its owner's choice. A
+person may share with at most 100 people, and a cap is a finite number of zero
+or more. `GET /api/budget/shares` answers only for the person asking.
+
+**Administrators** turn sharing off with `ui.quotas.budget_sharing: false`. The
+shares people made stay but pay for nothing, nobody can make or change one, and
+people can still end theirs. An offboarding removes every share of the person
+and every share naming them. The trail records
+[`quota.budget_share`](../reference/audit-events.md#quota),
+[`quota.budget_unshare`](../reference/audit-events.md#quota),
+[`quota.budget_share_used`](../reference/audit-events.md#quota) once per run
+and share, and
+[`user.offboard_budget_share`](../reference/audit-events.md#user).
+
+Two gaps remain. A run started with an API token, on a hub whose limits come
+from group claims, is admitted on its person's own budget only, but the drain
+may later judge that person's limit from the token's claims, which carry no
+groups, and move their spend to a colleague's share sooner than their real
+limit would. The colleague's share still pays no more than its room. And a hub
+process older than budget sharing, in a cluster with newer ones, charges every
+run to its own person and refuses or stops it once that budget is spent.
+
 ### Customer budgets: whether a customer may spend
 
 Quotas limit a person. A hub that serves several customers also limits each

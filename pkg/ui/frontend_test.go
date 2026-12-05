@@ -319,6 +319,12 @@ var readersPushSource string
 //go:embed billing_push.go
 var billingPushSource string
 
+// budgetSharesSource is pkg/ui/budget_shares.go (Task 20535): the
+// budget_shares push an open Budget tab re-reads the caller's shares on.
+//
+//go:embed budget_shares.go
+var budgetSharesSource string
+
 // allUISources concatenates every Go source the architectural tests need
 // to scan for WebSocket broadcast sites. Adding a new file with a
 // `wsMessage{Type: ...}` site should mean adding it both here and as a
@@ -352,7 +358,8 @@ func allUISources() string {
 		"\n" + requirementsTraceSource +
 		"\n" + knowledgePushSource +
 		"\n" + readersPushSource +
-		"\n" + billingPushSource
+		"\n" + billingPushSource +
+		"\n" + budgetSharesSource
 }
 
 // dashboardSource is the whole dashboard front end — the rendered index.html

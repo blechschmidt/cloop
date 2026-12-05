@@ -315,6 +315,7 @@ func printOffboardReport(rep offboard.Report, announced bool) {
 	row("running tasks", len(rep.Tasks), done(len(rep.TasksStopped)))
 	row("project memberships", len(rep.Memberships), done(len(rep.MembershipsRevoked)))
 	row("team memberships", len(rep.TeamMemberships), done(len(rep.TeamMembershipsRevoked)))
+	row("budget shares", len(rep.BudgetShares), done(len(rep.BudgetSharesRemoved)))
 	// The stored footprint says what happened to it in its own verbs: a
 	// secret is destroyed or kept, not "severed".
 	doneAs := func(n int, verb string) string {
@@ -382,6 +383,12 @@ func printOffboardReport(rep offboard.Report, announced bool) {
 		teams = append(teams, fmt.Sprintf("%s  as %s", m.Team, m.Identity))
 	}
 	detail("Team memberships (removed):", teams)
+
+	var budgetShares []string
+	for _, b := range rep.BudgetShares {
+		budgetShares = append(budgetShares, fmt.Sprintf("%s shares their budget with %s", b.Owner, b.Sharee))
+	}
+	detail("Budget shares (removed):", budgetShares)
 
 	var tasks []string
 	for _, t := range rep.Tasks {

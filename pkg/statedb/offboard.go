@@ -59,6 +59,9 @@ type OffboardWrite struct {
 	// MemberKeys also name the person's team memberships (Task 20478), which
 	// are dropped with the project memberships: a departed engineer still
 	// named on a team is still on every project shared with that team.
+	//
+	// And their budget shares (Task 20535), both ways: the shares of their
+	// own budget, and every colleague's budget shared with them.
 
 	// DenyBindings are written in the same transaction. They are what keep the
 	// account out if the IdP later hands it a fresh session: revoking sessions
@@ -110,6 +113,10 @@ type OffboardApplied struct {
 	// 20478).
 	TeamMembers []TeamMemberRow
 
+	// BudgetShares are the budget shares actually removed (Task 20535): the
+	// person's own, and those naming them.
+	BudgetShares []BudgetShareRow
+
 	// At is the timestamp stamped on the revocations.
 	At time.Time
 }
@@ -117,7 +124,8 @@ type OffboardApplied struct {
 // Severed reports whether anything at all changed.
 func (a OffboardApplied) Severed() bool {
 	return len(a.Sessions) > 0 || len(a.Tokens) > 0 ||
-		len(a.Glasses) > 0 || len(a.DenyBindingIDs) > 0 || len(a.Members) > 0 || len(a.TeamMembers) > 0
+		len(a.Glasses) > 0 || len(a.DenyBindingIDs) > 0 || len(a.Members) > 0 || len(a.TeamMembers) > 0 ||
+		len(a.BudgetShares) > 0
 }
 
 // OffboardIdentity severs the listed sessions and tokens and writes the deny
@@ -173,6 +181,10 @@ func (d *DB) OffboardIdentity(w OffboardWrite) (OffboardApplied, error) {
 		return OffboardApplied{}, err
 	}
 	applied.TeamMembers, err = deleteTeamMembersForIdentityTx(tx, w.MemberKeys)
+	if err != nil {
+		return OffboardApplied{}, err
+	}
+	applied.BudgetShares, err = deleteBudgetSharesForIdentityTx(tx, w.MemberKeys)
 	if err != nil {
 		return OffboardApplied{}, err
 	}

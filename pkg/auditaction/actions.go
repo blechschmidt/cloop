@@ -646,6 +646,14 @@ const (
 	ActionQuotaOverrideCleared Action = "quota.override_cleared"
 	// ActionQuotaSpendRefused records a run stopped for exceeding a spend limit.
 	ActionQuotaSpendRefused Action = "quota.spend_refused"
+	// ActionQuotaBudgetShare records a person sharing their daily budget with
+	// another person, or changing a share's caps (Task 20535).
+	ActionQuotaBudgetShare Action = "quota.budget_share"
+	// ActionQuotaBudgetUnshare records a budget share ending.
+	ActionQuotaBudgetUnshare Action = "quota.budget_unshare"
+	// ActionQuotaBudgetShareUsed records a run starting to spend a budget
+	// shared with the person it runs for.
+	ActionQuotaBudgetShareUsed Action = "quota.budget_share_used"
 
 	// ── resource_ceiling ───────────────────────────────────────────────────
 
@@ -758,6 +766,9 @@ const (
 	ActionUserOffboardDeny Action = "user.offboard_deny"
 	// ActionUserOffboardMembership records project memberships dropped during offboarding.
 	ActionUserOffboardMembership Action = "user.offboard_membership"
+	// ActionUserOffboardBudgetShare records budget shares removed during
+	// offboarding (Task 20535).
+	ActionUserOffboardBudgetShare Action = "user.offboard_budget_share"
 	// ActionUserOffboardLease records secret leases released during offboarding.
 	ActionUserOffboardLease Action = "user.offboard_lease"
 	// ActionUserOffboardTask records tasks stopped during offboarding.
