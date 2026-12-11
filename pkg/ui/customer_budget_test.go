@@ -573,6 +573,30 @@ func TestBudgetAlertsGoOutOncePerThresholdAcrossALeaderChange(t *testing.T) {
 		m.srv.runLeaderDuty(t.Context(), "approval-notify", m.srv.watchApprovalNotices)
 		m.srv.runLeaderDuty(t.Context(), "customer-budgets", m.srv.watchCustomerBudgets)
 	}
+	// The notifier gives a webhook its cursor on its first pass, at the
+	// newest notice, so that a webhook added later is not handed the outbox
+	// it inherits. An alert the budget duty records before that pass is
+	// behind the cursor and never sent: both duties start when a member
+	// first leads, which can be after the spend below is recorded, and a
+	// cold first pass then lost the race (1 run in 8 under -race). Wait for
+	// the cursor, as on a hub whose webhook was configured before its spend.
+	waitCluster(t, "the notifier to start the webhook's cursor", func() bool {
+		db, err := statedb.Open(state.DBPath(dir))
+		if err != nil {
+			return false
+		}
+		defer db.Close()
+		cursors, err := db.ApprovalNotifyCursors()
+		if err != nil {
+			return false
+		}
+		for _, cur := range cursors {
+			if cur.Sink == hook.Name {
+				return true
+			}
+		}
+		return false
+	})
 	count := func(threshold int) int {
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
