@@ -348,12 +348,15 @@ type Report struct {
 
 	// What became of the stored credentials (Task 20400). Under a legal hold
 	// SecretsKept replaces SecretsDeleted, and each Claude copy reports Kept.
-	GrantsRevoked     []PersonalGrantRef  `json:"grants_revoked,omitempty"`
-	SharesRemoved     []ShareRef          `json:"shares_removed,omitempty"`
-	SecretsDeleted    []PersonalSecretRef `json:"secrets_deleted,omitempty"`
-	SecretsKept       []PersonalSecretRef `json:"secrets_kept,omitempty"`
-	RequestsWithdrawn []GrantRequestRef   `json:"requests_withdrawn,omitempty"`
-	ClaudeResults     []ClaudeHomeResult  `json:"claude_results,omitempty"`
+	GrantsRevoked []PersonalGrantRef `json:"grants_revoked,omitempty"`
+	// BindingsEnded are the injection bindings of their proxy-only
+	// credentials ended by the run (Task 20537), under a hold too.
+	BindingsEnded     []PersonalBindingRef `json:"bindings_ended,omitempty"`
+	SharesRemoved     []ShareRef           `json:"shares_removed,omitempty"`
+	SecretsDeleted    []PersonalSecretRef  `json:"secrets_deleted,omitempty"`
+	SecretsKept       []PersonalSecretRef  `json:"secrets_kept,omitempty"`
+	RequestsWithdrawn []GrantRequestRef    `json:"requests_withdrawn,omitempty"`
+	ClaudeResults     []ClaudeHomeResult   `json:"claude_results,omitempty"`
 
 	// Failures is non-empty when a surface could not be severed. The run does
 	// not abort on one: a lease that will not release is not a reason to leave

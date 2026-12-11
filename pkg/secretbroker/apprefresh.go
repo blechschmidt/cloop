@@ -477,9 +477,9 @@ func (b *Broker) refreshAuthority(slot *appTokenSlot) (cred *AppCredential, g Gr
 	if s.Kind != KindGitHubApp {
 		return nil, Grant{}, true, fmt.Errorf("%w: secret %s is no longer a github_app secret", ErrInvalidSecret, s.Name)
 	}
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, s.ID), s.Envelope())
+	plaintext, err := b.openSealed(s, useAppToken)
 	if err != nil {
-		return nil, Grant{}, false, fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, s.Name, err)
+		return nil, Grant{}, false, err
 	}
 	defer zero(plaintext)
 	parsed, err := ParseGitHubApp(plaintext)

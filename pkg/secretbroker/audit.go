@@ -129,6 +129,24 @@ const (
 	// adopted its run after the one serving it stopped (Task 20383) — or
 	// refused, because its grant was revoked or expired meanwhile.
 	ActionEgressRestore Action = "egress.restore"
+
+	// Proxy-only credentials (Task 20537). Their own family rather than the
+	// secret.* rows a grant leaves, because they answer different questions:
+	// a grant says what a workload may hold, a binding says what the hub's
+	// egress proxy presents for a project, and a credential no workload ever
+	// holds has no lease to audit — its use is the row.
+	//
+	// create is the egress_credential secret minted (or refused, with why its
+	// document is invalid); bind and unbind are an injection binding tying it
+	// to one project's destinations, and that binding ending; use is the
+	// proxy opening it to present on a run's behalf; refuse is a request for
+	// it turned down — the proxy's, for a binding that is not the run's or no
+	// longer stands, or any other path's, which may never have it.
+	ActionEgressCredentialCreate Action = "egress_credential.create"
+	ActionEgressCredentialBind   Action = "egress_credential.bind"
+	ActionEgressCredentialUnbind Action = "egress_credential.unbind"
+	ActionEgressCredentialUse    Action = "egress_credential.use"
+	ActionEgressCredentialRefuse Action = "egress_credential.refuse"
 )
 
 // Event is one audit record. Every field on it is metadata about a
@@ -191,6 +209,9 @@ type Event struct {
 	// the decision, from the workload's point of view.
 	BytesUp   int64 `json:"bytes_up,omitempty"`
 	BytesDown int64 `json:"bytes_down,omitempty"`
+	// BindingID names the injection binding an egress_credential row
+	// concerns (Task 20537): the one bound, unbound, used or refused.
+	BindingID string `json:"binding_id,omitempty"`
 }
 
 // Auditor receives brokered-operation events. Implementations must not block
@@ -345,6 +366,7 @@ func (ev Event) Fields() string {
 	put("secret", ev.SecretName)
 	put("kind", string(ev.Kind))
 	put("grant_id", ev.GrantID)
+	put("binding_id", ev.BindingID)
 	put("request_id", ev.RequestID)
 	put("lease_id", ev.LeaseID)
 	put("executor", ev.ExecutorID)

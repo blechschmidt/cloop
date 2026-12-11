@@ -38,7 +38,7 @@ func (m *mints) add(slot *appTokenSlot) {
 // mints a new credential from it, so rec collects what was minted and ctx is
 // the lease request's own deadline.
 func (b *Broker) materialFor(ctx context.Context, s Secret, g Grant, req Requester, actor, leaseID string, rec *mints) (Material, error) {
-	plaintext, err := b.openPayload(s)
+	plaintext, err := b.openSealed(s, useLease)
 	if err != nil {
 		return Material{}, err
 	}
@@ -95,7 +95,7 @@ func (b *Broker) rederiveMaterial(s Secret, g Grant, req Requester, actor, lease
 	default:
 		return Material{}, nil
 	}
-	plaintext, err := b.openPayload(s)
+	plaintext, err := b.openSealed(s, useRederive)
 	if err != nil {
 		return Material{}, err
 	}
@@ -116,21 +116,6 @@ func (b *Broker) rederiveMaterial(s Secret, g Grant, req Requester, actor, lease
 	default:
 		return b.egressMaterial(mat, plaintext)
 	}
-}
-
-// openPayload opens a secret's sealed payload.
-func (b *Broker) openPayload(s Secret) ([]byte, error) {
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, s.ID), s.Envelope())
-	if err != nil {
-		// Both sentinels are chained. Callers that only know about
-		// ErrSealFailed keep matching, while an operator-facing path can ask
-		// specifically whether the key was *retired* — which is the
-		// difference between "re-mint this credential" and "fix your
-		// passphrase". The keyring's message names no credential material,
-		// only key IDs, so it is safe to carry through verbatim.
-		return nil, fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, s.Name, err)
-	}
-	return plaintext, nil
 }
 
 // baseMaterial is what every delivery of grant g of secret s starts from,

@@ -23,6 +23,8 @@ type Store struct {
 	// shares keeps the shares of personal secrets (Task 20533), by secret id
 	// and then identity.
 	shares map[string]map[string]secretbroker.Share
+	// bindings keeps proxy-only credentials' injection bindings (Task 20537).
+	bindings map[string]secretbroker.InjectionBinding
 }
 
 // NewStore returns an empty store.
@@ -34,7 +36,71 @@ func NewStore() *Store {
 		requests:   map[string]secretbroker.AccessRequest{},
 		tombstones: map[string]secretbroker.Tombstone{},
 		shares:     map[string]map[string]secretbroker.Share{},
+		bindings:   map[string]secretbroker.InjectionBinding{},
 	}
+}
+
+// PutInjectionBinding inserts a binding, letting conflicts refuse it while
+// the store is locked; an id already present is an error.
+func (s *Store) PutInjectionBinding(ib secretbroker.InjectionBinding, conflicts func([]secretbroker.InjectionBinding) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, dup := s.bindings[ib.ID]; dup {
+		return fmt.Errorf("injection binding %s already exists", ib.ID)
+	}
+	if _, ok := s.secrets[ib.SecretID]; !ok {
+		return fmt.Errorf("%w: %s", secretbroker.ErrSecretNotFound, ib.SecretID)
+	}
+	if conflicts != nil {
+		var standing []secretbroker.InjectionBinding
+		for _, other := range s.bindings {
+			if other.ProjectID == ib.ProjectID && other.Standing() {
+				standing = append(standing, other)
+			}
+		}
+		if err := conflicts(standing); err != nil {
+			return err
+		}
+	}
+	ib.Destinations = append([]secretbroker.Destination(nil), ib.Destinations...)
+	s.bindings[ib.ID] = ib
+	return nil
+}
+
+func (s *Store) GetInjectionBinding(id string) (secretbroker.InjectionBinding, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ib, ok := s.bindings[id]
+	if !ok {
+		return secretbroker.InjectionBinding{}, fmt.Errorf("%w: %s", secretbroker.ErrBindingNotFound, id)
+	}
+	return ib, nil
+}
+
+func (s *Store) ListInjectionBindings() ([]secretbroker.InjectionBinding, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]secretbroker.InjectionBinding, 0, len(s.bindings))
+	for _, ib := range s.bindings {
+		out = append(out, ib)
+	}
+	return out, nil
+}
+
+// UnbindInjectionBinding ends a standing binding, keeping the first end.
+func (s *Store) UnbindInjectionBinding(id string, at time.Time, by string, cause secretbroker.UnbindCause, reason string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ib, ok := s.bindings[id]
+	if !ok {
+		return false, fmt.Errorf("%w: %s", secretbroker.ErrBindingNotFound, id)
+	}
+	if !ib.UnboundAt.IsZero() {
+		return false, nil
+	}
+	ib.UnboundAt, ib.UnboundBy, ib.UnboundCause, ib.UnboundReason = at, by, cause, reason
+	s.bindings[id] = ib
+	return true, nil
 }
 
 // withShares fills sec.SharedWith, as a ShareStore must on every read. Called

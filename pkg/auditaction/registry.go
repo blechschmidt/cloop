@@ -1563,6 +1563,69 @@ var registry = []Entry{
 			"lapsed, while no hub process held it (Task 20383).",
 	},
 
+	// ── egress_credential ──────────────────────────────────────────────────
+	// Credentials the hub's egress proxy presents on a run's behalf and no
+	// workload ever holds (Task 20537). A grant says what a workload may hold;
+	// these say where the hub may present something for a project, so they
+	// have no lease to audit — their use is the row. Every one carries the
+	// secret's name and kind and never a value: `constraints` is the binding's
+	// destinations, `reason` the credential's scheme and the names of what it
+	// sets, never what it sets them to.
+	{
+		Action:    ActionEgressCredentialCreate,
+		Home:      HomeControlPlane,
+		Entity:    "secret",
+		Trigger:   "An egress_credential secret is minted — its typed document validated and sealed — or the document is refused.",
+		Payload:   egressCredentialPayload,
+		Stability: StabilityStable,
+		Read:      authz.PermAuditRead,
+		Note: "Instead of `secret.mint` for this kind. `constraints` is the scheme and the names of the headers, " +
+			"parameters or cookies it sets; a `deny` row's `reason` says which field is invalid and never quotes it.",
+	},
+	{
+		Action:    ActionEgressCredentialBind,
+		Home:      HomeControlPlane,
+		Entity:    "secret",
+		Trigger:   "An injection binding ties an egress_credential secret to one project and the destinations the egress proxy may present it to — or the binding is refused.",
+		Payload:   egressCredentialPayload,
+		Stability: StabilityStable,
+		Read:      authz.PermAuditRead,
+		Note: "`subject` is the project (`project:<path>`) and `constraints` the destinations. A refusal names why: the " +
+			"secret is somebody else's, the caller may not attach credentials to the project, a destination is too " +
+			"wide, unreachable from the project's runs, or overlaps another of the project's bindings.",
+	},
+	{
+		Action:    ActionEgressCredentialUnbind,
+		Home:      HomeControlPlane,
+		Entity:    "secret",
+		Trigger:   "An injection binding ends: unbound by a person, or because its secret was deleted, its owner offboarded or its project deleted.",
+		Payload:   egressCredentialPayload,
+		Stability: StabilityStable,
+		Read:      authz.PermAuditRead,
+		Note:      "`reason` starts with the cause (`secret_deleted`, `owner_offboarded`, `project_deleted`) when something other than a person ended it.",
+	},
+	{
+		Action:    ActionEgressCredentialUse,
+		Home:      HomeControlPlane,
+		Entity:    "secret",
+		Trigger:   "The egress proxy opens an egress_credential secret to present on a run's behalf to a destination its project's binding names.",
+		Payload:   egressCredentialPayload,
+		Stability: StabilityStable,
+		Read:      authz.PermAuditRead,
+		Note:      "`run_id`, `host` and `port` say whose request and where; `constraints` is the destination of the binding that matched.",
+	},
+	{
+		Action:    ActionEgressCredentialRefuse,
+		Home:      HomeControlPlane,
+		Entity:    "secret",
+		Trigger:   "An egress_credential secret is asked for and not handed over: by the proxy, for a binding that is another project's or no longer stands, or whose secret is gone or no longer fits; or by any other path — a lease, a hub credential, a renewal — which may never have it.",
+		Payload:   egressCredentialPayload,
+		Stability: StabilityStable,
+		Read:      authz.PermAuditRead,
+		Note: "Always `deny`. A request that simply has no binding naming its destination writes no row; one of these is " +
+			"something that asked for a credential it was not given, and worth reading.",
+	},
+
 	// ── gitproxy ───────────────────────────────────────────────────────────
 	// The git interception proxy runs outside the sandbox, so these rows are
 	// written by something the workload cannot reach. gitproxy.Event has no
@@ -2912,11 +2975,12 @@ var registry = []Entry{
 		Trigger: "The identity provider deactivates a user (active: false).",
 		Payload: []string{"id", "user_name", "identity", "subjects", "emails", "usernames", "oids", "ambiguous",
 			"denies_written", "denies_in_force", "sessions", "api_tokens", "glasses", "grants_suspended",
-			"leases", "tasks", "warnings"},
+			"bindings_suspended", "leases", "tasks", "warnings"},
 		Stability: StabilityStable,
 		Read:      authz.PermAuditRead,
 		Note: "Written in the transaction that writes the deny bindings, deletes the sessions, revokes the " +
-			"API tokens and glasses links and suspends the grants over the person's personal secrets. Leases " +
+			"API tokens and glasses links and suspends the grants over the person's personal secrets and the " +
+			"injection bindings of their proxy-only credentials. Leases " +
 			"and tasks are listed as planned; they end after the commit, and a failure there is " +
 			"scim.user_suspend_incomplete. Memberships and stored credentials are kept.",
 	},
@@ -2934,8 +2998,8 @@ var registry = []Entry{
 		Home:    HomeControlPlane,
 		Entity:  "scim_user",
 		Trigger: "The identity provider reactivates a user (active: true).",
-		Payload: []string{"id", "user_name", "denies_lifted", "denies_kept", "grants_resumed", "offboarded_at",
-			"note"},
+		Payload: []string{"id", "user_name", "denies_lifted", "denies_kept", "grants_resumed", "bindings_resumed",
+			"offboarded_at", "note"},
 		Stability: StabilityStable,
 		Read:      authz.PermAuditRead,
 		Note: "Lifts only what the suspension wrote: a deny an administrator wrote for the same identity " +
@@ -3763,6 +3827,13 @@ var (
 		"request_id", "lease_id", "executor_id", "project_id", "run_id",
 		"constraints", "reason", "task_id", "host", "port", "bytes_up",
 		"bytes_down", "expires_at",
+	}
+
+	// egressCredentialPayload is secretPayload with the binding a row concerns
+	// (Task 20537).
+	egressCredentialPayload = []string{
+		"decision", "subject", "secret_id", "secret_name", "kind", "binding_id",
+		"executor_id", "project_id", "run_id", "constraints", "reason", "host", "port",
 	}
 
 	gitProxyPayload = []string{"kind", "session_id", "repo", "project_id", "task_id", "refs", "detail", "reads_project"}

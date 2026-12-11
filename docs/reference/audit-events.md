@@ -50,7 +50,7 @@ the other.
 
 ## Who may read these
 
-Reading all 312 of the actions below requires the `audit.read` permission, held by `admin`.
+Reading all 317 of the actions below requires the `audit.read` permission, held by `admin`.
 
 The trail is one table behind one pair of admin-only endpoints, so the
 permission does not vary by action today. It is recorded per action anyway,
@@ -76,7 +76,7 @@ whichever one happened to be opened.
 
 | Home | Meaning | Actions |
 | --- | --- | --- |
-| `control-plane` | the hub's own state.db | 278 |
+| `control-plane` | the hub's own state.db | 283 |
 | `project` | the project's .cloop/state.db | 30 |
 | `either` | whichever chain the decision was scoped to | 4 |
 
@@ -88,10 +88,10 @@ Everything else is recorded in the hub's own state.db.
 
 ## Actions by family
 
-312 actions in 57 families. Every action is listed: this section is the whole
+317 actions in 58 families. Every action is listed: this section is the whole
 vocabulary of the `event_type` column.
 
-[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (7) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (18) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`team.*`](#team) (5) · [`customer.*`](#customer) (21) · [`billing.*`](#billing) (12) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
+[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`egress_credential.*`](#egress_credential) (5) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (7) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (18) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`team.*`](#team) (5) · [`customer.*`](#customer) (21) · [`billing.*`](#billing) (12) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
 
 ### task.*
 
@@ -567,6 +567,24 @@ Payload keys, on every action above: `decision`, `subject`, `secret_id`, `secret
 - `egress.connect` — `host` and `port` name the attempted destination; `decision` says whether it was reached.
 - `egress.renew` — Allowed rows carry the new `expires_at`. A refused renewal is a `deny` row; the session it concerned then closes with an `egress.close` row saying why.
 - `egress.restore` — Allowed rows carry the counters the session resumes from (`bytes_up`, `bytes_down`), which keep counting against the grant's quota, and the reason names the process that held it. A `deny` row is a session that will not come back: its grant was revoked or expired, or it lapsed, while no hub process held it (Task 20383).
+
+### egress_credential.*
+
+| Action | Entity | Home | Stability | Fires when |
+| --- | --- | --- | --- | --- |
+| `egress_credential.bind` | `secret` | control-plane | stable | An injection binding ties an egress_credential secret to one project and the destinations the egress proxy may present it to — or the binding is refused. |
+| `egress_credential.create` | `secret` | control-plane | stable | An egress_credential secret is minted — its typed document validated and sealed — or the document is refused. |
+| `egress_credential.refuse` | `secret` | control-plane | stable | An egress_credential secret is asked for and not handed over: by the proxy, for a binding that is another project's or no longer stands, or whose secret is gone or no longer fits; or by any other path — a lease, a hub credential, a renewal — which may never have it. |
+| `egress_credential.unbind` | `secret` | control-plane | stable | An injection binding ends: unbound by a person, or because its secret was deleted, its owner offboarded or its project deleted. |
+| `egress_credential.use` | `secret` | control-plane | stable | The egress proxy opens an egress_credential secret to present on a run's behalf to a destination its project's binding names. |
+
+Payload keys, on every action above: `decision`, `subject`, `secret_id`, `secret_name`, `kind`, `binding_id`, `executor_id`, `project_id`, `run_id`, `constraints`, `reason`, `host`, `port`
+
+- `egress_credential.bind` — `subject` is the project (`project:<path>`) and `constraints` the destinations. A refusal names why: the secret is somebody else's, the caller may not attach credentials to the project, a destination is too wide, unreachable from the project's runs, or overlaps another of the project's bindings.
+- `egress_credential.create` — Instead of `secret.mint` for this kind. `constraints` is the scheme and the names of the headers, parameters or cookies it sets; a `deny` row's `reason` says which field is invalid and never quotes it.
+- `egress_credential.refuse` — Always `deny`. A request that simply has no binding naming its destination writes no row; one of these is something that asked for a credential it was not given, and worth reading.
+- `egress_credential.unbind` — `reason` starts with the cause (`secret_deleted`, `owner_offboarded`, `project_deleted`) when something other than a person ended it.
+- `egress_credential.use` — `run_id`, `host` and `port` say whose request and where; `constraints` is the destination of the binding that matched.
 
 ### gitproxy.*
 
@@ -1085,8 +1103,8 @@ Payload keys:
 - `scim.user_create` — `id`, `user_name`, `external_id`, `email`, `active`, `match_claim`, `match_value`
 - `scim.user_delete` — `id`, `user_name`, `identity`, `legal_hold`, `failures`
 - `scim.user_offboard_expired` — `id`, `user_name`, `identity`, `deactivated_at`, `legal_hold`, `failures`
-- `scim.user_reactivate` — `id`, `user_name`, `denies_lifted`, `denies_kept`, `grants_resumed`, `offboarded_at`, `note`
-- `scim.user_suspend` — `id`, `user_name`, `identity`, `subjects`, `emails`, `usernames`, `oids`, `ambiguous`, `denies_written`, `denies_in_force`, `sessions`, `api_tokens`, `glasses`, `grants_suspended`, `leases`, `tasks`, `warnings`
+- `scim.user_reactivate` — `id`, `user_name`, `denies_lifted`, `denies_kept`, `grants_resumed`, `bindings_resumed`, `offboarded_at`, `note`
+- `scim.user_suspend` — `id`, `user_name`, `identity`, `subjects`, `emails`, `usernames`, `oids`, `ambiguous`, `denies_written`, `denies_in_force`, `sessions`, `api_tokens`, `glasses`, `grants_suspended`, `bindings_suspended`, `leases`, `tasks`, `warnings`
 - `scim.user_suspend_incomplete` — `id`, `user_name`, `failures`
 - `scim.user_update` — `id`, `user_name`, `external_id`, `email`, `active`, `method`, `changed`, `match_claim`, `match_value`
 
@@ -1099,7 +1117,7 @@ Payload keys:
 - `scim.user_delete` — The offboarding writes its own user.offboard* rows, with via scim.
 - `scim.user_offboard_expired` — The offboarding writes its own user.offboard* rows, with via scim-expiry.
 - `scim.user_reactivate` — Lifts only what the suspension wrote: a deny an administrator wrote for the same identity stays (denies_kept). Sessions, tokens, leases and tasks the suspension ended are not restored, and after an offboarding nothing is lifted.
-- `scim.user_suspend` — Written in the transaction that writes the deny bindings, deletes the sessions, revokes the API tokens and glasses links and suspends the grants over the person's personal secrets. Leases and tasks are listed as planned; they end after the commit, and a failure there is scim.user_suspend_incomplete. Memberships and stored credentials are kept.
+- `scim.user_suspend` — Written in the transaction that writes the deny bindings, deletes the sessions, revokes the API tokens and glasses links and suspends the grants over the person's personal secrets and the injection bindings of their proxy-only credentials. Leases and tasks are listed as planned; they end after the commit, and a failure there is scim.user_suspend_incomplete. Memberships and stored credentials are kept.
 
 ### project.*
 

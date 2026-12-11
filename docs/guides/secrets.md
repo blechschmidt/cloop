@@ -76,6 +76,7 @@ cloop secret mint <name> --kind <kind> [--file <path> | --value <literal>]
 | `local_repo` | an absolute path **on the hub host** to a directory of git repositories (or to a single repository) |
 | `host_device` | an inventory of device nodes on the executor's host, one `name=/dev/path` per line |
 | `host_interface` | an inventory of network interfaces on the executor's host, one `name=ifname` per line. Using one **moves** the interface into the sandbox, so the executor loses it for the life of the run. [Worked example](#host-network-interfaces) |
+| `egress_credential` | a JSON document naming one authentication scheme and its fields. It is never granted or delivered to a sandbox: the hub's egress proxy presents it for the projects it is bound to. [Worked example](#credentials-only-the-egress-proxy-holds) |
 
 Pass the credential on stdin or with `--file`. `--value` puts it in your shell
 history and the host's process table, as the flag's help text warns:
@@ -1079,6 +1080,83 @@ The docker config is filtered to the allowed registries, and auth entries for
 everything else are removed. A `user:password` payload is wrapped into a
 `config.json` for the first allowed registry. It is delivered as
 `DOCKER_CONFIG`, pointing at the lease directory.
+
+---
+
+## Credentials only the egress proxy holds
+
+An `egress_credential` secret is a credential that no sandbox ever receives.
+Instead of a grant, it gets bindings: each binding names one project and the
+destinations where the hub's egress proxy may present the credential when that
+project's runs make a request. The run's request goes out authenticated, and
+the run never holds the token, password or key.
+
+The payload is a JSON document that names one scheme and carries that scheme's
+fields:
+
+```json
+{"scheme": "bearer", "bearer": {"token": "..."}}
+```
+
+```json
+{"scheme": "ssh_private_key",
+ "ssh_private_key": {"username": "git", "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\n...",
+                     "known_hosts": "git.example.com ssh-ed25519 AAAA..."}}
+```
+
+```
+cloop secret mint api-token --kind egress_credential --file api-token.json
+```
+
+| Scheme | Fields |
+| --- | --- |
+| `basic` | `username`, `password` |
+| `bearer` | `token` |
+| `header` | `headers`: a list of `{name, value}` |
+| `query` | `params`: a list of `{name, value}` added to the URL |
+| `cookie` | `cookies`: a list of `{name, value}` |
+| `digest` | `username`, `password` |
+| `oauth2_client_credentials` | `token_url`, `client_id`, `client_secret`, optional `scopes`, `audience`, `client_auth` (`basic` or `post`) |
+| `oauth2_refresh_token` | `token_url`, `client_id`, `refresh_token`, optional `client_secret`, `scopes`, `client_auth` |
+| `aws_sigv4` | `access_key_id`, `secret_access_key`, optional `session_token`, `region`, `service` |
+| `mtls_client_cert` | `certificate` (PEM, leaf first), `private_key` (PEM, unencrypted) |
+| `ssh_private_key` | `username`, `private_key`, optional `passphrase`, and a host pin |
+| `ssh_password` | `username`, `password`, and a host pin |
+| `ssh_certificate` | `username`, `certificate` (an OpenSSH user certificate), `private_key`, optional `passphrase`, and a host pin |
+
+The HTTP schemes are presented to `https` destinations, and may carry
+`server_ca` (PEM) for an internal service with its own CA. Every SSH scheme
+must carry a host pin: `known_hosts` text, or a single `host_key` (a public
+key line, or its `SHA256:` fingerprint). The hub refuses to mint a document
+with an unknown field, a missing field, a key that does not match its
+certificate, a certificate outside its validity period, a token URL that is
+not https or points at a loopback or metadata address, or a header that would
+change how the request is framed. Error messages name the field and never
+repeat its value.
+
+A binding names one project and up to 32 destinations. A destination is a
+scheme (`https` or `ssh`), an exact host or a wildcard over one leftmost label
+(`*.api.example.com`), a port, and for `https` an optional path prefix and a
+list of methods. The hub refuses a binding that names:
+
+- `*`, or a wildcard over a public suffix such as `*.com`, `*.co.uk` or
+  `*.github.io`, where anybody can register a name;
+- `localhost`, a loopback, link-local or multicast address, or a cloud
+  metadata address;
+- cleartext `http`, or the `TRACE` and `CONNECT` methods;
+- a destination the project's runs cannot reach through their firewall or an
+  egress grant (for an OAuth scheme, the token endpoint too);
+- for an SSH credential, a host its `known_hosts` has no entry for;
+- for a client certificate, a path prefix or method list, which would not hold
+  for a whole TLS connection;
+- a request another of the project's bindings already names.
+
+Only the owner of a personal `egress_credential` can bind it, and it cannot be
+shared. Deleting the secret, offboarding its owner (under a legal hold too) or
+removing the project ends its bindings, and deactivating the owner at the
+identity provider suspends them until they are reactivated. The trail records
+each step as [`egress_credential.*`](../reference/audit-events.md#egress_credential)
+rows. In this build the proxy does not present bound credentials yet.
 
 ---
 

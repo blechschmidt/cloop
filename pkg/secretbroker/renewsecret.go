@@ -83,9 +83,9 @@ func (b *Broker) RenewSecret(ctx context.Context, req RenewSecretRequest) (Secre
 		return Secret{}, b.denyf(ev, ErrInvalidSecret, "secret %s is a %s secret, not %s", s.Name, s.Kind, req.Kind)
 	}
 
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, s.ID), s.Envelope())
+	plaintext, err := b.openSealed(s, useRenewal)
 	if err != nil {
-		return Secret{}, b.denyf(ev, ErrSealFailed, "open payload for %s: %v", s.Name, err)
+		return Secret{}, b.denyErr(ev, err)
 	}
 	out, err := req.Renew(ctx, s, plaintext)
 	zero(plaintext)
@@ -177,6 +177,18 @@ func (b *Broker) UpdateSecretMetadata(ref string, mutate func(map[string]string)
 		meta[MetaForgeHost] = host
 	} else {
 		delete(meta, MetaForgeHost)
+	}
+	// So are a proxy-only credential's scheme, host pin and token endpoint
+	// (Task 20537), which a binding is validated against.
+	for k := range meta {
+		if strings.HasPrefix(k, metaEgressPrefix) {
+			delete(meta, k)
+		}
+	}
+	for k, v := range s.Metadata {
+		if strings.HasPrefix(k, metaEgressPrefix) {
+			meta[k] = v
+		}
 	}
 	cur, err := b.store.GetSecret(s.ID)
 	if err != nil {

@@ -135,9 +135,9 @@ func (b *Broker) EnvKeyNamesFor(ref string, v Viewer) ([]string, error) {
 // JSON object with a non-string value, for one, is the bare-value shape to
 // both. Keys K=V cannot carry are dropped, as envMaterial drops them.
 func (b *Broker) envKeyNames(sec Secret) ([]string, error) {
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, sec.ID), sec.Envelope())
+	plaintext, err := b.openSealed(sec, useEnvPreview)
 	if err != nil {
-		return nil, fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, sec.Name, err)
+		return nil, err
 	}
 	defer zero(plaintext)
 	env := jsonUnmarshalEnv(plaintext, sec.Name)

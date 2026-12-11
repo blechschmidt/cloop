@@ -324,6 +324,11 @@ func (b *Broker) Mint(ctx context.Context, req MintRequest) (Secret, error) {
 		return Secret{}, err
 	}
 	ev := Event{Action: ActionMint, Actor: req.Actor, SecretName: req.Name, Kind: req.Kind}
+	if req.Kind.ProxyOnly() {
+		// A proxy-only credential's mint is its own row (Task 20537): what is
+		// created is something the hub presents, not something it delivers.
+		ev.Action = ActionEgressCredentialCreate
+	}
 
 	if err := ValidateName(req.Name); err != nil {
 		return Secret{}, b.denyf(ev, ErrInvalidSecret, "invalid name: %v", err)
@@ -388,6 +393,21 @@ func (b *Broker) Mint(ctx context.Context, req MintRequest) (Secret, error) {
 	default:
 		meta = withForgeHostMetadata(meta, "")
 	}
+	// An egress_credential's payload is a typed document, checked whole
+	// before it is sealed, and what a binding is validated against without
+	// opening it — the scheme, the SSH host pin — is recorded from it here
+	// (Task 20537). No caller writes those keys, for this kind or any other.
+	var egressDoc *EgressCredential
+	if req.Kind == KindEgressCredential {
+		doc, perr := ParseEgressCredential(req.Payload, b.now())
+		if perr != nil {
+			zero(req.Payload)
+			return Secret{}, b.denyf(ev, ErrInvalidSecret, "%v", perr)
+		}
+		egressDoc = &doc
+		ev.Constraints = doc.Summary()
+	}
+	meta = withEgressCredentialMetadata(meta, egressDoc)
 
 	// The ID is minted before the payload is sealed because it *is* the
 	// envelope's associated data: binding the ciphertext to the row it lives
@@ -525,6 +545,17 @@ func (b *Broker) DeleteSecretBecause(ctx context.Context, ref, actor string, cau
 			})
 			b.destroyGrantTokens(ctx, g.ID, revokedFor)
 		}
+	}
+	// Its injection bindings end with it (Task 20537), each with its own
+	// unbind row, before the secret is gone: a binding left standing would
+	// name a credential nothing holds, and the proxy would refuse it on every
+	// request instead of finding nothing to present.
+	unbindCause := UnbindSecretDeleted
+	if cause == CauseOffboarded {
+		unbindCause = UnbindOwnerOffboarded
+	}
+	if uerr := b.unbindSecret(ctx, s, actor, unbindCause, revokedFor); uerr != nil {
+		return b.denyf(ev, ErrInvalidBinding, "end the bindings of %s: %v", s.Name, uerr)
 	}
 	if ts, ok := b.store.(TombstoneStore); ok {
 		err = ts.DeleteSecretTombstoned(s.ID, Tombstone{

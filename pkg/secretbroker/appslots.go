@@ -422,9 +422,9 @@ func (b *Broker) GitHubUpstream(ctx context.Context, leaseID, grantID, sessionID
 	}
 	switch s.Kind {
 	case KindGitHubPAT:
-		plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, s.ID), s.Envelope())
+		plaintext, err := b.openSealed(s, useUpstream)
 		if err != nil {
-			return UpstreamGitHub{}, fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, s.Name, err)
+			return UpstreamGitHub{}, err
 		}
 		token, host, perr := parseGitHubPAT(plaintext)
 		zero(plaintext)
@@ -500,9 +500,9 @@ func (b *Broker) GitHubGrantHost(leaseID, grantID string) (string, error) {
 	if s.Kind != KindGitHubPAT && s.Kind != KindGitHubApp {
 		return "", wrapf(ErrInvalidKind, "grant %s carries a %s secret, not a GitHub credential", g.ID, s.Kind)
 	}
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, s.ID), s.Envelope())
+	plaintext, err := b.openSealed(s, useUpstream)
 	if err != nil {
-		return "", fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, s.Name, err)
+		return "", err
 	}
 	defer zero(plaintext)
 	host, err := payloadForgeHost(s.Kind, plaintext)
@@ -545,9 +545,9 @@ func (b *Broker) KubeconfigUpstream(leaseID, grantID string) ([]byte, error) {
 	if s.Kind != KindKubeconfig {
 		return nil, wrapf(ErrInvalidKind, "grant %s carries a %s secret, not a kubeconfig", g.ID, s.Kind)
 	}
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, s.ID), s.Envelope())
+	plaintext, err := b.openSealed(s, useUpstream)
 	if err != nil {
-		return nil, fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, s.Name, err)
+		return nil, err
 	}
 	defer zero(plaintext)
 	return MinimizeKubeconfig(plaintext, g.Constraints)
@@ -569,9 +569,9 @@ func (b *Broker) EnvUpstream(leaseID, grantID, key string) (string, error) {
 	if !deliverableEnvKey(g.Constraints, key) {
 		return "", wrapf(ErrInvalidKind, "grant %s does not deliver %s", g.ID, key)
 	}
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, s.ID), s.Envelope())
+	plaintext, err := b.openSealed(s, useUpstream)
 	if err != nil {
-		return "", fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, s.Name, err)
+		return "", err
 	}
 	defer zero(plaintext)
 	v, ok := jsonUnmarshalEnv(plaintext, s.Name)[key]

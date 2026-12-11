@@ -294,6 +294,13 @@ func (c Constraints) ValidateFor(kind Kind) error {
 	}
 
 	switch kind {
+	case KindEgressCredential:
+		// Never granted (Task 20537): a grant is leased to a workload, and a
+		// proxy-only credential reaches none. Refused here so a grant, an
+		// access request for one, and an approval all say so up front.
+		return fmt.Errorf("%w: an %s secret is never granted — the hub's egress proxy presents it on a "+
+			"project's behalf — so bind it to the project and the destinations it is for instead",
+			ErrInvalidConstraint, kind)
 	case KindGitHubPAT, KindGitHubApp:
 		if len(c.Repos) == 0 {
 			return fmt.Errorf(

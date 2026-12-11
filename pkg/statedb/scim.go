@@ -107,6 +107,8 @@ type SCIMSuspensionRecord struct {
 	Denies []string `json:"denies,omitempty"`
 	// Grants are the grants it suspended.
 	Grants []string `json:"grants,omitempty"`
+	// Bindings are the injection bindings it suspended (Task 20537).
+	Bindings []string `json:"bindings,omitempty"`
 	// Identity, Subjects and Emails are the hub identity it resolved, for the
 	// offboarding that may follow.
 	Identity string   `json:"identity,omitempty"`
@@ -263,6 +265,8 @@ type SCIMSuspendWrite struct {
 	GlassesIDs []string
 	// GrantIDs are grants to suspend, when they stand and are not suspended.
 	GrantIDs []string
+	// BindingIDs are injection bindings to suspend, likewise (Task 20537).
+	BindingIDs []string
 	// Record is what the user's suspension record will say about the
 	// identity; the ids written are filled in here.
 	Record SCIMSuspensionRecord
@@ -279,12 +283,16 @@ type SCIMUserApplied struct {
 	TokensRevoked   []string
 	GlassesRevoked  []string
 	GrantsSuspended []string
+	// BindingsSuspended are the injection bindings suspended (Task 20537).
+	BindingsSuspended []string
 	// Lifted: the denies removed and grants restored, and the ones left
 	// because they were no longer the suspension's.
 	DeniesLifted  []string
 	DeniesKept    []string
 	GrantsResumed []string
-	At            time.Time
+	// BindingsResumed are the injection bindings restored (Task 20537).
+	BindingsResumed []string
+	At              time.Time
 }
 
 // WriteSCIMUser applies one change to a provisioned user, in one transaction
@@ -396,11 +404,24 @@ func (d *DB) WriteSCIMUser(w SCIMUserWrite) (SCIMUserApplied, error) {
 				applied.GrantsSuspended = append(applied.GrantsSuspended, id)
 			}
 		}
+		// Their proxy-only credentials' bindings, the same way (Task 20537):
+		// refused by the egress proxy until the provider reactivates them.
+		for _, id := range w.Suspend.BindingIDs {
+			res, err := tx.Exec(`UPDATE secret_injection_bindings SET suspended_at = ?, suspended_by = ?
+				 WHERE id = ? AND unbound_at = '' AND suspended_at = ''`, stamp, rec.By, id)
+			if err != nil {
+				return SCIMUserApplied{}, fmt.Errorf("statedb: suspend injection binding %s: %w", id, classifyDriverErr(err))
+			}
+			if n, aerr := res.RowsAffected(); aerr == nil && n > 0 {
+				applied.BindingsSuspended = append(applied.BindingsSuspended, id)
+			}
+		}
 		// What a suspension already in force wrote stays its own: a second
 		// deactivation adds to the record, it does not forget the first.
 		if prev, ok := row.SuspensionRecord(); ok {
 			rec.Denies = unionStrings(prev.Denies, applied.DeniesWritten)
 			rec.Grants = unionStrings(prev.Grants, applied.GrantsSuspended)
+			rec.Bindings = unionStrings(prev.Bindings, applied.BindingsSuspended)
 			if !prev.At.IsZero() {
 				rec.At = prev.At
 			}
@@ -410,6 +431,7 @@ func (d *DB) WriteSCIMUser(w SCIMUserWrite) (SCIMUserApplied, error) {
 		} else {
 			rec.Denies = applied.DeniesWritten
 			rec.Grants = applied.GrantsSuspended
+			rec.Bindings = applied.BindingsSuspended
 		}
 		blob, err := json.Marshal(rec)
 		if err != nil {
@@ -440,6 +462,16 @@ func (d *DB) WriteSCIMUser(w SCIMUserWrite) (SCIMUserApplied, error) {
 				}
 				if n, aerr := res.RowsAffected(); aerr == nil && n > 0 {
 					applied.GrantsResumed = append(applied.GrantsResumed, id)
+				}
+			}
+			for _, id := range rec.Bindings {
+				res, err := tx.Exec(`UPDATE secret_injection_bindings SET suspended_at = '', suspended_by = ''
+					 WHERE id = ? AND suspended_by = ?`, id, rec.By)
+				if err != nil {
+					return SCIMUserApplied{}, fmt.Errorf("statedb: resume injection binding %s: %w", id, classifyDriverErr(err))
+				}
+				if n, aerr := res.RowsAffected(); aerr == nil && n > 0 {
+					applied.BindingsResumed = append(applied.BindingsResumed, id)
 				}
 			}
 		}

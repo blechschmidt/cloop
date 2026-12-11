@@ -8313,6 +8313,13 @@ func (s *Server) handleProjectDelete(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, "could not remove the project's readers-list entries, so it was not removed: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// And the bindings of the proxy-only credentials presented for it (Task
+	// 20537): keyed by path, a binding left standing would present its
+	// credential for whatever is registered here next.
+	if err := s.dropProjectBindings(r, entry); err != nil {
+		jsonErr(w, "could not end the project's credential bindings, so it was not removed: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	// Remove from the persistent registry. This is a no-op for entries that
 	// only live in the in-process Projects slice or are derived from

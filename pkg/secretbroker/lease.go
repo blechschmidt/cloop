@@ -463,6 +463,17 @@ func (l *Lease) render(dir string) (env []string, files []placedFile, bindings [
 	envMap := make(map[string]string)
 	sensitive := make(map[string]struct{})
 
+	// No lease built here carries a proxy-only kind: openSealed never opens
+	// one for a lease (Task 20537). A Material labelled with one anyway was
+	// put together by hand, and is refused before it becomes a variable or a
+	// file rather than trusted to be empty.
+	for _, mat := range l.Materials {
+		if mat.Kind.ProxyOnly() {
+			return nil, nil, nil, nil, nil, nil, fmt.Errorf("%w: lease %s carries %s, a %s secret, which no workload holds",
+				ErrProxyOnly, l.ID, mat.SecretName, mat.Kind)
+		}
+	}
+
 	// Several GitHub grants, or several kubeconfig grants, would otherwise
 	// render the same files at the same paths; see githubmulti.go and
 	// kubemulti.go.

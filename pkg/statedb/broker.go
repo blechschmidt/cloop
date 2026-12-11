@@ -242,6 +242,20 @@ func (d *DB) deleteBrokerSecret(id string, tomb *BrokerSecretTombstoneRow) error
 	if _, err := tx.Exec(`DELETE FROM broker_secret_shares WHERE secret_id = ?`, id); err != nil {
 		return fmt.Errorf("statedb: delete the shares of broker secret %s: %w", id, classifyDriverErr(err))
 	}
+	// And its injection bindings end (Task 20537). The broker ends them first,
+	// one audited unbind each; this is the backstop for a binding written in
+	// between, so none stands over a secret that is gone. Ended, not deleted:
+	// they stay as the record of where the credential was presented.
+	endedAt, endedBy := time.Now().UTC().Format(time.RFC3339Nano), ""
+	if tomb != nil {
+		endedAt, endedBy = tomb.DeletedAt, tomb.DeletedBy
+	}
+	if _, err := tx.Exec(
+		`UPDATE secret_injection_bindings
+		    SET unbound_at = ?, unbound_by = ?, unbound_cause = 'secret_deleted'
+		  WHERE secret_id = ? AND unbound_at = ''`, endedAt, endedBy, id); err != nil {
+		return fmt.Errorf("statedb: end the injection bindings of broker secret %s: %w", id, classifyDriverErr(err))
+	}
 	if tomb != nil {
 		if _, err := tx.Exec(
 			`INSERT INTO broker_secret_tombstones(secret_id, name, kind, owner,

@@ -58,9 +58,9 @@ func (b *Broker) HubCredential(ref string) ([]byte, error) {
 // openEnvValue opens an env secret and returns the one value ref named: the
 // value under key when keyed, else the secret's only value.
 func (b *Broker) openEnvValue(sec Secret, key string, keyed bool) ([]byte, error) {
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, sec.ID), sec.Envelope())
+	plaintext, err := b.openSealed(sec, useHubCredential)
 	if err != nil {
-		return nil, fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, sec.Name, err)
+		return nil, err
 	}
 	defer zero(plaintext)
 	env := jsonUnmarshalEnv(plaintext, sec.Name)
@@ -124,9 +124,9 @@ func (b *Broker) HubRegistryConfig(ref string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s is a %s secret; a registry login the hub uses is stored as a registry secret "+
 			"(cloop secret mint <name> --kind registry --file config.json)", ErrInvalidKind, sec.Name, sec.Kind)
 	}
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, sec.ID), sec.Envelope())
+	plaintext, err := b.openSealed(sec, useRegistryLogin)
 	if err != nil {
-		return nil, fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, sec.Name, err)
+		return nil, err
 	}
 	if trimmed := strings.TrimSpace(string(plaintext)); !strings.HasPrefix(trimmed, "{") {
 		zero(plaintext)

@@ -44,6 +44,14 @@
 // This is the one kind whose enforcement lives outside this package, and it
 // is called out here so nobody mistakes it for the kubeconfig guarantee.
 //
+// egress_credential is the one kind that is never delivered at all (Task
+// 20537). The hub's egress proxy presents it on a run's behalf to the
+// destinations an injection binding names, and no grant, lease, environment
+// variable, file or kubeconfig ever carries it: every payload this package
+// opens goes through openSealed (proxyonly.go), which refuses the kind to
+// everything but the proxy's own accessor, and tests/arch/proxyonly_test.go
+// holds the rest of the package to that.
+//
 // Fail-closed is the rule throughout: an unparseable constraint, an
 // unsatisfiable one, an expired or revoked grant, or a payload that minimizes
 // to nothing all produce a denial and an audit row — never a wider
@@ -122,17 +130,30 @@ const (
 	// kind in one way: honouring it takes the interface *away* from the
 	// host for the life of the workload. See hostinterface.go.
 	KindHostInterface Kind = "host_interface"
+	// KindEgressCredential is a credential the hub's egress proxy presents on
+	// a run's behalf — an HTTP authentication scheme, or an SSH identity with
+	// the host key it is for — and that no workload ever holds (Task 20537).
+	// Its payload is a typed document (egresscred.go), and it reaches a
+	// project through an injection binding naming the destinations it may be
+	// used for (injection.go), never through a grant.
+	KindEgressCredential Kind = "egress_credential"
 )
 
 // Kinds returns every valid Kind, sorted, for CLI help and validation
 // messages.
 func Kinds() []Kind {
 	return []Kind{
-		KindEgressProxy, KindEnv, KindGitHubApp,
+		KindEgressCredential, KindEgressProxy, KindEnv, KindGitHubApp,
 		KindGitHubPAT, KindHostDevice, KindHostInterface, KindKubeconfig,
 		KindLocalRepo, KindRegistry,
 	}
 }
+
+// ProxyOnly reports whether a secret of kind k is presented by the hub's
+// egress proxy on a run's behalf and never delivered to a workload: no grant,
+// lease, environment, file or kubeconfig may carry it (Task 20537). openSealed
+// is where that is enforced.
+func (k Kind) ProxyOnly() bool { return k == KindEgressCredential }
 
 // Shareable reports whether a personal secret of kind k may be shared with
 // other people (Task 20533). Only env: a share lets its person grant the secret
@@ -148,7 +169,7 @@ func (k Kind) Valid() bool {
 	switch k {
 	case KindGitHubPAT, KindGitHubApp, KindKubeconfig,
 		KindRegistry, KindEnv, KindEgressProxy, KindLocalRepo, KindHostDevice,
-		KindHostInterface:
+		KindHostInterface, KindEgressCredential:
 		return true
 	}
 	return false

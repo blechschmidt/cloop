@@ -141,7 +141,11 @@ var secretMintCmd = &cobra.Command{
 constrained and delivered.
 
 Kinds: github_pat, github_app, kubeconfig, registry, env, egress_proxy,
-local_repo, host_device, host_interface
+local_repo, host_device, host_interface, egress_credential
+
+An egress_credential is a JSON document naming an authentication scheme (see
+docs/guides/secrets.md). It is never granted: the hub's egress proxy presents
+it for the projects it is bound to, and no sandbox receives it.
 
 The payload comes from --value, from --file, or from stdin. Prefer --file or
 stdin: a --value argument is visible in the process table and in shell history.
@@ -835,7 +839,7 @@ func materialFileNames(m secretbroker.Material) string {
 func init() {
 	secretMintCmd.Flags().StringVar(&mintKindFlag, "kind", "env",
 		"secret kind: github_pat, github_app, kubeconfig, registry, env, egress_proxy, "+
-			"local_repo, host_device, host_interface")
+			"local_repo, host_device, host_interface, egress_credential")
 	secretMintCmd.Flags().StringVar(&mintFileFlag, "file", "", "read the payload from a file (\"-\" for stdin)")
 	secretMintCmd.Flags().StringVar(&mintGitHubHostFlag, "github-host", "",
 		"for a github_pat issued by a GitHub Enterprise Server: its host (e.g. ghes.example.com); "+

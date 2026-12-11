@@ -51,6 +51,11 @@ func (a *Auditor) Audit(ev secretbroker.Event) {
 		entityID = ev.GrantID
 	}
 	if entityID == "" {
+		// An injection binding refused before its secret was read (Task
+		// 20537) names the binding it concerns.
+		entityID = ev.BindingID
+	}
+	if entityID == "" {
 		// An access request denied before its secret was resolved — an unknown
 		// reference, or an approval of an id that does not exist — has neither
 		// of the above. Falling through would write a row with no entity at all,
@@ -76,6 +81,7 @@ func (a *Auditor) Audit(ev secretbroker.Event) {
 	put("secret_name", ev.SecretName)
 	put("kind", string(ev.Kind))
 	put("grant_id", ev.GrantID)
+	put("binding_id", ev.BindingID)
 	put("request_id", ev.RequestID)
 	put("lease_id", ev.LeaseID)
 	put("executor_id", ev.ExecutorID)

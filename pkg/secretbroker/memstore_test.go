@@ -59,6 +59,9 @@ type memStore struct {
 	// it stores its grant: where a test puts a share ending while a grant
 	// made through it is on its way to the store.
 	beforePutGrant func()
+
+	// bindings back the BindingStore half (injection_test.go, Task 20537).
+	bindings map[string]InjectionBinding
 }
 
 func newMemStore() *memStore {
@@ -74,6 +77,7 @@ func newMemStore() *memStore {
 		tombstones:  make(map[string]Tombstone),
 		revocations: make(map[[2]string]LeaseRevocation),
 		shares:      make(map[string]map[string]Share),
+		bindings:    make(map[string]InjectionBinding),
 	}
 }
 

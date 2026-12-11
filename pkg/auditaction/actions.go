@@ -461,6 +461,23 @@ const (
 	// ActionEgressRestore records a proxy session restored with its adopted run.
 	ActionEgressRestore Action = "egress.restore"
 
+	// ── egress_credential ──────────────────────────────────────────────────
+
+	// ActionEgressCredentialCreate records a proxy-only credential being
+	// minted, or its document refused (Task 20537).
+	ActionEgressCredentialCreate Action = "egress_credential.create"
+	// ActionEgressCredentialBind records an injection binding tying one to a
+	// project's destinations, or the attempt being refused.
+	ActionEgressCredentialBind Action = "egress_credential.bind"
+	// ActionEgressCredentialUnbind records an injection binding ending.
+	ActionEgressCredentialUnbind Action = "egress_credential.unbind"
+	// ActionEgressCredentialUse records the egress proxy opening one to
+	// present on a run's behalf.
+	ActionEgressCredentialUse Action = "egress_credential.use"
+	// ActionEgressCredentialRefuse records one being asked for and not
+	// handed over.
+	ActionEgressCredentialRefuse Action = "egress_credential.refuse"
+
 	// ── gitproxy ───────────────────────────────────────────────────────────
 
 	// ActionGitProxySessionMinted records a git proxy session being created.

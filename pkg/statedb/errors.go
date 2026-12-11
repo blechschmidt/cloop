@@ -78,6 +78,10 @@ var (
 	// requested ID.
 	ErrBrokerGrantNotFound = errors.New("statedb: broker grant not found")
 
+	// ErrInjectionBindingNotFound indicates no secret_injection_bindings row
+	// has the requested ID (Task 20537).
+	ErrInjectionBindingNotFound = errors.New("statedb: injection binding not found")
+
 	// ErrGrantRequestNotFound indicates no secret_grant_requests row has the
 	// requested ID (Task 20271). Distinct from ErrBrokerGrantNotFound because
 	// the two answer different questions: an unknown grant means the

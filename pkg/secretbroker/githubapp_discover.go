@@ -20,7 +20,6 @@ package secretbroker
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 )
@@ -121,9 +120,9 @@ func (b *Broker) GitHubAppRepositoriesFor(ctx context.Context, ref string, v Vie
 			"secret %s is kind %s; only a github_app secret has an installation to enumerate",
 			sec.Name, sec.Kind)
 	}
-	plaintext, err := b.seal.OpenEnvelope(AADFor(SetSecrets, sec.ID), sec.Envelope())
+	plaintext, err := b.openSealed(sec, useAppDiscovery)
 	if err != nil {
-		return nil, fmt.Errorf("%w: open payload for %s: %w", ErrSealFailed, sec.Name, err)
+		return nil, err
 	}
 	defer zero(plaintext)
 

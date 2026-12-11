@@ -82,6 +82,21 @@ type PersonalGrantRef struct {
 	Owner string `json:"owner,omitempty"`
 }
 
+// PersonalBindingRef is one standing injection binding over a personal
+// egress_credential of the identity (Task 20537): a project whose runs the
+// hub's egress proxy presents the credential for. Ended by offboarding, under
+// a legal hold too, as a grant is revoked: it is authority to spend the
+// credential, not evidence.
+type PersonalBindingRef struct {
+	ID         string `json:"id"`
+	SecretID   string `json:"secret_id"`
+	SecretName string `json:"secret_name,omitempty"`
+	Project    string `json:"project"`
+	// Destinations are where the proxy presents it, for the operator to see
+	// which of a colleague's services lose it.
+	Destinations string `json:"destinations,omitempty"`
+}
+
 // ShareRef is one colleague's personal secret shared with the identity (Task
 // 20533). Offboarding removes the share — it is authority, not evidence, so a
 // legal hold keeps none — and revokes every grant the identity made of it.
@@ -173,6 +188,9 @@ type Credentials struct {
 	Shares       []ShareRef         `json:"shares"`
 	SharedGrants []PersonalGrantRef `json:"shared_grants"`
 	OwnShares    []ShareRef         `json:"own_shares"`
+	// Bindings are the injection bindings over the identity's personal
+	// proxy-only credentials (Task 20537): ended, under a legal hold too.
+	Bindings []PersonalBindingRef `json:"bindings"`
 	// Claude lists every copy of a Claude login found for the identity,
 	// on every hub process the run could reach.
 	Claude []ClaudeHomeRef `json:"claude"`
@@ -195,7 +213,7 @@ type Credentials struct {
 func (c Credentials) Empty() bool {
 	return len(c.Secrets) == 0 && len(c.Grants) == 0 && len(c.Requests) == 0 &&
 		len(c.Shares) == 0 && len(c.SharedGrants) == 0 && len(c.OwnShares) == 0 &&
-		len(c.Claude) == 0 && len(c.ClaudeUnreached) == 0
+		len(c.Bindings) == 0 && len(c.Claude) == 0 && len(c.ClaudeUnreached) == 0
 }
 
 // ClaudeCopies counts the copies that hold anything: a directory, or a login
@@ -243,6 +261,11 @@ type Secrets interface {
 	// of a secret they own, and revokes every grant they made of a shared
 	// secret, reporting what it removed and revoked.
 	DropShares(ownerKeys []string, actor, reason string) ([]ShareRef, []PersonalGrantRef, error)
+	// Bindings reports the standing injection bindings over the personal
+	// proxy-only credentials these owner keys own (Task 20537).
+	Bindings(ownerKeys []string) ([]PersonalBindingRef, error)
+	// Unbind ends one injection binding because its owner was offboarded.
+	Unbind(id, actor, reason string) error
 }
 
 // ClaudeHomes is the Claude Code login surface. A run with none skips it and
@@ -474,6 +497,60 @@ func (s brokerSecrets) DropShares(ownerKeys []string, actor, reason string) ([]S
 		}
 	}
 	return shares, grants, errors.Join(errs...)
+}
+
+// Bindings lists the standing bindings over the personal credentials these
+// owner keys own: by the owner recorded on the binding, and by the secret it
+// presents, so a binding whose row predates its owner's record is not missed.
+func (s brokerSecrets) Bindings(ownerKeys []string) ([]PersonalBindingRef, error) {
+	want := normalizedKeys(ownerKeys)
+	if len(want) == 0 {
+		return nil, nil
+	}
+	all, err := s.b.ListBindings(secretbroker.BindingFilter{StandingOnly: true})
+	if errors.Is(err, secretbroker.ErrBindingsUnsupported) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list injection bindings: %w", err)
+	}
+	if len(all) == 0 {
+		return nil, nil
+	}
+	secrets, err := s.b.ListSecrets()
+	if err != nil {
+		return nil, fmt.Errorf("list secrets: %w", err)
+	}
+	byID := map[string]secretbroker.Secret{}
+	for _, sec := range secrets {
+		byID[sec.ID] = sec
+	}
+	var out []PersonalBindingRef
+	for _, ib := range all {
+		sec, known := byID[ib.SecretID]
+		mine := want[secretbroker.NormalizeOwner(ib.Owner)] ||
+			(known && sec.Personal() && want[secretbroker.NormalizeOwner(sec.Owner)])
+		if !mine {
+			continue
+		}
+		out = append(out, PersonalBindingRef{
+			ID: ib.ID, SecretID: ib.SecretID, SecretName: sec.Name, Project: ib.ProjectID,
+			Destinations: ib.Summary(),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+// Unbind ends one binding, as the offboarding of its owner.
+func (s brokerSecrets) Unbind(id, actor, reason string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), brokerCallTimeout)
+	defer cancel()
+	_, err := s.b.Unbind(ctx, secretbroker.UnbindRequest{
+		BindingID: id, Actor: actor, Viewer: secretbroker.PrivilegedViewer(actor),
+		Cause: secretbroker.UnbindOwnerOffboarded, Reason: reason,
+	})
+	return err
 }
 
 // normalizedKeys is the set of owner keys, normalised as owners are stored.
@@ -800,6 +877,16 @@ func severStoredCredentials(o Options, plan Plan, rep *Report) {
 		}
 		rep.GrantsRevoked = append(rep.GrantsRevoked, g)
 	}
+	// Their proxy-only credentials' bindings end for the same reason, and
+	// under a hold too (Task 20537): the egress proxy presenting a departed
+	// person's credential for a colleague's project is spending it.
+	for _, ib := range creds.Bindings {
+		if err := o.Secrets.Unbind(ib.ID, o.Actor, o.Reason); err != nil {
+			fail("binding", "unbind %s (%s from %s): %v", ib.ID, ib.SecretName, ib.Project, err)
+			continue
+		}
+		rep.BindingsEnded = append(rep.BindingsEnded, ib)
+	}
 	// The colleagues' credentials shared with them go too, with every grant
 	// they made of one, and so do the shares of their own credentials (Task
 	// 20533) — under a hold as well, for the reason their grants do: a share
@@ -1016,6 +1103,7 @@ func planCredentials(o Options, t Target, tokens []apitoken.Token, warnings *[]s
 		Secrets: []PersonalSecretRef{}, Grants: []PersonalGrantRef{},
 		Requests: []GrantRequestRef{}, Claude: []ClaudeHomeRef{},
 		Shares: []ShareRef{}, SharedGrants: []PersonalGrantRef{}, OwnShares: []ShareRef{},
+		Bindings: []PersonalBindingRef{},
 	}
 	keys := t.OwnerKeys()
 
@@ -1030,6 +1118,13 @@ func planCredentials(o Options, t Target, tokens []apitoken.Token, warnings *[]s
 		}
 		c.Secrets = append(c.Secrets, secrets...)
 		c.Grants = append(c.Grants, grants...)
+
+		bindings, err := o.Secrets.Bindings(keys)
+		if err != nil {
+			c.SecretsError = joinErr(c.SecretsError, err.Error())
+			*warnings = append(*warnings, "could not enumerate the bindings of their proxy-only credentials: "+err.Error())
+		}
+		c.Bindings = append(c.Bindings, bindings...)
 
 		shares, made, err := o.Secrets.SharedWith(keys)
 		if err != nil {

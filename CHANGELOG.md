@@ -12,6 +12,45 @@ schema and the hub's HTTP API may change in any release.
 
 ### Security
 
+- **Proxy-only credentials: a secret kind no workload ever holds.** A new
+  secret kind, `egress_credential`, holds a credential the hub's egress proxy
+  presents on a run's behalf, and its payload is a typed, validated document:
+  HTTP `basic`, `bearer`, custom `header`s, a `query` parameter, `cookie`s,
+  `digest`, `oauth2_client_credentials`, `oauth2_refresh_token`, `aws_sigv4`
+  and `mtls_client_cert`, and SSH `ssh_private_key` (with an optional
+  passphrase), `ssh_password` and `ssh_certificate`. Every SSH credential
+  carries a required `known_hosts` or host-key pin. Minting checks the whole
+  document (unknown fields, a key that does not match its certificate, an
+  expired certificate, a cleartext or loopback token URL, a header that frames
+  the request, and more) and no refusal quotes a value. Such a secret is never
+  granted, requested or leased. Every opening of a secret's payload now goes
+  through one function that refuses this kind to every use except the proxy's,
+  so it never reaches an environment variable, a credential file, a kubeconfig
+  or anything else sent to an executor, and a `tests/arch` gate keeps every
+  delivery path away from the proxy's accessor. Instead, an injection binding
+  ties the secret to one project and the destinations it may be presented to:
+  a scheme (`https` or `ssh`), an exact host or a one-label wildcard, a port,
+  and for https an optional path prefix and methods. Bindings refuse a bare
+  `*`, a wildcard over a public suffix (`*.com`, `*.github.io`), loopback,
+  link-local and metadata addresses (in any notation, `127.1` and
+  `0x7f000001` included), cleartext http, TRACE and CONNECT, a destination
+  the project's firewall or egress grants do not reach (for OAuth, the token
+  endpoint too), a path or method limit on a client certificate, and two
+  bindings of a project naming the same request, checked inside the insert's
+  own transaction so two hub processes cannot both win. A request path with a
+  second spelling (`..;`, `%2e`, `//`) or a method override matches no
+  limited destination. Ownership, the personal secret rules and RBAC are those
+  of every other secret: only a personal secret's owner binds it, it cannot be
+  shared, and the hub must say the caller may attach credentials to that
+  project. Viewers and readers-list entries do not count, and a project's
+  maintainers can remove any credential from their project. Deleting the
+  secret, offboarding its owner (under a legal hold too) or removing the
+  project ends its bindings, and an identity-provider deactivation suspends
+  them until reactivation. A run of another project gets nothing. New audit
+  actions `egress_credential.create`, `.bind`, `.unbind`, `.use` and
+  `.refuse`. Migration 0115 is additive. The proxy does not present these
+  yet; that comes next (Task 20537).
+
 - **cloop is built with Go 1.26.12 and golang.org/x/net v0.64.0**, for five
   advisories published after the last green run: GO-2026-7052 (CPU in
   `ReverseProxy` forwarding many trailers), GO-2026-7051 (CPU in IDNA

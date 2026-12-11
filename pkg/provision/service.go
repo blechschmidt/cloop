@@ -610,7 +610,7 @@ func (s *Service) writeUser(ctx context.Context, a Actor, stored *statedb.SCIMUs
 		if w.Lift {
 			p := map[string]any{"id": ap.Row.ID, "user_name": ap.Row.UserName,
 				"denies_lifted": ap.DeniesLifted, "denies_kept": ap.DeniesKept,
-				"grants_resumed": ap.GrantsResumed}
+				"grants_resumed": ap.GrantsResumed, "bindings_resumed": ap.BindingsResumed}
 			if !ap.Row.OffboardedAt.IsZero() {
 				p["offboarded_at"] = ap.Row.OffboardedAt.Format(time.RFC3339)
 				p["note"] = "this account was offboarded; what the offboarding destroyed is not restored, " +
@@ -864,6 +864,9 @@ func (s *Service) planSuspension(row statedb.SCIMUserRow, a Actor, now time.Time
 	for _, g := range plan.Credentials.Grants {
 		w.GrantIDs = append(w.GrantIDs, g.ID)
 	}
+	for _, b := range plan.Credentials.Bindings {
+		w.BindingIDs = append(w.BindingIDs, b.ID)
+	}
 	if collab.Sessions == nil {
 		for _, sess := range plan.Sessions {
 			w.SessionIDs = append(w.SessionIDs, sess.ID)
@@ -902,7 +905,8 @@ func (sp *suspension) auditEvents(a Actor, ap statedb.SCIMUserApplied, now time.
 		"subjects": t.Subjects, "emails": t.Emails, "usernames": t.Usernames, "oids": t.OIDs,
 		"ambiguous": sp.ambiguous != nil, "denies_written": ap.DeniesWritten, "denies_in_force": ap.DeniesInForce,
 		"sessions": sessions, "api_tokens": ap.TokensRevoked, "glasses": ap.GlassesRevoked,
-		"grants_suspended": ap.GrantsSuspended, "leases": leases, "tasks": tasks,
+		"grants_suspended": ap.GrantsSuspended, "bindings_suspended": ap.BindingsSuspended,
+		"leases": leases, "tasks": tasks,
 		"warnings": suspensionWarnings(sp.plan.Warnings),
 	}
 	ev, err := auditEvent(a.Label(), auditaction.ActionSCIMUserSuspend, "scim_user", ap.Row.ID, payload, now)
