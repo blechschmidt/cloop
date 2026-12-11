@@ -46,6 +46,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/fwpolicy"
+	"github.com/blechschmidt/cloop/pkg/gitproxy"
 	"github.com/blechschmidt/cloop/pkg/netfilter"
 	"github.com/blechschmidt/cloop/pkg/redact"
 	"github.com/blechschmidt/cloop/pkg/sandbox"
@@ -109,6 +110,11 @@ type runEgress struct {
 
 	mu    sync.Mutex
 	alive func(context.Context) bool
+	// ex and handleID are the workload holding the session, once bound;
+	// redact holds what the proxy presented for it before then (Task 20538).
+	ex       executor.Executor
+	handleID string
+	redact   []string
 
 	stopKeepalive func()
 	once          sync.Once
@@ -188,6 +194,57 @@ func (r *egressRegistry) snapshot() []*runEgress {
 		out = append(out, egr)
 	}
 	return out
+}
+
+// bySession returns the run session with id, or nil.
+func (r *egressRegistry) bySession(id string) *runEgress {
+	if id == "" {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for egr := range r.all {
+		if egr.sess != nil && egr.sess.ID == id {
+			return egr
+		}
+	}
+	return nil
+}
+
+// recordPresentedCredential is the hosted proxy's Options.OnPresent (Task
+// 20538): what it presented on a run's behalf joins the run's output
+// redaction, so the run's live log, artifacts and the files it sends back are
+// scrubbed of it as they are of a credential its lease delivered, and the
+// run's push scan, so a push carrying it is refused. The values stay in this
+// process's memory; nothing here writes them anywhere.
+func recordPresentedCredential(p egressbroker.Presented) {
+	if len(p.Values) == 0 {
+		return
+	}
+	egr := liveEgress.bySession(p.SessionID)
+	workDir := ""
+	if egr != nil {
+		workDir = egr.workDir
+		egr.mu.Lock()
+		ex, handleID := egr.ex, egr.handleID
+		if ex == nil || handleID == "" {
+			// Dispatched and not started yet: the values wait for the
+			// handle (bindHandle).
+			egr.redact = append(egr.redact, p.Values...)
+		}
+		egr.mu.Unlock()
+		if ex != nil && handleID != "" {
+			if hr, ok := ex.(executor.HandleRedactor); ok {
+				hr.AddHandleRedactions(handleID, p.Values...)
+			}
+		}
+	}
+	secrets := make([]gitproxy.ScanSecret, 0, len(p.Values))
+	for _, v := range p.Values {
+		secrets = append(secrets, gitproxy.ScanSecret{Value: v, Secret: p.SecretName,
+			Field: "the credential the egress proxy presented under binding " + p.BindingID})
+	}
+	addRunPushScanSecrets(p.RunID, workDir, secrets)
 }
 
 // closeRunEgress closes the session the workload with handleID holds, if any.
@@ -625,6 +682,13 @@ func (r *runEgress) bindHandle(ex executor.Executor, handleID string) {
 	}
 	liveEgress.bind(r, handleID)
 	r.mu.Lock()
+	r.ex, r.handleID = ex, handleID
+	if pending := r.redact; len(pending) > 0 {
+		r.redact = nil
+		if hr, ok := ex.(executor.HandleRedactor); ok {
+			hr.AddHandleRedactions(handleID, pending...)
+		}
+	}
 	r.alive = func(ctx context.Context) bool {
 		st, err := ex.Status(ctx, handleID)
 		if err != nil {

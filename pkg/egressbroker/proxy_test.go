@@ -703,7 +703,8 @@ func TestMalformedConnectTargetIsRefused(t *testing.T) {
 }
 
 // TestHTTPSAbsoluteURIIsRefused: an https:// absolute-URI on the plain-HTTP
-// path would mean the proxy terminating TLS, which it never does.
+// path would mean the proxy originating TLS for the workload, which it does
+// only on a connection it terminated for a credential binding (intercept.go).
 func TestHTTPSAbsoluteURIIsRefused(t *testing.T) {
 	f := newFixture(t, Grant{Hosts: []string{"*"}, Ports: []int{443}}, Options{})
 

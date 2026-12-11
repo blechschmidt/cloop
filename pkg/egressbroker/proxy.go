@@ -2,6 +2,7 @@ package egressbroker
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -81,6 +82,18 @@ type Options struct {
 	// open one project's sandbox to another project's run. It is asked for
 	// every address a destination resolved to, after the grant's own check.
 	Refuse func(netip.Addr) string
+	// OnPresent, when set, is told the values of each credential the proxy
+	// presents on a session's behalf (Task 20538): once per session and
+	// binding, and again when the binding's values change. A hub records
+	// them with the run, so its output is scrubbed of them and a push
+	// carrying one is refused. Called before the request goes out; it must
+	// not block, and must write the values nowhere but the run's redaction.
+	OnPresent func(Presented)
+	// UpstreamRoots replaces the system roots a terminated connection's
+	// destination is verified against when its credential names no CA bundle
+	// of its own. Tests set it; production leaves it nil. Verification is
+	// never skipped.
+	UpstreamRoots *x509.CertPool
 }
 
 func (o Options) dialTimeout() time.Duration {
@@ -363,11 +376,13 @@ func (p *Proxy) authenticate(r *http.Request) (*Session, error) {
 // handleConnect authorises and opens a TLS tunnel.
 //
 // The tunnel is CA-free: cloop does not terminate, inspect, or re-sign the
-// TLS session, and no cloop certificate is installed in the sandbox. The
-// workload validates the origin's certificate itself, exactly as it would
-// without a proxy. That costs visibility into the request — see the package
-// doc — and buys the property that compromising the control plane does not
-// hand over every sandbox's traffic in plaintext.
+// TLS session, and the workload validates the origin's certificate itself,
+// exactly as it would without a proxy. That costs visibility into the request
+// and buys the property that compromising the control plane does not hand
+// over every sandbox's traffic in plaintext. The one exception is a CONNECT to
+// a destination the session's project bound a proxy-only credential to, which
+// is terminated with the session's own name-constrained CA so the credential
+// can be presented (intercept.go).
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, sess *Session) {
 	target := r.RequestURI
 	if target == "" {
@@ -394,6 +409,16 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, sess *Sess
 	if err := sess.checkLive(p.broker.now()); err != nil {
 		p.broker.auditRequest(sess, secretbroker.ActionEgressConnect, host, port, err, "")
 		p.refuse(w, nil, r, statusFor(err), err)
+		return
+	}
+
+	// A destination the session's project bound a proxy-only credential to
+	// is terminated here instead of tunnelled (intercept.go); every other
+	// CONNECT goes on below, untouched.
+	plan, note := p.planIntercept(ctx, sess, host, port)
+	if plan != nil {
+		cancel()
+		p.intercept(w, sess, dest, plan)
 		return
 	}
 
@@ -437,8 +462,11 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, sess *Sess
 	}
 	defer p.unregisterTunnel(sess, client, upstream)
 
-	p.broker.auditRequest(sess, secretbroker.ActionEgressConnect, host, port, nil,
-		"tunnel opened to "+dest.Addr.String())
+	opened := "tunnel opened to " + dest.Addr.String()
+	if note != "" {
+		opened += "; " + note
+	}
+	p.broker.auditRequest(sess, secretbroker.ActionEgressConnect, host, port, nil, opened)
 
 	if _, err := buf.WriteString("HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		_ = client.Close()
@@ -646,11 +674,35 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, sess *Session
 		return
 	}
 
+	// A proxy-only credential bound to the host (Task 20538): presented when
+	// a binding accepts cleartext and the request falls under it, and the
+	// request refused when no binding accepts cleartext for the host.
+	inj, bound, err := p.plainCredential(ctx, sess, host, port, r)
+	if err != nil {
+		err = scrubErr(err, sess.scrubber())
+		countInjectionRefusal(err)
+		p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
+		p.refuse(w, nil, r, interceptStatus(err), err)
+		return
+	}
+
 	outReq := r.Clone(ctx)
 	outReq.RequestURI = ""
 	outReq.Header = sanitizeHeaders(r.Header)
 	if r.Body != nil {
 		outReq.Body = &meteredReader{r: r.Body, add: sess.addUp}
+	}
+	if bound {
+		boundRequestHeaders(outReq.Header)
+	}
+	if inj != nil {
+		p.presentOn(sess, outReq, inj)
+	}
+	// What comes back to a session that presented a credential is scrubbed
+	// of it, which an encoded answer cannot be.
+	scrubbing := bound || inj != nil || sess.scrubber() != nil
+	if scrubbing {
+		outReq.Header.Set("Accept-Encoding", "identity")
 	}
 
 	// A fresh Transport per request, with keep-alives disabled.
@@ -686,6 +738,28 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, sess *Session
 		return
 	}
 	defer resp.Body.Close()
+
+	if scrubbing {
+		// The answer goes through the scrubber, metered as it is written.
+		err := writeAnswer(w, r.Method, resp, answerOptions{scrub: sess.scrubber, meter: sess.addDown, bound: bound,
+			scrubbing: true})
+		if err != nil {
+			err = scrubErr(err, sess.scrubber())
+			if !errors.Is(err, errAnswerStarted) {
+				countInjectionRefusal(err)
+				p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
+				p.refuse(w, nil, r, interceptStatus(err), err)
+				return
+			}
+			if errors.Is(err, ErrQuotaExceeded) || !isBenignCopyErr(err) {
+				p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
+			}
+			return
+		}
+		p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, nil,
+			fmt.Sprintf("%s %d via %s", r.Method, resp.StatusCode, dest.Addr))
+		return
+	}
 
 	// http.ReadResponse accepts any three-digit status, but WriteHeader
 	// panics below 100. An origin the sandbox controls can therefore answer
@@ -795,6 +869,22 @@ func verdictOf(err error) string {
 		return "dial_failed"
 	case errors.Is(err, ErrInvalidRequest):
 		return "malformed_request"
+	case errors.Is(err, ErrCredentialRefused):
+		return "credential_refused"
+	case errors.Is(err, ErrCleartext):
+		return "cleartext_refused"
+	case errors.Is(err, ErrWebSocketRefused):
+		return "websocket_refused"
+	case errors.Is(err, ErrMisdirected):
+		return "misdirected"
+	case errors.Is(err, ErrProtocolRefused):
+		return "protocol_refused"
+	case errors.Is(err, ErrUpstreamUnverified):
+		return "upstream_unverified"
+	case errors.Is(err, ErrUnscrubbable):
+		return "unscrubbable"
+	case errors.Is(err, ErrConnectionLimit):
+		return "connection_limit"
 	default:
 		return "denied"
 	}

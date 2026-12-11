@@ -58,6 +58,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/blechschmidt/cloop/pkg/cloudmeta"
+	"github.com/blechschmidt/cloop/pkg/redact"
 )
 
 // AuthScheme names how an egress credential authenticates.
@@ -115,7 +116,24 @@ const (
 	ProtocolHTTPS = "https"
 	// ProtocolSSH is SSH.
 	ProtocolSSH = "ssh"
+	// ProtocolHTTP is cleartext HTTP (Task 20538). It is not a protocol a
+	// scheme names: an HTTP scheme authenticates to ProtocolHTTPS, and a
+	// binding presents it over http only to a destination marked Cleartext.
+	ProtocolHTTP = "http"
 )
+
+// presentsOver reports whether a credential of scheme s may be presented to a
+// destination of the given scheme: its own protocol, or cleartext http for an
+// HTTP scheme that is not a client certificate, which only TLS carries.
+func (s AuthScheme) presentsOver(destScheme string) bool {
+	switch {
+	case destScheme == s.Protocol():
+		return true
+	case destScheme == ProtocolHTTP:
+		return s.Protocol() == ProtocolHTTPS && s != AuthMTLSClientCert
+	}
+	return false
+}
 
 // AuthSchemes returns every scheme, in the order the documentation lists them.
 func AuthSchemes() []AuthScheme {
@@ -378,6 +396,70 @@ func (c EgressCredential) Summary() string {
 	return string(c.Scheme)
 }
 
+// SecretValues returns the values in the document a destination must never
+// hand back to a run (Task 20538): every password, token, key and header,
+// parameter or cookie value, and for basic the user:password pair base64-
+// encoded, as the Authorization header carries it. The egress proxy scrubs
+// them, in every form redact.Forms knows, from what a destination answers,
+// and records them with the run's output redaction and its push scan. Never a
+// username, a name, a certificate or a URL: those are not secret, and
+// scrubbing them would corrupt ordinary answers.
+func (c EgressCredential) SecretValues() []string {
+	var out []string
+	add := func(vs ...string) {
+		for _, v := range vs {
+			if v != "" {
+				out = append(out, v)
+			}
+		}
+	}
+	values := func(nv []NamedValue) {
+		for _, v := range nv {
+			add(v.Value)
+		}
+	}
+	switch {
+	case c.Basic != nil:
+		add(c.Basic.Password, base64.StdEncoding.EncodeToString([]byte(c.Basic.Username+":"+c.Basic.Password)))
+	case c.Bearer != nil:
+		add(c.Bearer.Token)
+	case c.Header != nil:
+		values(c.Header.Headers)
+		// "SSWS <token>", "Token <token>": an answer can repeat the token
+		// without the word in front of it.
+		for _, h := range c.Header.Headers {
+			if parts := strings.Fields(h.Value); len(parts) > 1 {
+				for _, part := range parts {
+					if len(part) >= redact.MinLen {
+						add(part)
+					}
+				}
+			}
+		}
+	case c.Query != nil:
+		values(c.Query.Params)
+	case c.Cookie != nil:
+		values(c.Cookie.Cookies)
+	case c.Digest != nil:
+		add(c.Digest.Password)
+	case c.OAuth2ClientCredentials != nil:
+		add(c.OAuth2ClientCredentials.ClientSecret)
+	case c.OAuth2RefreshToken != nil:
+		add(c.OAuth2RefreshToken.RefreshToken, c.OAuth2RefreshToken.ClientSecret)
+	case c.AWSSigV4 != nil:
+		add(c.AWSSigV4.SecretAccessKey, c.AWSSigV4.SessionToken)
+	case c.MTLSClientCert != nil:
+		add(c.MTLSClientCert.PrivateKey)
+	case c.SSHPrivateKey != nil:
+		add(c.SSHPrivateKey.PrivateKey, c.SSHPrivateKey.Passphrase)
+	case c.SSHPassword != nil:
+		add(c.SSHPassword.Password)
+	case c.SSHCertificate != nil:
+		add(c.SSHCertificate.PrivateKey, c.SSHCertificate.Passphrase)
+	}
+	return out
+}
+
 // ParseEgressCredential decodes and validates an egress_credential payload at
 // time now.
 //
@@ -501,14 +583,32 @@ func (a *BasicAuth) validate() error {
 	if strings.Contains(a.Username, ":") {
 		return egressCredErr("basic.username contains a colon, which Basic authentication cannot carry")
 	}
-	return checkText("basic.password", a.Password, 0, 4096)
+	if err := checkText("basic.password", a.Password, 0, 4096); err != nil {
+		return err
+	}
+	return checkPresentable("basic.password", a.Password)
+}
+
+// checkPresentable refuses a value the egress proxy writes into a request
+// that is too short to scrub from what a destination sends back: the proxy
+// masks a presented value wherever an answer repeats it, and a value shorter
+// than redact.MinLen would match ordinary text instead.
+func checkPresentable(field, v string) error {
+	if len(v) < redact.MinLen {
+		return egressCredErr("%s is shorter than %d bytes, and the egress proxy could not keep a value that short out of "+
+			"what a destination sends back", field, redact.MinLen)
+	}
+	return nil
 }
 
 func (a *BearerAuth) validate() error {
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(a.Token)), "bearer ") {
 		return egressCredErr("bearer.token starts with \"Bearer \"; give the token alone, the proxy writes the scheme")
 	}
-	return checkVisible("bearer.token", a.Token, 1, 16<<10)
+	if err := checkVisible("bearer.token", a.Token, 1, 16<<10); err != nil {
+		return err
+	}
+	return checkPresentable("bearer.token", a.Token)
 }
 
 // forbiddenHeaders are the request headers the header scheme may not set,
@@ -561,6 +661,9 @@ func (a *HeaderAuth) validate() error {
 		if err := checkHeaderValue(field+".value", h.Value, 8<<10); err != nil {
 			return err
 		}
+		if err := checkPresentable(field+".value", h.Value); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -591,6 +694,9 @@ func (a *QueryAuth) validate() error {
 		if err := checkVisible(field+".value", p.Value, 1, 4096); err != nil {
 			return err
 		}
+		if err := checkPresentable(field+".value", p.Value); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -612,6 +718,9 @@ func (a *CookieAuth) validate() error {
 			return egressCredErr("%s.name repeats %s", field, c.Name)
 		}
 		seen[c.Name] = true
+		if err := checkPresentable(field+".value", c.Value); err != nil {
+			return err
+		}
 		if len(c.Value) > 4096 {
 			return egressCredErr("%s.value is longer than 4096 bytes", field)
 		}

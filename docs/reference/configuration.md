@@ -1063,6 +1063,11 @@ installs no certificate in the sandbox. The workload validates the origin's
 certificate itself, as it would without a proxy. The cost is that cloop can't
 see inside tunnelled requests, but a proxy that could read every sandbox's
 traffic would be a much more valuable target than the credentials it protects.
+The one exception is a host a
+[proxy-only credential](../guides/secrets.md#how-the-proxy-presents-a-credential)
+is bound to: there the proxy ends the run's TLS connection to present the
+credential, with a CA minted for the run's session and limited by name
+constraints to the bound hosts.
 
 Revocation takes effect immediately, not at the TTL. That is the advantage of
 brokering access instead of handing over a token: a leaked PAT can't be taken

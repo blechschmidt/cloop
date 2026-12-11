@@ -19,7 +19,8 @@ package secretbroker
 //     *.github.io, *.s3.amazonaws.com): each is many owners' hosts at once;
 //   - no loopback, link-local, multicast or cloud metadata address, and no
 //     localhost — the hub's own services are not a destination;
-//   - no cleartext http: every hop would read the credential;
+//   - no cleartext http unless the destination says so (Cleartext): every hop
+//     would read the credential, so presenting one there is an explicit choice;
 //   - no TRACE or CONNECT method, which echo or tunnel what they are given;
 //   - no destination the project's runs cannot reach anyway, by the effective
 //     firewall or an egress grant the hub resolved for it (ProjectReach);
@@ -39,6 +40,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -98,7 +100,7 @@ func InjectableMethod(method string) bool { return injectableMethods[method] }
 
 // Destination is one place a binding lets its credential be presented.
 type Destination struct {
-	// Scheme is ProtocolHTTPS or ProtocolSSH.
+	// Scheme is ProtocolHTTPS, ProtocolSSH, or ProtocolHTTP with Cleartext.
 	Scheme string `json:"scheme"`
 	// Host is an exact host name or address literal, or a wildcard over one
 	// leftmost label: "*.api.example.com" names eu.api.example.com and not
@@ -112,6 +114,18 @@ type Destination struct {
 	// Methods, https only, limits the binding to these request methods.
 	// Empty means every method a credential may be presented on.
 	Methods []string `json:"methods,omitempty"`
+	// Cleartext accepts an http destination (Task 20538): the credential is
+	// presented on plain HTTP, where every hop between the hub and the
+	// destination can read it. Required for scheme http, refused on any
+	// other; never for a client certificate, which only TLS can carry.
+	Cleartext bool `json:"cleartext,omitempty"`
+	// WebSocket lets the proxy present the credential on a WebSocket upgrade
+	// to the destination (Task 20538). Without it an upgrade to a host the
+	// proxy presents a credential to is refused: past the handshake the
+	// connection is a stream of frames the proxy relays without parsing, and
+	// the destination's answers on it are scrubbed of the credential only as
+	// raw bytes.
+	WebSocket bool `json:"websocket,omitempty"`
 }
 
 // ParseDestination reads a destination written as a URL —
@@ -164,10 +178,15 @@ func ParseDestination(raw string, methods ...string) (Destination, error) {
 func (d Destination) Normalize() (Destination, error) {
 	out := Destination{Scheme: strings.ToLower(strings.TrimSpace(d.Scheme))}
 	switch out.Scheme {
-	case ProtocolHTTPS:
-	case ProtocolSSH:
-	case "http":
-		return Destination{}, bindingErr("destination scheme http is cleartext; a credential is presented over https only, where no hop between the hub and %s can read it", clip(d.Host, 80))
+	case ProtocolHTTPS, ProtocolSSH:
+		if d.Cleartext {
+			return Destination{}, bindingErr("destination %s://%s is marked cleartext, which only an http destination is", out.Scheme, clip(d.Host, 80))
+		}
+	case ProtocolHTTP:
+		if !d.Cleartext {
+			return Destination{}, bindingErr("destination scheme http is cleartext, where every hop between the hub and %s reads the credential; bind https, or mark the destination cleartext to accept that", clip(d.Host, 80))
+		}
+		out.Cleartext = true
 	default:
 		return Destination{}, bindingErr("destination scheme %q is not https or ssh", clip(d.Scheme, 20))
 	}
@@ -181,6 +200,8 @@ func (d Destination) Normalize() (Destination, error) {
 	switch {
 	case d.Port == 0 && out.Scheme == ProtocolHTTPS:
 		out.Port = 443
+	case d.Port == 0 && out.Scheme == ProtocolHTTP:
+		out.Port = 80
 	case d.Port == 0:
 		out.Port = 22
 	case d.Port < 1 || d.Port > 65535:
@@ -196,8 +217,12 @@ func (d Destination) Normalize() (Destination, error) {
 		if len(d.Methods) > 0 {
 			return Destination{}, bindingErr("ssh destination %s lists methods; methods are an https destination's", host)
 		}
+		if d.WebSocket {
+			return Destination{}, bindingErr("ssh destination %s allows WebSockets, which are an https destination's", host)
+		}
 		return out, nil
 	}
+	out.WebSocket = d.WebSocket
 
 	if out.PathPrefix, err = normalizePathPrefix(d.PathPrefix); err != nil {
 		return Destination{}, err
@@ -348,8 +373,15 @@ func (d Destination) String() string {
 	if len(d.Methods) > 0 {
 		s += " (" + strings.Join(d.Methods, ",") + ")"
 	}
+	if d.WebSocket {
+		s += " [websocket]"
+	}
 	return s
 }
+
+// NamesHost reports whether the destination names host, a concrete,
+// normalized host: its own name, or one label under a wildcard's base.
+func (d Destination) NamesHost(host string) bool { return d.matchesHost(host) }
 
 // matchesHost reports whether a destination host names host, which is a
 // concrete, normalized host.
@@ -371,7 +403,7 @@ func (d Destination) Matches(scheme, host string, port int, reqPath, method stri
 	if d.Scheme != scheme || d.Port != port || !d.matchesHost(host) {
 		return false
 	}
-	if d.Scheme != ProtocolHTTPS {
+	if d.Scheme == ProtocolSSH {
 		return true
 	}
 	if !InjectableMethod(method) || (len(d.Methods) > 0 && !hasString(d.Methods, method)) {
@@ -409,7 +441,7 @@ func destinationsOverlap(a, b Destination) bool {
 	if a.Scheme != b.Scheme || a.Port != b.Port || !hostsOverlap(a.Host, b.Host) {
 		return false
 	}
-	if a.Scheme != ProtocolHTTPS {
+	if a.Scheme == ProtocolSSH {
 		return true
 	}
 	if a.PathPrefix != "" && b.PathPrefix != "" && a.PathPrefix != b.PathPrefix &&
@@ -812,7 +844,11 @@ func (b *Broker) Bind(ctx context.Context, req BindRequest) (InjectionBinding, e
 	}
 	ev.Constraints = InjectionBinding{Destinations: dests}.Summary()
 	for _, d := range dests {
-		if d.Scheme != scheme.Protocol() {
+		if !scheme.presentsOver(d.Scheme) {
+			if d.Scheme == ProtocolHTTP {
+				return InjectionBinding{}, b.denyf(ev, ErrInvalidBinding,
+					"%s is a %s credential, which only a TLS handshake carries, and %s is cleartext", s.Name, scheme, d)
+			}
 			return InjectionBinding{}, b.denyf(ev, ErrInvalidBinding,
 				"%s is a %s credential, presented to %s destinations, and %s is not one", s.Name, scheme, scheme.Protocol(), d)
 		}
@@ -1198,6 +1234,20 @@ type InjectionRequest struct {
 	// session was told about at dispatch. Another project's binding, or one
 	// that no longer stands, is refused rather than skipped.
 	BindingID string
+	// SessionID is the egress proxy session the request arrived on, recorded
+	// on the rows it causes (as their lease id).
+	SessionID string
+	// Schemes are the schemes the caller presents. A binding whose credential
+	// is of another scheme is refused before its payload is opened. Empty
+	// accepts every scheme.
+	Schemes []AuthScheme
+	// Record, when set, is asked before a row about a binding is written —
+	// the use row of a credential presented, or the refuse row of a binding
+	// that is not — and reports whether to write it. The egress proxy answers
+	// yes once per session, action and binding: a run presenting a credential
+	// on a thousand requests writes one use row, not a thousand. Nil writes
+	// every row.
+	Record func(action Action, bindingID string) bool
 }
 
 // methodOverrideHeaders ask a server to treat a request as another method.
@@ -1206,15 +1256,43 @@ type InjectionRequest struct {
 var methodOverrideHeaders = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
 
 // overridesMethod reports whether a request asks the server to read it as
-// another method, by header or by a _method query parameter.
+// another method: by a header (in any case, and with underscores for dashes,
+// as a CGI environment spells it), or by a _method query parameter — percent-
+// decoded, and as PHP reads a name, where ".", " " and "[" become "_".
 func overridesMethod(h http.Header, rawQuery string) bool {
-	for _, k := range methodOverrideHeaders {
-		if len(h.Values(k)) > 0 {
-			return true
+	for k := range h {
+		norm := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(k)), "_", "-")
+		for _, o := range methodOverrideHeaders {
+			if norm == strings.ToLower(o) {
+				return true
+			}
 		}
 	}
 	for _, kv := range strings.FieldsFunc(rawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
-		if k, _, _ := strings.Cut(kv, "="); strings.EqualFold(k, "_method") {
+		k, _, _ := strings.Cut(kv, "=")
+		if dec, err := url.QueryUnescape(k); err == nil {
+			k = dec
+		}
+		k = strings.Map(func(r rune) rune {
+			if r == '.' || r == ' ' || r == '[' {
+				return '_'
+			}
+			return r
+		}, strings.TrimLeft(k, " "))
+		if strings.EqualFold(k, "_method") || strings.HasPrefix(strings.ToLower(k), "_method_") {
+			return true
+		}
+	}
+	return false
+}
+
+// carriesForm reports whether a request's body is a form, where Rails,
+// Laravel, Symfony and others read a _method field before the request's own
+// method.
+func carriesForm(h http.Header) bool {
+	for _, ct := range h.Values("Content-Type") {
+		mt := strings.ToLower(strings.TrimSpace(strings.Split(ct, ";")[0]))
+		if mt == "application/x-www-form-urlencoded" || mt == "multipart/form-data" {
 			return true
 		}
 	}
@@ -1272,18 +1350,36 @@ func (b *Broker) ProxyCredential(ctx context.Context, req InjectionRequest) (*In
 		return nil, fmt.Errorf("%w: %v", ErrInjectionRefused, herr)
 	case strings.HasPrefix(host, "*."):
 		return nil, fmt.Errorf("%w: the request names a wildcard host", ErrInjectionRefused)
-	case scheme != ProtocolHTTPS && scheme != ProtocolSSH:
-		return nil, fmt.Errorf("%w: scheme %q is not https or ssh", ErrInjectionRefused, clip(scheme, 20))
+	case scheme != ProtocolHTTPS && scheme != ProtocolSSH && scheme != ProtocolHTTP:
+		return nil, fmt.Errorf("%w: scheme %q is not https, http or ssh", ErrInjectionRefused, clip(scheme, 20))
 	case req.Port < 1 || req.Port > 65535:
 		return nil, fmt.Errorf("%w: port %d is outside 1-65535", ErrInjectionRefused, req.Port)
-	case scheme == ProtocolHTTPS && overridesMethod(req.Header, req.RawQuery):
+	case scheme != ProtocolSSH && overridesMethod(req.Header, req.RawQuery):
 		return nil, fmt.Errorf("%w: the request asks the server to read it as another method, and is never given a credential",
 			ErrInjectionRefused)
 	}
 	ev := Event{
 		Action: ActionEgressCredentialRefuse, Actor: nonEmpty(req.Actor, "egress-proxy"),
-		ProjectID: project, RunID: req.RunID, ExecutorID: req.ExecutorID,
+		ProjectID: project, RunID: req.RunID, ExecutorID: req.ExecutorID, LeaseID: strings.TrimSpace(req.SessionID),
 		Kind: KindEgressCredential, Host: host, Port: req.Port, BindingID: strings.TrimSpace(req.BindingID),
+	}
+	// refuse and refuseErr are denyf and denyErr for a row about a binding,
+	// written when the caller's Record says so; the error is returned either
+	// way.
+	recordRefusal := func() bool {
+		return req.Record == nil || req.Record(ActionEgressCredentialRefuse, ev.BindingID)
+	}
+	refuse := func(format string, args ...any) error {
+		if !recordRefusal() {
+			return wrapf(ErrInjectionRefused, format, args...)
+		}
+		return b.denyf(ev, ErrInjectionRefused, format, args...)
+	}
+	refuseErr := func(err error) error {
+		if !recordRefusal() {
+			return err
+		}
+		return b.denyErr(ev, err)
 	}
 
 	var ib InjectionBinding
@@ -1291,14 +1387,14 @@ func (b *Broker) ProxyCredential(ctx context.Context, req InjectionRequest) (*In
 	if ev.BindingID != "" {
 		got, err := store.GetInjectionBinding(ev.BindingID)
 		if err != nil {
-			return nil, b.denyf(ev, ErrInjectionRefused, "binding %s does not exist", clip(ev.BindingID, 64))
+			return nil, refuse("binding %s does not exist", clip(ev.BindingID, 64))
 		}
 		ev.SecretID, ev.Constraints = got.SecretID, got.Summary()
 		if got.ProjectID != project {
-			return nil, b.denyf(ev, ErrInjectionRefused, "binding %s is %s's, not %s's", got.ID, got.ProjectID, project)
+			return nil, refuse("binding %s is %s's, not %s's", got.ID, got.ProjectID, project)
 		}
 		if why := got.DenyReason(); why != "" {
-			return nil, b.denyf(ev, ErrInjectionRefused, "%s", why)
+			return nil, refuse("%s", why)
 		}
 		d, ok := got.Matching(scheme, host, req.Port, req.Path, method)
 		if !ok {
@@ -1310,7 +1406,7 @@ func (b *Broker) ProxyCredential(ctx context.Context, req InjectionRequest) (*In
 	} else {
 		standing, err := b.projectBindings(store, project)
 		if err != nil {
-			return nil, b.denyf(ev, ErrInjectionRefused, "list bindings: %v", err)
+			return nil, refuse("list bindings: %v", err)
 		}
 		var found []InjectionBinding
 		for _, cand := range standing {
@@ -1333,11 +1429,18 @@ func (b *Broker) ProxyCredential(ctx context.Context, req InjectionRequest) (*In
 				ids = append(ids, f.ID)
 			}
 			sort.Strings(ids)
-			return nil, b.denyf(ev, ErrInjectionRefused, "bindings %s all name %s://%s:%d; none is presented while they overlap",
+			return nil, refuse("bindings %s all name %s://%s:%d; none is presented while they overlap",
 				strings.Join(ids, ", "), scheme, host, req.Port)
 		}
 	}
 	ev.BindingID, ev.SecretID, ev.Constraints = ib.ID, ib.SecretID, dest.String()
+	// A destination limited to some methods holds only if the server cannot
+	// be asked to run another: a form body's _method field is such a request,
+	// and the body is the workload's to shape, so the refusal writes no row.
+	if len(dest.Methods) > 0 && carriesForm(req.Header) {
+		return nil, fmt.Errorf("%w: %s is limited to %s, and a form body can ask the server for another method",
+			ErrInjectionRefused, dest, strings.Join(dest.Methods, ", "))
+	}
 
 	s, err := b.store.GetSecret(ib.SecretID)
 	if err != nil {
@@ -1346,38 +1449,55 @@ func (b *Broker) ProxyCredential(ctx context.Context, req InjectionRequest) (*In
 			ev.SecretName = t.Name
 			why = desc
 		}
-		return nil, b.denyf(ev, ErrInjectionRefused, "binding %s: %s", ib.ID, why)
+		return nil, refuse("binding %s: %s", ib.ID, why)
 	}
 	ev.SecretName, ev.Kind = s.Name, s.Kind
 	if !s.Kind.ProxyOnly() {
-		return nil, b.denyf(ev, ErrInjectionRefused, "binding %s points at %s, a %s secret, which the proxy never presents", ib.ID, s.Name, s.Kind)
+		return nil, refuse("binding %s points at %s, a %s secret, which the proxy never presents", ib.ID, s.Name, s.Kind)
+	}
+	// The caller says what it presents. A scheme it does not is refused
+	// before the payload is opened: there is no reason to decrypt what
+	// nothing will present.
+	if len(req.Schemes) > 0 {
+		minted, err := EgressCredentialScheme(s)
+		if err != nil {
+			return nil, refuseErr(fmt.Errorf("%w: %w", ErrInjectionRefused, err))
+		}
+		if !hasScheme(req.Schemes, minted) {
+			return nil, refuse("%s holds a %s credential, which the egress proxy does not present", s.Name, minted)
+		}
 	}
 	plaintext, err := b.openSealed(s, useProxy)
 	if err != nil {
-		return nil, b.denyErr(ev, fmt.Errorf("%w: %w", ErrInjectionRefused, err))
+		return nil, refuseErr(fmt.Errorf("%w: %w", ErrInjectionRefused, err))
 	}
 	doc, err := ParseEgressCredential(plaintext, b.now())
 	zero(plaintext)
 	if err != nil {
-		return nil, b.denyErr(ev, fmt.Errorf("%w: %s: %w", ErrInjectionRefused, s.Name, err))
+		return nil, refuseErr(fmt.Errorf("%w: %s: %w", ErrInjectionRefused, s.Name, err))
 	}
-	if doc.Scheme.Protocol() != dest.Scheme {
-		return nil, b.denyf(ev, ErrInjectionRefused, "%s holds a %s credential, which is not presented to %s", s.Name, doc.Scheme, dest)
+	if !doc.Scheme.presentsOver(dest.Scheme) {
+		return nil, refuse("%s holds a %s credential, which is not presented to %s", s.Name, doc.Scheme, dest)
+	}
+	if len(req.Schemes) > 0 && !hasScheme(req.Schemes, doc.Scheme) {
+		return nil, refuse("%s holds a %s credential, which the egress proxy does not present", s.Name, doc.Scheme)
 	}
 	if doc.Scheme == AuthMTLSClientCert && (dest.PathPrefix != "" || len(dest.Methods) > 0) {
-		return nil, b.denyf(ev, ErrInjectionRefused, "%s is a client certificate, and %s limits paths or methods it cannot hold to",
+		return nil, refuse("%s is a client certificate, and %s limits paths or methods it cannot hold to",
 			s.Name, dest)
 	}
 	if pin, ok := doc.Pin(); ok && strings.TrimSpace(pin.KnownHosts) != "" {
 		entries, err := parseKnownHostsPatterns("known_hosts", pin.KnownHosts)
 		if err != nil || !knownHostsCovers(entries, host, req.Port) {
-			return nil, b.denyf(ev, ErrInjectionRefused, "%s's known_hosts has no entry for %s:%d", s.Name, host, req.Port)
+			return nil, refuse("%s's known_hosts has no entry for %s:%d", s.Name, host, req.Port)
 		}
 	}
 
 	ev.Action, ev.Decision = ActionEgressCredentialUse, DecisionAllow
 	ev.Reason = "presented " + doc.Summary()
-	b.emit(ev)
+	if req.Record == nil || req.Record(ActionEgressCredentialUse, ib.ID) {
+		b.emit(ev)
+	}
 	return &Injection{BindingID: ib.ID, SecretID: s.ID, SecretName: s.Name, Destination: dest, Credential: doc}, nil
 }
 
@@ -1396,6 +1516,47 @@ func (b *Broker) projectBindings(store BindingStore, project string) ([]Injectio
 		if ib.ProjectID == project && ib.Standing() {
 			out = append(out, ib)
 		}
+	}
+	return out, nil
+}
+
+func hasScheme(list []AuthScheme, s AuthScheme) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// InjectionDestinations lists the destinations a project's active bindings
+// name (Task 20538): where the egress proxy may present a credential for the
+// project's runs. The proxy asks it to decide which connections it terminates
+// TLS on, and which hosts plain HTTP is refused to. It opens no payload and
+// writes no row; the credential itself is still asked for per request, through
+// ProxyCredential, which checks everything again.
+func (b *Broker) InjectionDestinations(ctx context.Context, projectID string) ([]Destination, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	store, ok := b.bindingStore()
+	if !ok {
+		return nil, nil
+	}
+	project := NormalizeProjectID(projectID)
+	if project == "" {
+		return nil, nil
+	}
+	standing, err := b.projectBindings(store, project)
+	if err != nil {
+		return nil, err
+	}
+	var out []Destination
+	for _, ib := range standing {
+		if ib.ProjectID != project || !ib.Active() {
+			continue
+		}
+		out = append(out, ib.Destinations...)
 	}
 	return out, nil
 }

@@ -941,8 +941,10 @@ about a compromised agent turning them on another project.
 - **What the workload does with credentials it legitimately holds.** Grants
   limit what the workload can reach, not what it chooses to do there.
 - **Content sent to a destination the policy allows.** The filter decides
-  whether a packet leaves, not what is in it, and the proxy does not terminate
-  TLS. A sandbox permitted to reach `api.github.com` can push whatever it likes
+  whether a packet leaves, not what is in it, and the proxy terminates TLS only
+  to present a proxy-only credential on a host it is bound to. Even there it
+  checks the request's host, path and method and leaves the body alone. A
+  sandbox permitted to reach `api.github.com` can push whatever it likes
   there. Byte quotas limit the volume, but nothing checks the content.
 - **Whether the kernel or the CNI honours the policy that was installed.**
   `nft -f` commits or fails, so the container path is verifiable from an exit

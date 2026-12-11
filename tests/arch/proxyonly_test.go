@@ -71,8 +71,15 @@ var foreignSecretsSet = map[string]string{
 
 // proxyCredentialConsumers are the packages outside pkg/secretbroker that may
 // call ProxyCredential or hold what it returns, each with why it never puts it
-// into a workload. Empty until the egress proxy presents one.
-var proxyCredentialConsumers = map[string]string{}
+// into a workload.
+var proxyCredentialConsumers = map[string]string{
+	"pkg/egressbroker": "the egress proxy (Task 20538): it asks for the credential per request on a connection it " +
+		"terminated or a plain-HTTP request it parsed, writes it into the request it sends upstream and nowhere " +
+		"else, and scrubs it from every answer it relays to the workload. The one hand-off it makes is " +
+		"Options.OnPresent, which is given the values as strings for the hub to add to the run's output " +
+		"redaction and push scan, both held in the hub process's memory and never written into a spec, an " +
+		"environment, a file or a lease",
+}
 
 // proxyOnlyNames are the exported names whose use outside pkg/secretbroker
 // makes a package a consumer: the accessor, its request and result, the

@@ -200,7 +200,18 @@ func startEgressProxy(cfg *config.Config, dir string, port int) (*egressProxySer
 		served:     make(chan struct{}),
 		statusKey:  egressProxyStatusKey(port),
 	}
-	broker, err := newEgressBroker(db, cfg, svc.defaultEndpoint())
+	// The proxy presents the proxy-only credentials bound to a run's project
+	// (Task 20538) through a secret broker of its own over the same handle. A
+	// hub without its sealing key cannot open them, and presents none.
+	var extra []egressbroker.Option
+	if inj, ierr := egressInjector(db); ierr != nil {
+		if !isBrokerUnconfigured(ierr) {
+			fmt.Fprintf(os.Stderr, "ui: the egress proxy presents no proxy-only credentials: %v\n", ierr)
+		}
+	} else {
+		extra = append(extra, egressbroker.WithInjector(inj))
+	}
+	broker, err := newEgressBroker(db, cfg, svc.defaultEndpoint(), extra...)
 	if err != nil {
 		_ = ln.Close()
 		_ = db.Close()
@@ -218,6 +229,9 @@ func startEgressProxy(cfg *config.Config, dir string, port int) (*egressProxySer
 		// network here, so a run cannot reach another project's sandbox
 		// through it (Task 20502).
 		Refuse: container.SandboxAddressRefusal,
+		// What it presents on a run's behalf is scrubbed from the run's
+		// output and refused in its pushes (Task 20538).
+		OnPresent: recordPresentedCredential,
 	})
 	if err != nil {
 		_ = ln.Close()
@@ -240,7 +254,7 @@ func startEgressProxy(cfg *config.Config, dir string, port int) (*egressProxySer
 // quotas, and the auditor every decision is written through. The hosted proxy
 // and the grants API both build theirs here, so the two cannot disagree about
 // what a session may do.
-func newEgressBroker(db *statedb.DB, cfg *config.Config, endpoint string) (*egressbroker.Broker, error) {
+func newEgressBroker(db *statedb.DB, cfg *config.Config, endpoint string, extra ...egressbroker.Option) (*egressbroker.Broker, error) {
 	store, err := secretstore.NewEgressStore(db)
 	if err != nil {
 		return nil, err
@@ -249,7 +263,18 @@ func newEgressBroker(db *statedb.DB, cfg *config.Config, endpoint string) (*egre
 	// after this one stops restores it with its counters (Task 20383).
 	opts := append(egressBrokerOptions(secretstore.NewAuditor(db), cfg, endpoint),
 		egressbroker.WithSessionStore(newEgressSessionStore(db)))
-	return egressbroker.New(store, opts...)
+	return egressbroker.New(store, append(opts, extra...)...)
+}
+
+// egressInjector is the secret broker the hosted egress proxy asks for the
+// proxy-only credentials bound to a run's project, over the proxy's own
+// control-plane handle. Every row it writes is the control plane's.
+func egressInjector(db *statedb.DB) (*secretbroker.Broker, error) {
+	store, err := secretstore.New(db)
+	if err != nil {
+		return nil, err
+	}
+	return secretbroker.New(store, brokerOptions(secretstore.NewAuditor(db))...)
 }
 
 // egressBrokerOptions are the broker options a hub's configuration implies.

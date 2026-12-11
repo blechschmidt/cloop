@@ -27,8 +27,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
-	"net/url"
-	"sort"
 	"strings"
 
 	"github.com/blechschmidt/cloop/pkg/redact"
@@ -36,10 +34,10 @@ import (
 
 // The encodings a match is reported in.
 const (
-	formRaw     = "as delivered"
-	formBase64  = "base64-encoded"
-	formPercent = "percent-encoded"
-	formPEMLine = "a line of its PEM block"
+	formRaw     = redact.FormRaw
+	formBase64  = redact.FormBase64
+	formPercent = redact.FormPercent
+	formPEMLine = redact.FormPEMLine
 )
 
 // anchorLen is the width of the word each pattern is anchored on. It is
@@ -50,11 +48,6 @@ const anchorLen = 8
 // core's cache, and keeps the false-positive rate for a few hundred patterns
 // near a tenth of a percent per byte.
 const filterBits = 18
-
-// pemLineMin is the shortest line of a PEM block matched on its own. A body
-// line is 64 characters; the last is shorter and can be four, which is too
-// short to say anything.
-const pemLineMin = 16
 
 type scanPattern struct {
 	b      []byte
@@ -358,142 +351,18 @@ type valueForm struct {
 	form string
 }
 
-// valueForms returns the encodings of v worth matching, longest-guarded: none
+// valueForms returns the encodings of v worth matching (redact.Forms): none
 // shorter than redact.MinLen, and none for a value that is a placeholder a
-// redactor left behind rather than a credential.
+// redactor left behind rather than a credential. The form names are
+// redact's, which read as how a match was found.
 func valueForms(v string) []valueForm {
-	v = strings.TrimSpace(v)
-	if len(v) < redact.MinLen || redact.IsPlaceholder(v) {
-		return nil
-	}
-	var out []valueForm
-	add := func(text, form string) {
-		if len(text) < redact.MinLen {
-			return
-		}
-		for _, f := range out {
-			if f.text == text {
-				return
-			}
-		}
-		out = append(out, valueForm{text: text, form: form})
-	}
-	add(v, formRaw)
-	for _, line := range pemBodyLines(v) {
-		add(line, formPEMLine)
-	}
-	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
-		for _, core := range base64Cores(enc, []byte(v)) {
-			add(core, formBase64)
-		}
-	}
-	for _, esc := range percentForms(v) {
-		add(esc, formPercent)
+	forms := redact.Forms(v)
+	out := make([]valueForm, 0, len(forms))
+	for _, f := range forms {
+		out = append(out, valueForm{text: f.Text, form: f.Kind})
 	}
 	return out
 }
 
-// base64Cores returns, for each of the three alignments v can start at inside
-// a larger encoded input, the characters of its encoding that depend on v
-// alone. A value encoded on its own contains the first; one encoded at byte
-// offset 1 or 2 of something longer contains the second or third.
-func base64Cores(enc *base64.Encoding, v []byte) []string {
-	out := make([]string, 0, 3)
-	for shift := 0; shift < 3; shift++ {
-		buf := make([]byte, shift+len(v))
-		copy(buf[shift:], v)
-		s := enc.EncodeToString(buf)
-		// Characters before the value's first full sextet depend on the bytes
-		// in front of it.
-		lead := [3]int{0, 2, 3}[shift]
-		// And those after its last full sextet on the bytes behind it — which
-		// for a value encoded on its own is the padding.
-		end := len(s)
-		switch len(buf) % 3 {
-		case 1:
-			end -= 3
-		case 2:
-			end -= 2
-		}
-		if end-lead >= redact.MinLen {
-			out = append(out, s[lead:end])
-		}
-	}
-	return out
-}
-
-// percentForms returns v percent-encoded as a query value, as a path segment,
-// as URL userinfo, and with every reserved byte escaped in either case of hex.
-func percentForms(v string) []string {
-	var out []string
-	out = append(out, url.QueryEscape(v), url.PathEscape(v))
-	if u := url.UserPassword("x", v).String(); strings.HasPrefix(u, "x:") {
-		out = append(out, u[2:])
-	}
-	upper, lower := strictEscape(v)
-	out = append(out, upper, lower)
-	keep := out[:0]
-	for _, s := range out {
-		if s != v {
-			keep = append(keep, s)
-		}
-	}
-	return keep
-}
-
-// strictEscape escapes every byte outside RFC 3986's unreserved set.
-func strictEscape(v string) (upper, lower string) {
-	const hexU, hexL = "0123456789ABCDEF", "0123456789abcdef"
-	var u, l strings.Builder
-	for i := 0; i < len(v); i++ {
-		c := v[i]
-		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '-' || c == '.' || c == '_' || c == '~' {
-			u.WriteByte(c)
-			l.WriteByte(c)
-			continue
-		}
-		u.WriteByte('%')
-		u.WriteByte(hexU[c>>4])
-		u.WriteByte(hexU[c&15])
-		l.WriteByte('%')
-		l.WriteByte(hexL[c>>4])
-		l.WriteByte(hexL[c&15])
-	}
-	return u.String(), l.String()
-}
-
-// pemBodyLines returns the base64 lines of every private key PEM block in v,
-// whether its lines are broken by real newlines or by the escaped "\n" of a
-// JSON string — a service account key file carries its private key the second
-// way. Only private keys: a certificate or a public key in a credential is
-// published by design, and its lines turn up in every repository that pins it.
-func pemBodyLines(v string) []string {
-	if !strings.Contains(v, "PRIVATE KEY-----") {
-		return nil
-	}
-	norm := strings.ReplaceAll(v, `\r\n`, "\n")
-	norm = strings.ReplaceAll(norm, `\n`, "\n")
-	norm = strings.ReplaceAll(norm, "\r\n", "\n")
-	var out []string
-	in := false
-	for _, line := range strings.Split(norm, "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "-----BEGIN"):
-			in = strings.Contains(line, "PRIVATE KEY")
-			continue
-		case strings.HasPrefix(line, "-----END"):
-			in = false
-			continue
-		}
-		// Armor headers (Proc-Type, DEK-Info) say how a key is encrypted,
-		// which is the same for every key encrypted that way.
-		if !in || len(line) < pemLineMin || strings.Contains(line, ":") {
-			continue
-		}
-		out = append(out, line)
-	}
-	sort.Strings(out)
-	return out
-}
+// base64Cores is redact.Base64Cores, named as this package's tests know it.
+func base64Cores(enc *base64.Encoding, v []byte) []string { return redact.Base64Cores(enc, v) }

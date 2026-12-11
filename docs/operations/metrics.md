@@ -947,9 +947,11 @@ because an emergency rotation (`--now`) named their runs, by `proxy`
 | `cloop_egress_denials_total` | counter | `reason` |
 | `cloop_egress_bytes_total` | counter | `direction` |
 | `cloop_egress_sessions_live` | gauge | none |
+| `cloop_egress_injections_total` | counter | `scheme` |
+| `cloop_egress_injection_refusals_total` | counter | `reason` |
 
 The broker records these itself, from the same typed error that each audit row
-is built from, so a verdict can't appear in one and not the other. All four are
+is built from, so a verdict can't appear in one and not the other. All six are
 per process: a session lives in the broker that issued it, and so do its
 verdicts and its bytes. On a hub they come from the proxy that `cloop ui` hosts
 when [`executors.egress`](../reference/configuration.md#scoped-network-egress)
@@ -1000,6 +1002,33 @@ reach the hub's own network.
 ```promql
 rate(cloop_egress_denials_total{reason="destination_blocked"}[5m]) > 0
 ```
+
+`cloop_egress_injections_total` counts the requests the proxy presented a
+[proxy-only credential](../guides/secrets.md#credentials-only-the-egress-proxy-holds)
+on, by the credential's `scheme` (`basic`, `bearer`, `header`, `query`,
+`cookie`). `cloop_egress_requests_total` counts the CONNECT that opened a
+connection the proxy terminates TLS on. A request inside that connection is
+counted here when a credential is presented on it, or in the refusals below.
+It reaches `cloop_egress_requests_total` and `cloop_egress_denials_total` only
+when the session's own limits refuse it: a spent quota, an expired session, or
+a method the grant does not allow.
+
+`cloop_egress_injection_refusals_total` counts what the proxy refused on a
+destination a credential is bound to:
+
+| `reason` | Meaning |
+| --- | --- |
+| `binding_refused` | the request falls under a binding the secret broker would not present: unbound, its secret gone, a scheme the proxy does not present, or the request asks the server to read it as another method |
+| `cleartext` | plain HTTP to a host a credential is bound to, where no binding accepts cleartext |
+| `websocket` | a WebSocket upgrade no binding allows |
+| `misdirected` | a `Host`, absolute-form target or TLS server name that names another host than the CONNECT did |
+| `protocol` | a request nothing is presented on: HTTP/1.0, `TRACE`, `CONNECT`, an upgrade to a protocol other than WebSocket |
+| `upstream_tls` | the destination's certificate did not verify against the system roots or the credential's own CA bundle |
+| `unscrubbable` | the destination answered in an encoding the proxy cannot scrub, such as brotli, or with part of a body (206) |
+| `connection_limit` | a session asked for more than 32 connections terminated at once |
+
+A sustained `misdirected` or `binding_refused` rate is a workload probing for
+the credential; `upstream_tls` is a destination whose certificate changed.
 
 ## Sandbox firewall refusals
 

@@ -1137,13 +1137,16 @@ repeat its value.
 A binding names one project and up to 32 destinations. A destination is a
 scheme (`https` or `ssh`), an exact host or a wildcard over one leftmost label
 (`*.api.example.com`), a port, and for `https` an optional path prefix and a
-list of methods. The hub refuses a binding that names:
+list of methods. An `https` destination can also allow WebSocket upgrades
+(`websocket`). The hub refuses a binding that names:
 
 - `*`, or a wildcard over a public suffix such as `*.com`, `*.co.uk` or
   `*.github.io`, where anybody can register a name;
 - `localhost`, a loopback, link-local or multicast address, or a cloud
   metadata address;
-- cleartext `http`, or the `TRACE` and `CONNECT` methods;
+- cleartext `http`, unless the destination is marked `cleartext`, which a
+  client certificate never can be;
+- the `TRACE` and `CONNECT` methods;
 - a destination the project's runs cannot reach through their firewall or an
   egress grant (for an OAuth scheme, the token endpoint too);
 - for an SSH credential, a host its `known_hosts` has no entry for;
@@ -1156,7 +1159,82 @@ shared. Deleting the secret, offboarding its owner (under a legal hold too) or
 removing the project ends its bindings, and deactivating the owner at the
 identity provider suspends them until they are reactivated. The trail records
 each step as [`egress_credential.*`](../reference/audit-events.md#egress_credential)
-rows. In this build the proxy does not present bound credentials yet.
+rows.
+
+### How the proxy presents a credential
+
+The proxy presents `basic`, `bearer`, `header`, `query` and `cookie`
+credentials. A binding of any other scheme is refused at the proxy, and its
+requests are answered 403 without reaching the destination.
+
+For an `https` destination the proxy has to see the request, so it ends the
+run's TLS connection to that host itself. A run's proxy session gets its own
+certificate authority for this, minted when the session is issued and limited
+by X.509 name constraints to the hosts the project's credentials are bound to.
+The run trusts that CA, and Go, OpenSSL and GnuTLS refuse any certificate it
+signs for another name. Its private key stays in the memory of the hub process
+that serves the session. A CONNECT to any other host is still a plain tunnel
+that the proxy does not read, and so is a CONNECT to a host bound after the
+session was issued.
+
+On a connection the proxy terminates, each request is parsed as HTTP/1.1 or
+HTTP/2 and then:
+
+1. It must name the host and port of the CONNECT in its `Host` or
+   `:authority`, in an absolute-form target and in the TLS server name. A
+   request for another host gets 421. `TRACE`, `CONNECT`, HTTP/1.0 and an
+   upgrade to anything but WebSocket get 400.
+2. The credential is presented only when host, port, path prefix and method all
+   match a binding. A request that asks the server to treat it as another
+   method is refused: `X-HTTP-Method-Override` and its relatives in any
+   spelling, and a `_method` parameter however it is encoded. On a
+   destination limited to some methods, so is a form body, which many web
+   frameworks read `_method` from.
+3. Before the credential is added, the proxy removes `Authorization`,
+   `Proxy-Authorization`, `Cookie` and every header, query parameter and
+   cookie the credential uses, so the run cannot send its own value next to
+   the proxy's. Every request to a host a credential is bound to also loses
+   its `Cookie`, `Range` and `If-Range` headers, and every answer from it
+   loses `Set-Cookie`: a session the destination opens for the credential
+   would otherwise be the run's to use on any path and method.
+4. The proxy sends the request on, verifying the destination's certificate
+   against the system roots or the credential's `server_ca`. It never skips
+   this check. A request no binding covers is verified against the system
+   roots.
+5. Redirects are passed back to the run, not followed. A redirect to another
+   host gets that host's own binding, or nothing.
+6. The answer comes back with every value the session presented masked in its
+   headers, body and trailers: as written, base64-encoded, percent-encoded and
+   JSON-escaped. The mask has the same length as the value, so
+   `Content-Length` still holds. The proxy asks for an unencoded answer,
+   decodes gzip and deflate, and refuses an answer in any other encoding or
+   one that is only part of a body (206). To catch a value split between two
+   chunks, it holds back the last bytes of each chunk until the next one
+   arrives or 100 ms pass. A destination that writes a value in pieces further
+   apart than that can get it past the proxy.
+
+A WebSocket upgrade is refused unless the binding allows it. When it does, the
+handshake carries the credential, compression is not offered, and the frames
+the destination sends are masked the same way.
+
+Plain HTTP to a host a credential is bound to is refused, unless one of its
+bindings names that host and port as a `cleartext` destination.
+
+Each value the proxy writes into a request (a password, a token, a header,
+parameter or cookie value) must be at least 8 bytes long. A shorter value
+could not be told apart from ordinary text in an answer, so the hub refuses
+to mint it. A session can have 32 connections terminated at once; another
+CONNECT to a bound host gets 429 until one closes.
+
+The first time a session presents a binding, the secret broker writes one
+`egress_credential.use` row for it, whatever number of requests follow. The
+values are added to the run's output redaction and to the git proxy's push
+scan for the run, so the run's logs and pushes are checked for them too.
+Each refusal is written as a denied `egress.request` row and counted in
+[`cloop_egress_injection_refusals_total`](../operations/metrics.md#egress-broker).
+
+In this build no executor kind gives a run its session's CA yet, so for now
+credentials are presented on cleartext destinations only.
 
 ---
 

@@ -28,7 +28,7 @@ func TestMalformedProxyRequestsWriteNoRows(t *testing.T) {
 		"numeric host":    func(r *InjectionRequest) { r.Host = "2130706433" },
 		"bad port":        func(r *InjectionRequest) { r.Port = 0 },
 		"no project":      func(r *InjectionRequest) { r.ProjectID = "" },
-		"bad scheme":      func(r *InjectionRequest) { r.Scheme = "http" },
+		"bad scheme":      func(r *InjectionRequest) { r.Scheme = "ftp" },
 		"override header": func(r *InjectionRequest) {
 			r.Header = http.Header{"X-Http-Method-Override": {"DELETE"}}
 		},

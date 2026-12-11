@@ -126,7 +126,7 @@ func TestConcurrentBindsAcrossProcessesLeaveOne(t *testing.T) {
 	}
 	const perBroker = 3
 	for i := 0; i < len(brokers)*perBroker; i++ {
-		payload, _ := json.Marshal(map[string]any{"scheme": "bearer", "bearer": map[string]any{"token": fmt.Sprintf("zzrace%d", i)}})
+		payload, _ := json.Marshal(map[string]any{"scheme": "bearer", "bearer": map[string]any{"token": fmt.Sprintf("zzrace-token-%d", i)}})
 		if _, err := brokers[0].Mint(ctx, secretbroker.MintRequest{Name: fmt.Sprintf("racer-%d", i),
 			Kind: secretbroker.KindEgressCredential, Payload: payload, Actor: "t"}); err != nil {
 			t.Fatal(err)

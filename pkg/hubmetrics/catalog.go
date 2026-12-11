@@ -673,6 +673,23 @@ var (
 		Help: "Egress proxy sessions this process has issued and not yet closed. An expired session is closed within the proxy's reap interval.",
 		Type: TypeGauge,
 	})
+
+	// Proxy-only credentials the egress proxy presented on a run's behalf
+	// (Task 20538), and what it refused on a destination it presents one
+	// to. Per process, like the families above.
+	EgressInjections = Default.MustRegister(Definition{
+		Name:   "cloop_egress_injections_total",
+		Help:   "Requests the egress proxy presented a proxy-only credential on, by the credential's scheme (basic, bearer, header, query, cookie).",
+		Type:   TypeCounter,
+		Labels: []string{"scheme"},
+	})
+
+	EgressInjectionRefusals = Default.MustRegister(Definition{
+		Name:   "cloop_egress_injection_refusals_total",
+		Help:   "Requests and connections the egress proxy refused on a destination it presents credentials to, by reason (binding_refused, cleartext, websocket, misdirected, protocol, upstream_tls, unscrubbable, connection_limit).",
+		Type:   TypeCounter,
+		Labels: []string{"reason"},
+	})
 )
 
 // Sandbox firewall refusals (Task 20437): what a sandbox's IP firewall
@@ -1454,6 +1471,31 @@ const (
 	EgressMethodNotAllowed   = "method_not_allowed"
 	EgressDestinationBlocked = "destination_blocked"
 	EgressQuotaExhausted     = "quota_exhausted"
+
+	// Refusals on a destination the egress proxy presents a credential to
+	// (Task 20538).
+	//
+	// binding_refused: the broker would not present the binding that names
+	// the request — unbound, its secret gone, a scheme the proxy does not
+	// present — or the request asked the server to read it as another
+	// method. cleartext: plain HTTP to a host a credential is bound to, by
+	// no binding that accepts cleartext. websocket: an upgrade no binding
+	// allows. misdirected: a Host, an absolute-form target or a TLS server
+	// name that disagrees with the CONNECT the connection was opened for.
+	// protocol: a request the proxy presents nothing on by design (HTTP/1.0,
+	// TRACE, CONNECT, an upgrade to another protocol). upstream_tls: the
+	// destination's certificate did not verify. unscrubbable: an answer in an
+	// encoding the proxy cannot scrub of the credential.
+	InjectionBindingRefused = "binding_refused"
+	InjectionCleartext      = "cleartext"
+	InjectionWebSocket      = "websocket"
+	InjectionMisdirected    = "misdirected"
+	InjectionProtocol       = "protocol"
+	InjectionUpstreamTLS    = "upstream_tls"
+	InjectionUnscrubbable   = "unscrubbable"
+	// connection_limit: a session asked for more connections terminated at
+	// once than one session may have.
+	InjectionConnectionLimit = "connection_limit"
 
 	// Generic binary results.
 	ResultSuccess = "success"

@@ -196,6 +196,24 @@ func adoptRunPushScanTokens(runID, workDir string, ex executor.Executor, handleI
 	}()
 }
 
+// addRunPushScanSecrets adds values to what runID's pushes are scanned for:
+// the credentials the egress proxy presented on the run's behalf (Task
+// 20538), which no lease delivered and the dispatch therefore never named.
+func addRunPushScanSecrets(runID, workDir string, secrets []gitproxy.ScanSecret) {
+	runID = strings.TrimSpace(runID)
+	if runID == "" || len(secrets) == 0 || activeGitProxy() == nil {
+		return
+	}
+	pushScans.Lock()
+	defer pushScans.Unlock()
+	e := pushScans.runs[runID]
+	if e == nil {
+		e = &runPushScan{workDir: workDir}
+		pushScans.runs[runID] = e
+	}
+	e.secrets = append(e.secrets, secrets...)
+}
+
 // endRunPushScan marks a run over, and forgets it once no session names it.
 func endRunPushScan(runID string) {
 	pushScans.Lock()

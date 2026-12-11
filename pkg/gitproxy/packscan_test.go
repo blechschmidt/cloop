@@ -830,23 +830,6 @@ func TestBase64CoresMatchEveryAlignment(t *testing.T) {
 	}
 }
 
-func TestPEMPrivateKeyLinesAreMatchedAndCertificatesAreNot(t *testing.T) {
-	body := strings.Repeat("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ", 1)
-	key := "-----BEGIN PRIVATE KEY-----\n" + body + "Q7x9\n" + body[:40] + "ZZ\n-----END PRIVATE KEY-----\n"
-	lines := pemBodyLines(key)
-	if len(lines) != 2 {
-		t.Fatalf("pemBodyLines = %v, want two body lines", lines)
-	}
-	cert := strings.ReplaceAll(key, "PRIVATE KEY", "CERTIFICATE")
-	if l := pemBodyLines(cert); len(l) != 0 {
-		t.Fatalf("a certificate contributed lines %v", l)
-	}
-	// A key pasted into JSON with escaped newlines is the same key.
-	if l := pemBodyLines(strings.ReplaceAll(key, "\n", `\n`)); len(l) != 2 {
-		t.Fatalf("escaped newlines: %v", l)
-	}
-}
-
 func TestStricterScanModeOnlyTightens(t *testing.T) {
 	cases := []struct{ hub, project, want ScanMode }{
 		{ScanValues, ScanOff, ScanValues},

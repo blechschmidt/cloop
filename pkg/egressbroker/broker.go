@@ -47,6 +47,11 @@ type Broker struct {
 	// sessionStore records Durable sessions so another hub process can
 	// restore them (durable.go). Nil keeps them in memory only.
 	sessionStore SessionStore
+
+	// injector answers which destinations a session's project bound
+	// proxy-only credentials to, and opens them (inject.go). Nil presents
+	// none.
+	injector Injector
 }
 
 // Option configures a Broker.
@@ -330,6 +335,14 @@ type RedeemRequest struct {
 	// so the hub process that adopts its run after this one stops can restore
 	// it with its counters. A hub sets it for every run's session.
 	Durable bool
+	// Intercept says the workload will trust the session's interception CA
+	// (Task 20538). The redemption mints one, constrained to the https
+	// destinations the project has proxy-only credentials bound to, and
+	// returns it in Redemption.InterceptCA; the proxy then terminates TLS to
+	// those destinations and presents the credentials. Without it, or when
+	// the project binds nothing, every CONNECT is a tunnel the proxy does not
+	// look into.
+	Intercept bool
 }
 
 // Redeem mints a single-use proxy credential for the first active grant that
@@ -446,6 +459,10 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 		requester: secretbroker.NewRequester(r.Executor(), secretbroker.RequestScope{ProjectID: r.ProjectID}),
 	}
 	sess.setExpiry(chosen.SessionDeadline(now, b.maxSessionTTL))
+	var interceptNote string
+	if req.Intercept {
+		sess.intercept, interceptNote = b.mintInterceptCA(ctx, r.ProjectID)
+	}
 
 	endpoint := strings.TrimSpace(req.Endpoint)
 	if endpoint == "" {
@@ -501,14 +518,21 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 	ev.ExpiresAt = sess.ExpiresAt()
 	ev.Decision = secretbroker.DecisionAllow
 	ev.Reason = "proxy session issued"
+	if interceptNote != "" {
+		ev.Reason += "; " + interceptNote
+	}
 	if recordErr != nil {
 		ev.Reason += "; not recorded durably, so it will not be restored if this hub process stops: " +
 			recordErr.Error()
 	}
 	b.emit(ev)
 
-	return &Redemption{Session: sess, Token: token, ProxyURL: proxyURL,
-		NoProxy: append([]string(nil), req.NoProxy...)}, nil
+	red := &Redemption{Session: sess, Token: token, ProxyURL: proxyURL,
+		NoProxy: append([]string(nil), req.NoProxy...)}
+	if sess.intercept != nil {
+		red.InterceptCA = sess.intercept.CertPEM()
+	}
+	return red, nil
 }
 
 // ExtendSession renews a live session for as long as the grant behind it

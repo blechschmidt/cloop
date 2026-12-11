@@ -441,6 +441,37 @@ over DoH, or speaks SSH, QUIC or anything else that isn't HTTP bypasses the
 proxy entirely. The Kubernetes driver's `cloop.dev/egress` Pod label only
 records the intent and enforces nothing.
 
+**The egress proxy presents proxy-only credentials without handing them
+over.** An `egress_credential` secret is bound to a project and to the
+destinations where it may be presented. For an `https` destination the proxy
+ends the run's TLS connection to that host with a CA minted for the run's
+session (`pkg/hubca/intercept.go`), whose critical name constraints permit the
+bound hosts and nothing else, so a certificate it signs for another host fails
+in Go, OpenSSL and GnuTLS (`TestALeafForgedForAnotherHostIsRefusedByEveryVerifier`).
+Every other CONNECT stays a tunnel the proxy does not read. On a terminated
+connection the proxy parses each request with Go's HTTP/1.1 and HTTP/2 server,
+refuses one whose host, absolute-form target or TLS server name disagrees with
+the CONNECT, strips `Authorization`, `Proxy-Authorization`, `Cookie` and the
+credential's own header, parameter and cookie names before adding the
+credential, and only adds it when host, port, path prefix and method match a
+binding (`TestHeaderSmugglingIsStrippedOrRefused`,
+`TestOnlyARequestMatchingHostPortPathAndMethodIsGivenTheCredential`). It sends
+the request on over TLS verified against the system roots or the credential's
+CA bundle, follows no redirect, and masks every presented value, raw,
+base64, percent- or JSON-encoded, in the answer's headers, body and trailers
+(`TestAnswersAreScrubbedOfEveryFormOfThePresentedValue`). Plain HTTP to a
+bound host is refused unless a binding accepts cleartext, and a WebSocket
+upgrade unless a binding allows it. Answers from a bound host carry no
+`Set-Cookie`, requests to it no `Cookie` or `Range`, and how long the scrubber
+holds back a chunk's tail does not depend on the bytes, so the timing of an
+echo says nothing about the credential
+(`TestTheScrubberWithholdsTheSameWhateverTheBytes`). What this does not cover:
+a destination that hands the credential back in a form other than these,
+writes it in pieces more than 100 ms apart, or publishes it somewhere a tunnel
+reaches, gives it to the run; so does one that trades it for a token of its
+own in an answer body. The binding is the decision to trust the destination
+with it.
+
 **The IP-layer filter enforces layer 3.** `pkg/netfilter` compiles the same
 authorisation into an ordered, first-match-wins rule list that ends in an
 implicit drop. It renders that policy as an nftables ruleset on the sandbox

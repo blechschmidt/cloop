@@ -91,6 +91,44 @@ func TestDenialReasonCoversEverySentinel(t *testing.T) {
 	}
 }
 
+// TestInjectionReasonCoversEverySentinel (Task 20538): each refusal on a
+// credential's destination is counted under its own reason and answered with
+// its own verdict, and nothing else is counted as one.
+func TestInjectionReasonCoversEverySentinel(t *testing.T) {
+	cases := map[error][2]string{
+		ErrCredentialRefused:  {hubmetrics.InjectionBindingRefused, "credential_refused"},
+		ErrCleartext:          {hubmetrics.InjectionCleartext, "cleartext_refused"},
+		ErrWebSocketRefused:   {hubmetrics.InjectionWebSocket, "websocket_refused"},
+		ErrMisdirected:        {hubmetrics.InjectionMisdirected, "misdirected"},
+		ErrProtocolRefused:    {hubmetrics.InjectionProtocol, "protocol_refused"},
+		ErrUpstreamUnverified: {hubmetrics.InjectionUpstreamTLS, "upstream_unverified"},
+		ErrUnscrubbable:       {hubmetrics.InjectionUnscrubbable, "unscrubbable"},
+		ErrConnectionLimit:    {hubmetrics.InjectionConnectionLimit, "connection_limit"},
+	}
+	seen := map[string]bool{}
+	for err, want := range cases {
+		wrapped := scrubErr(fmt.Errorf("%w: with detail", err), newScrubber([]string{"with detail"}))
+		if got := injectionReason(wrapped); got != want[0] {
+			t.Errorf("injectionReason(%v) = %q, want %q", err, got, want[0])
+		}
+		if got := verdictOf(wrapped); got != want[1] {
+			t.Errorf("verdictOf(%v) = %q, want %q", err, got, want[1])
+		}
+		if denialReason(wrapped) != "" {
+			t.Errorf("%v is also counted as an egress denial", err)
+		}
+		if seen[want[0]] {
+			t.Errorf("two sentinels share the reason %q", want[0])
+		}
+		seen[want[0]] = true
+	}
+	for _, err := range []error{nil, ErrQuotaExceeded, ErrSessionExpired, ErrDialFailed, io.EOF} {
+		if got := injectionReason(err); got != "" {
+			t.Errorf("injectionReason(%v) = %q, want none", err, got)
+		}
+	}
+}
+
 // TestHubMetricsFollowTheProxy drives real requests through a proxy and reads
 // the outcome back from the hub registry: an allowed request and its bytes, a
 // refusal and its reason, a spent session, and the live-session gauge.

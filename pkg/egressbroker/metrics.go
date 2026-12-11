@@ -88,3 +88,41 @@ func countBytes(direction string, n int64) {
 		hubmetrics.EgressBytes.Add(float64(n), direction)
 	}
 }
+
+// injectionReason names the refusal err carries on a destination a
+// credential is bound to, as a hubmetrics.Injection* reason, or "".
+func injectionReason(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrCredentialRefused):
+		return hubmetrics.InjectionBindingRefused
+	case errors.Is(err, ErrCleartext):
+		return hubmetrics.InjectionCleartext
+	case errors.Is(err, ErrWebSocketRefused):
+		return hubmetrics.InjectionWebSocket
+	case errors.Is(err, ErrMisdirected):
+		return hubmetrics.InjectionMisdirected
+	case errors.Is(err, ErrProtocolRefused):
+		return hubmetrics.InjectionProtocol
+	case errors.Is(err, ErrUpstreamUnverified):
+		return hubmetrics.InjectionUpstreamTLS
+	case errors.Is(err, ErrUnscrubbable):
+		return hubmetrics.InjectionUnscrubbable
+	case errors.Is(err, ErrConnectionLimit):
+		return hubmetrics.InjectionConnectionLimit
+	}
+	return ""
+}
+
+// countInjectionRefusal records a refusal on a credential's destination.
+func countInjectionRefusal(err error) {
+	if reason := injectionReason(err); reason != "" {
+		hubmetrics.EgressInjectionRefusals.Inc(reason)
+	}
+}
+
+// countInjection records a credential presented on a request.
+func countInjection(scheme secretbroker.AuthScheme) {
+	hubmetrics.EgressInjections.Inc(string(scheme))
+}

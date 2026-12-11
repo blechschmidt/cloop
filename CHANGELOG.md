@@ -12,6 +12,44 @@ schema and the hub's HTTP API may change in any release.
 
 ### Security
 
+- **The egress proxy presents proxy-only credentials, and hands none back.**
+  A proxy session can now carry its own certificate authority, minted from
+  `pkg/hubca` when the session is issued and limited by critical X.509 name
+  constraints to the https hosts the project's credentials are bound to, so
+  Go, OpenSSL and GnuTLS refuse a certificate it signs for any other host. The
+  proxy ends TLS only on a CONNECT to such a host; every other CONNECT stays a
+  tunnel it does not read. On a terminated connection each request is parsed
+  by Go's HTTP/1.1 or HTTP/2 server and must name the CONNECT's host and port
+  in its Host or `:authority`, any absolute-form target and the TLS server
+  name (421 otherwise); TRACE, CONNECT, HTTP/1.0 and non-WebSocket upgrades
+  are refused. A `basic`, `bearer`, `header`, `query` or `cookie` credential is
+  added only when host, port, path prefix and method match a binding, after
+  the request's `Authorization`, `Proxy-Authorization`, `Cookie` and the
+  credential's own header, parameter and cookie names are removed; other
+  schemes are refused before their payload is opened, and a method override
+  in any spelling (or a form body on a method-limited destination) gets no
+  credential. Requests to a bound host lose `Cookie`, `Range` and `If-Range`,
+  and its answers lose `Set-Cookie`, so the run cannot borrow a session the
+  credential opened. Requests go on over TLS verified against the system
+  roots or the credential's `server_ca`, never unverified, and no redirect is
+  followed. Every value a session presented is masked, raw, base64, percent-
+  or JSON-encoded, in answers' headers, bodies, trailers, WebSocket frames and
+  refusal messages, with a same-length mask so `Content-Length` holds; the
+  tail held back between chunks does not depend on the bytes, so an echo's
+  timing reveals nothing, and a cut answer drops it. Answers are requested
+  unencoded, gzip and deflate are decoded, and other encodings and partial
+  answers are refused. Values the proxy writes must be at least 8 bytes.
+  Plain HTTP to a bound host is refused unless a binding marks that
+  destination `cleartext`, and WebSocket upgrades unless a binding allows
+  them. HTTP/2 streams and buffers and terminated connections per session are
+  bounded. Presented values join the run's output redaction and its git push
+  scan, the secret broker writes one `egress_credential.use` row per session
+  and binding, and new metrics `cloop_egress_injections_total` and
+  `cloop_egress_injection_refusals_total` count presentations and refusals.
+  Quotas, session expiry and revocation hold on terminated connections. Runs
+  are not given their session's CA yet, so on a hub credentials are presented
+  on cleartext destinations only for now (Task 20538).
+
 - **Proxy-only credentials: a secret kind no workload ever holds.** A new
   secret kind, `egress_credential`, holds a credential the hub's egress proxy
   presents on a run's behalf, and its payload is a typed, validated document:

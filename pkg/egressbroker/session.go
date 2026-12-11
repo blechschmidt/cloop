@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/blechschmidt/cloop/pkg/hubca"
 	"github.com/blechschmidt/cloop/pkg/hubmetrics"
 	"github.com/blechschmidt/cloop/pkg/redact"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
@@ -121,6 +122,110 @@ type Session struct {
 	// rec links the session to its durable record, if it has one
 	// (durable.go).
 	rec durability
+
+	// intercept is the CA the session's workload trusts for the https
+	// destinations its project had proxy-only credentials bound to when it
+	// was redeemed (Task 20538); nil when the session terminates no TLS.
+	intercept *hubca.InterceptCA
+	// presented is what the session has presented (inject.go).
+	presented presentation
+	// intercepting counts the session's terminated connections.
+	intercepting atomic.Int32
+}
+
+// beginIntercept takes a slot for a terminated connection, or reports that
+// the session has as many as it may.
+func (s *Session) beginIntercept() bool {
+	if s.intercepting.Add(1) > maxInterceptedPerSession {
+		s.intercepting.Add(-1)
+		return false
+	}
+	return true
+}
+
+// endIntercept gives a terminated connection's slot back.
+func (s *Session) endIntercept() { s.intercepting.Add(-1) }
+
+// presentation is what a session has presented: the rows written about each
+// binding, and the values the destinations' answers are scrubbed of.
+type presentation struct {
+	mu sync.Mutex
+	// rows holds action and binding pairs a row was written for.
+	rows map[string]bool
+	// values holds each binding's values as last presented.
+	values map[string][]string
+	// scrub masks every value the session has presented.
+	scrub atomic.Pointer[scrubber]
+}
+
+// recordRow reports whether the secret broker writes its row about a binding
+// for this session: yes once per action and binding (Task 20538), so a run
+// that presents a credential on a thousand requests leaves one use row.
+func (s *Session) recordRow(action secretbroker.Action, bindingID string) bool {
+	s.presented.mu.Lock()
+	defer s.presented.mu.Unlock()
+	if s.presented.rows == nil {
+		s.presented.rows = map[string]bool{}
+	}
+	key := string(action) + "\x00" + bindingID
+	if s.presented.rows[key] {
+		return false
+	}
+	s.presented.rows[key] = true
+	return true
+}
+
+// present records the values a binding was presented with, and reports
+// whether they are new for the session: the first presentation of the
+// binding, or values that changed since.
+func (s *Session) present(bindingID string, values []string) bool {
+	s.presented.mu.Lock()
+	defer s.presented.mu.Unlock()
+	if s.presented.values == nil {
+		s.presented.values = map[string][]string{}
+	}
+	if sameStrings(s.presented.values[bindingID], values) {
+		return false
+	}
+	// A binding's earlier values stay scrubbed after a renewal: an answer
+	// can carry the value a destination was given before it.
+	merged := append(append([]string(nil), s.presented.values[bindingID]...), values...)
+	s.presented.values[bindingID] = merged
+	var all []string
+	for _, vs := range s.presented.values {
+		all = append(all, vs...)
+	}
+	s.presented.scrub.Store(newScrubber(all))
+	return true
+}
+
+// scrubber returns what the session's answers are scrubbed with, nil before
+// it presented anything.
+func (s *Session) scrubber() *scrubber {
+	if s == nil {
+		return nil
+	}
+	return s.presented.scrub.Load()
+}
+
+// Intercepts reports whether the session terminates TLS to the destinations
+// its project bound proxy-only credentials to.
+func (s *Session) Intercepts() bool { return s != nil && s.intercept != nil }
+
+func sameStrings(have, want []string) bool {
+	if len(want) == 0 {
+		return true
+	}
+	set := make(map[string]bool, len(have))
+	for _, v := range have {
+		set[v] = true
+	}
+	for _, v := range want {
+		if !set[v] {
+			return false
+		}
+	}
+	return true
 }
 
 // connSet is a group of connections closed together.
@@ -234,6 +339,10 @@ func (s *Session) end(reason string) bool {
 	s.tunnelsCut.Store(int64(s.live.count() / 2))
 	s.doneOnce.Do(func() { close(s.doneCh) })
 	s.live.closeAll()
+	if s.intercept != nil {
+		// What the CA signed for this session dies with it.
+		s.intercept.Retire()
+	}
 	return true
 }
 
@@ -388,6 +497,11 @@ type Redemption struct {
 	// than through the proxy, beyond loopback — the hub's own endpoints, such
 	// as its git proxy, which a grant does not name and should not have to.
 	NoProxy []string
+	// InterceptCA is the PEM certificate of the session's interception CA,
+	// nil when the session terminates no TLS (RedeemRequest.Intercept). The
+	// workload trusts it, for the hosts its name constraints permit and no
+	// others. Public.
+	InterceptCA []byte
 }
 
 // ProxyEnvKeys names the variables Env sets that carry the session's

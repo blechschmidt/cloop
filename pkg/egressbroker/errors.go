@@ -80,4 +80,44 @@ var (
 	// ErrDialFailed: the connection to the (already authorised) destination
 	// could not be established.
 	ErrDialFailed = errors.New("egressbroker: destination dial failed")
+
+	// The refusals on a destination a proxy-only credential is bound to
+	// (Task 20538). Each is counted in cloop_egress_injection_refusals_total
+	// and written as a denied egress.request row.
+
+	// ErrCredentialRefused: the request falls under a credential binding and
+	// the secret broker would not present it — the binding no longer stands,
+	// its secret is gone, its scheme is one the proxy does not present — or
+	// the request asks the server to read it as another method.
+	ErrCredentialRefused = errors.New("egressbroker: the credential bound to this destination is not presented")
+
+	// ErrCleartext: plain HTTP to a host a credential is bound to, which no
+	// binding accepts cleartext for.
+	ErrCleartext = errors.New("egressbroker: cleartext HTTP to a destination a credential is bound to")
+
+	// ErrWebSocketRefused: a WebSocket upgrade to a destination the proxy
+	// presents credentials to, which no binding allows.
+	ErrWebSocketRefused = errors.New("egressbroker: WebSocket upgrade refused")
+
+	// ErrMisdirected: a request whose Host, absolute-form target or TLS server
+	// name disagrees with the CONNECT the connection was opened for.
+	ErrMisdirected = errors.New("egressbroker: the request names another destination than its connection")
+
+	// ErrProtocolRefused: a request the proxy presents nothing on by design,
+	// on a connection it terminates TLS on — HTTP/1.0, TRACE, CONNECT, an
+	// upgrade to a protocol other than WebSocket.
+	ErrProtocolRefused = errors.New("egressbroker: request refused on a connection the proxy presents credentials on")
+
+	// ErrUpstreamUnverified: the destination's certificate did not verify
+	// against the system roots or the credential's own CA bundle. The proxy
+	// never connects to a destination it cannot authenticate.
+	ErrUpstreamUnverified = errors.New("egressbroker: the destination's certificate did not verify")
+
+	// ErrUnscrubbable: the destination answered in an encoding the proxy
+	// cannot scrub of the credentials it presented, or with part of a body.
+	ErrUnscrubbable = errors.New("egressbroker: the answer cannot be scrubbed of the credential")
+
+	// ErrConnectionLimit: the session already has as many connections the
+	// proxy terminates TLS on as one session may.
+	ErrConnectionLimit = errors.New("egressbroker: too many terminated connections for the session")
 )
