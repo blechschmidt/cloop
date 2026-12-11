@@ -779,6 +779,9 @@ type Server struct {
 	// billingPush is what this member owes its dashboards of the customers'
 	// billing figures (Task 20530). See billing_push.go.
 	billingPush billingPushState
+	// egressPush is what this member owes its dashboards of the projects'
+	// egress proxy configuration (Task 20542). See egress_config_push.go.
+	egressPush egressPushState
 	// The spec-file reads this member is running, one per project, and the
 	// parses of what they read (Task 20459). See requirements_spec_api.go.
 	specReads  specReadJobs
@@ -1169,6 +1172,9 @@ func NewInCluster(workdir string, port int, token string, node *hubcluster.Node)
 	// And runs reach their project's knowledge on this server's listener
 	// (Task 20472).
 	setKnowledgeRunServer(srv)
+	// And a run's proxy session, and what the proxy records for it, reach
+	// this server's dashboards of its project (Task 20542).
+	setEgressPushServer(srv)
 	// And refusals recorded from now on reach this server's dashboards.
 	srv.notifyDenials()
 	return srv
@@ -1873,8 +1879,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// are not tracked by http.Server.Shutdown's wait, so without this step
 	// peers would see an abrupt TCP close once the process exits.
 	s.closeAllWebSocketsForShutdown(2 * time.Second)
-	// No billing push opens the control plane from here on (Task 20530).
+	// No billing push opens the control plane from here on (Task 20530),
+	// and no egress configuration push either (Task 20542).
 	s.stopBillingPushes()
+	s.stopEgressPushes()
 	// Stop probing before the process goes away, so a probe goroutine is not
 	// still writing health rows into a database handle that is about to be
 	// closed under it.
@@ -6719,6 +6727,7 @@ func (s *Server) sweepProjectsTick(sw *projectSweep, now time.Time) {
 		// section offers, and the projects its lists may name, with it
 		// (Task 20503).
 		s.readersRefreshAll()
+		s.egressRefreshAll()
 	}
 	// Liveness moves without the state moving: a run killed outright writes
 	// nothing on its way out, and one started from a terminal is seen here
@@ -8341,6 +8350,7 @@ func (s *Server) handleProjectDelete(w http.ResponseWriter, r *http.Request) {
 	// (Task 20503).
 	s.readersChanged(readersOtherSide...)
 	s.readersRefreshAll()
+	s.egressRefreshAll()
 	// Give the owner their project slot back (Task 20182). Keyed on the
 	// entry's recorded owner rather than on the caller, so an admin
 	// deleting somebody else's project credits the right tenant.

@@ -1625,6 +1625,17 @@ var registry = []Entry{
 		Note: "Always `deny`. A request that simply has no binding naming its destination writes no row; one of these is " +
 			"something that asked for a credential it was not given, and worth reading.",
 	},
+	{
+		Action:    ActionEgressCredentialHostKeys,
+		Home:      HomeControlPlane,
+		Entity:    "secret",
+		Trigger:   "The hub connects to an SSH server to read the host keys it offers, for the pin of an SSH egress_credential a person is about to mint, or is refused the address.",
+		Payload:   []string{"decision", "host", "port", "reason"},
+		Stability: StabilityStable,
+		Read:      authz.PermAuditRead,
+		Note: "The entity id is `ssh://host:port`; `reason` names the address read from and each key's type and " +
+			"SHA-256 fingerprint, or why nothing was read. Nothing is stored: the pin is what the person confirms and mints.",
+	},
 
 	// ── gitproxy ───────────────────────────────────────────────────────────
 	// The git interception proxy runs outside the sandbox, so these rows are

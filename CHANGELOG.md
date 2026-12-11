@@ -607,6 +607,39 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **Proxy-only credentials can be stored, bound and watched from the
+  dashboard, the API and a terminal.** The Secrets tab's new kind, "Injected
+  by egress proxy", stores an `egress_credential` from a form per scheme
+  (basic, bearer, header, query, cookie, digest, both OAuth 2.0 flows, AWS
+  SigV4, a TLS client certificate, and an SSH key, password or certificate)
+  instead of a JSON payload. For an SSH scheme, **Fetch keys** has the hub read
+  the host keys a server offers and pins only the ones the person ticked after
+  comparing their fingerprints; the hub does not connect to loopback,
+  link-local or metadata addresses for it, connects to private ones only for
+  an administrator, and records each fetch as `egress_credential.host_keys`.
+  Values are write-only: the form sends them once and forgets them, and the
+  list shows the credential's fingerprint and when its value last changed
+  (its mint, or the egress proxy storing a rotated refresh token). A project's
+  Overview gains an **Egress proxy** section: how its runs use the proxy and
+  why one would be refused, the proxy's endpoint, the hosts each run's
+  interception CA is limited to, each binding with its destinations and
+  whether the executor's firewall lets the proxy reach each one, the SSH
+  relay's hosts, the live sessions with their CA fingerprints, and the newest
+  credentials presented and refused. It binds and unbinds, and every
+  dashboard showing the project is pushed the change, rendered for its viewer.
+  New routes: `GET /api/projects/{idx}/egress`, `POST` and `DELETE
+  /api/projects/{idx}/egress/bindings`, and `POST /api/egress/ssh-host-keys`.
+  Binding takes `secret.own` on the project for one's own credential, and for
+  a shared one `secret.grant` on the hub as well as the project, as granting it
+  does; it asks for a recent sign-in. Unbinding is the owner's, or
+  `secret.revoke`'s on the project. A credential's name is
+  shown only to its owner, to people who may see the organisation's shared
+  secrets and to hub administrators, and no answer or push carries a value.
+  From a terminal, `cloop secret add --egress-only --scheme …` builds the
+  document from flags and reads every value from a file, stdin or a prompt
+  that does not echo, and `cloop project egress show|bind|unbind` does the
+  rest through the hub's routes. (Task 20542)
+
 - **People can share their daily budget with named colleagues.** On a hub with
   single sign-on each person's runs spend that person's daily budget
   (`daily_token_budget`, `daily_cost_usd`), and once it was spent their runs

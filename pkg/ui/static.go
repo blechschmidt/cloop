@@ -138,6 +138,9 @@ var deferredScripts = []struct{ token, path string }{
 	{"members.js", "assets/js/deferred/members.js"},
 	// The Readers section beside it (Task 20503).
 	{"readers.js", "assets/js/deferred/readers.js"},
+	// The Egress proxy section after it (Task 20542): the project's
+	// proxy-only credential bindings, live sessions and what was presented.
+	{"egress.js", "assets/js/deferred/egress.js"},
 	// The Forwarded devices card on a project's Overview (Task 20430).
 	{"devices.js", "assets/js/deferred/devices.js"},
 	// The Claude credential card and dialog (Task 20379).
@@ -161,6 +164,11 @@ var deferredScripts = []struct{ token, path string }{
 	{"customers.js", "assets/js/deferred/customers.js"},
 	{"settings.js", "assets/js/deferred/settings.js"},
 	{"budget.js", "assets/js/deferred/budget.js"},
+	// The Secrets tab's proxy-only credential form (Task 20542): a form per
+	// scheme and the host-key fetch, fetched when someone chooses the type.
+	// The page names it in no <meta>: secrets.js carries its URL, so it is
+	// listed before secrets.js.
+	{"egresscred.js", "assets/js/deferred/egresscred.js"},
 	{"secrets.js", "assets/js/deferred/secrets.js"},
 	{"audit.js", "assets/js/deferred/audit.js"},
 	{"quotas.js", "assets/js/deferred/quotas.js"},

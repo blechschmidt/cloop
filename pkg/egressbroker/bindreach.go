@@ -154,6 +154,16 @@ func (s *Session) BoundReach() []secretbroker.Destination {
 	return append([]secretbroker.Destination(nil), s.boundReach...)
 }
 
+// SSHRelayHosts returns the ssh destinations the session's relay vouches
+// for, one known_hosts pattern each (Task 20542): what a project's Egress
+// proxy section lists for a live session.
+func (s *Session) SSHRelayHosts() []string {
+	if s == nil || len(s.sshHosts) == 0 {
+		return nil
+	}
+	return SSHHostList(s.sshHosts)
+}
+
 // BindingsOnly reports whether the session was redeemed for its project's
 // credential bindings alone, with no egress grant.
 func (s *Session) BindingsOnly() bool { return s != nil && s.GrantID == "" && len(s.boundReach) > 0 }

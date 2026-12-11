@@ -508,7 +508,8 @@ const TAB_READY = {
   'overview': `${hasContent('#goalText', F.project)} && document.getElementById('approvalsBadge').style.display !== 'none'
     && document.getElementById('hubHealthBadge').style.display !== 'none'
     && document.getElementById('reqCovCard').style.display !== 'none' && ${hasText('#statReqCov', 'of musts pass')}
-    && ${hasContent('#readersList', F.readerProject)} && ${hasContent('#readableList', F.readerProject)}`,
+    && ${hasContent('#readersList', F.readerProject)} && ${hasContent('#readableList', F.readerProject)}
+    && ${hasContent('#egressBindings', F.egressSecret)} && ${hasContent('#egressActivity', F.egressHost)}`,
   'tasks': hasContent('#taskListFull', F.taskTitle),
   // A requirement whose last check failed, with its details open: the test
   // output and the commands are the long lines (Task 20458).
@@ -954,6 +955,45 @@ const OPENERS = {
   'secret-overlay': {
     open: async () => { await onSecrets('openSecretModal'); },
     ready: visible('#secretName'),
+  },
+  // The proxy-only credential's form (Task 20542), with its biggest scheme:
+  // an SSH certificate, its pin and the host-key fetch.
+  'secret-overlay#egress': {
+    open: async () => {
+      await onSecrets('openSecretModal');
+      await type('#secretName', F.egressSpare + '_cert');
+      await type('#secretKind', 'egress_credential');
+      await waitFor(visible('#ecScheme'), 'the proxy-only credential\'s form');
+      await type('#ecScheme', 'ssh_certificate');
+      await waitFor(visible('#ecF_certificate'), 'the SSH certificate\'s fields');
+      await type('#ecF_username', 'observability_ingest_pipeline_deploy_bot');
+      await type('#ecF_certificate', 'ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAI' + 'A'.repeat(180));
+      await type('#ecKnownHosts', F.egressHost + ' ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + 'B'.repeat(40));
+      await type('#ecFetchHost', F.egressHost);
+    },
+    ready: `${visible('#ecKnownHosts')} && ${visible('#ecFetchBtn')}`,
+  },
+  // Binding a proxy-only credential to the project (Task 20542): the spare
+  // credential, a long https destination and an ssh one with its options.
+  'egress-bind-overlay': {
+    open: async () => {
+      await openTab('overview');
+      await waitFor(visible('#egressBindBtn'), 'the Bind a credential button');
+      await click('#egressBindBtn');
+      await waitFor(visible('#egBindSecret'), 'the bind dialog');
+      const r = await cdp.eval(`(() => { const s = document.getElementById('egBindSecret');
+        const o = Array.from(s.options).find(x => x.value && !x.disabled && x.textContent.indexOf(${q(F.egressSpare)}) === 0);
+        if (!o) return 'no bindable ' + ${q(F.egressSpare)};
+        s.value = o.value; s.dispatchEvent(new Event('change', {bubbles: true})); return 'ok'; })()`);
+      if (r !== 'ok') throw new Error(r);
+      await type('#egBindDests [data-egd="url"]', 'https://' + F.egressHost + '/v2/tenants/internal_platform_observability/ingest/batches');
+      await type('#egBindDests [data-egd="methods"]', 'GET, POST, PUT, PATCH, DELETE');
+      await click('#egress-bind-overlay [data-eg="addDest"]');
+      await cdp.eval(`(() => { const u = document.querySelectorAll('#egBindDests [data-egd="url"]');
+        const e = u[u.length - 1]; e.value = 'ssh://' + ${q(F.egressHost)} + ':2222';
+        e.dispatchEvent(new Event('input', {bubbles: true})); })()`);
+    },
+    ready: `${visible('#egBindSubmit')} && ${visible('#egBindDests .eg-dest-row:last-child [data-egd="branches"]')}`,
   },
   'grant-overlay': {
     open: async () => { await onSecrets('openGrantModal'); },

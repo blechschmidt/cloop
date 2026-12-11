@@ -147,6 +147,7 @@ func (s *Server) onCustomersChange(c customer.Change) {
 		s.deliverToAll(wsMessage{Type: "customers_update", Data: raw})
 	}
 	s.readersRefreshAll()
+	s.egressRefreshAll()
 	// Who administers which customer, and which pools each owns, are what
 	// the Billing tab shows and to whom (Task 20530). Every member hears of a
 	// customer change itself, so this is not announced on the bus.

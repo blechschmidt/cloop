@@ -269,7 +269,7 @@ func newEgressBroker(db *statedb.DB, cfg *config.Config, endpoint string, extra 
 	}
 	// Every run's session is recorded, so the process that adopts the run
 	// after this one stops restores it with its counters (Task 20383).
-	opts := append(egressBrokerOptions(secretstore.NewAuditor(db), cfg, endpoint),
+	opts := append(egressBrokerOptions(egressPushAuditor(secretstore.NewAuditor(db)), cfg, endpoint),
 		egressbroker.WithSessionStore(newEgressSessionStore(db)))
 	return egressbroker.New(store, append(opts, extra...)...)
 }
@@ -282,7 +282,9 @@ func egressInjector(db *statedb.DB) (*secretbroker.Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return secretbroker.New(store, brokerOptions(secretstore.NewAuditor(db))...)
+	// What it presents and refuses is listed in each project's Egress proxy
+	// section, which hears of every row (Task 20542).
+	return secretbroker.New(store, brokerOptions(egressPushAuditor(secretstore.NewAuditor(db)))...)
 }
 
 // egressBrokerOptions are the broker options a hub's configuration implies.

@@ -477,6 +477,9 @@ const (
 	// ActionEgressCredentialRefuse records one being asked for and not
 	// handed over.
 	ActionEgressCredentialRefuse Action = "egress_credential.refuse"
+	// ActionEgressCredentialHostKeys records the hub fetching an SSH
+	// server's host keys for an SSH credential's pin (Task 20542).
+	ActionEgressCredentialHostKeys Action = "egress_credential.host_keys"
 
 	// ── gitproxy ───────────────────────────────────────────────────────────
 

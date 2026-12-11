@@ -1354,8 +1354,38 @@ const (
 	// being valid, RFC 3339 in UTC (Task 20539): what hub doctor warns about
 	// without opening the payload.
 	MetaEgressNotAfter = "egress_credential.not_after"
-	metaEgressPrefix   = "egress_credential."
+	// MetaEgressChangedAt is when the sealed value last changed, RFC 3339 in
+	// UTC (Task 20542): its mint, or the egress proxy storing a refresh token
+	// its token endpoint rotated. The dashboard shows it, and a fingerprint,
+	// in place of the value, which nothing ever shows.
+	MetaEgressChangedAt = "egress_credential.changed_at"
+	metaEgressPrefix    = "egress_credential."
 )
+
+// withEgressChangedAt returns a copy of meta stamped as changed at t.
+func withEgressChangedAt(meta map[string]string, t time.Time) map[string]string {
+	out := make(map[string]string, len(meta)+1)
+	for k, v := range meta {
+		out[k] = v
+	}
+	out[MetaEgressChangedAt] = t.UTC().Format(time.RFC3339)
+	return out
+}
+
+// EgressCredentialChangedAt returns when an egress_credential secret's value
+// last changed, read from its metadata without opening it: the stamp its mint
+// or a refresh-token rotation wrote, else — for one minted before Task 20542
+// recorded it — when it was created.
+func EgressCredentialChangedAt(s Secret) time.Time {
+	if s.Kind == KindEgressCredential {
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(s.Metadata[MetaEgressChangedAt])); err == nil {
+			if t.After(s.CreatedAt) {
+				return t.UTC()
+			}
+		}
+	}
+	return s.CreatedAt.UTC()
+}
 
 // withEgressCredentialMetadata returns meta with every egress_credential key
 // replaced by what doc says, or removed when doc is nil — so no caller, of any

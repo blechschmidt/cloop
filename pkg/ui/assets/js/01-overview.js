@@ -146,8 +146,9 @@ function loadProjectMembers() {
   loadHarnessCred();
   loadProjectForwards();
   loadReqCoverage();
-  // The Readers section (Task 20503): on every hub, sign-on or not.
-  _noProject() || deferredPanel('readers').then(p => p.load(), () => {});
+  // The Readers section (Task 20503) and the Egress proxy section (Task
+  // 20542): on every hub, sign-on or not.
+  _noProject() || ['readers', 'egress'].forEach(n => deferredPanel(n).then(p => p.load(), () => {}));
   if (_membersOff()) return;
   return deferredPanel('members', {
     api, apiMethod, esc, toast, left: clearProjectSelection, idx: _overviewIdx, hidden: _membersOff,

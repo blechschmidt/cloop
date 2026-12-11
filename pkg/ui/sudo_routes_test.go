@@ -44,7 +44,9 @@ var sudoExempt = map[string]string{
 	"POST /api/leases/{id}/revoke":          "pulls a lease back before it lapses; granting asks",
 	"DELETE /api/ci/sessions/{id}":          "ends a pipeline's relay session; the rules that admit one ask",
 	"DELETE /api/forwarders/bindings/{bid}": "withdraws a device from a project's runs; binding one asks",
-	"POST /api/grant-requests/{id}/deny":    "refuses an access request; approving one asks",
+	// Task 20542: taking a proxy-only credential out of a project's runs.
+	"DELETE /api/projects/{idx}/egress/bindings/{id}": "withdraws a proxy-only credential from a project's runs; binding one asks",
+	"POST /api/grant-requests/{id}/deny":              "refuses an access request; approving one asks",
 	// Task 20533: the owner stopping a share, or its person giving it back.
 	"DELETE /api/secrets/{id}/shares/{identity}": "stops sharing a credential and revokes what the share allowed; sharing it asks",
 
@@ -59,6 +61,7 @@ var sudoExempt = map[string]string{
 	"POST /api/ci/rules/test":                  "evaluates a rule against a sample token and stores nothing",
 	"POST /api/config/oidc/test":               "contacts an issuer and saves nothing",
 	"POST /api/config/notifications/test":      "sends one fixed message to an already configured webhook",
+	"POST /api/egress/ssh-host-keys":           "reads the host keys an SSH server offers and stores nothing; the credential's mint, which pins them, asks",
 
 	// Work the hub does on its own schedule anyway.
 	"POST /api/knowledge/sources/{id}/sync": "syncs a source now, which the schedule syncs on its interval anyway; it changes no configuration and reads with the credential the source already names",
@@ -133,6 +136,8 @@ func TestSudoCoversTheNamedActions(t *testing.T) {
 		"POST /api/executors/enroll", "POST /api/executors/{id}/upgrade", "DELETE /api/executors/{id}",
 		"GET /api/tasks/{id}/attach",
 		"POST /api/projects/{idx}/members", "PATCH /api/projects/{idx}/members",
+		// Task 20542: a proxy-only credential bound to a project's runs.
+		"POST /api/projects/{idx}/egress/bindings",
 		"DELETE /api/sessions/{id}",
 		"POST /api/users/offboard",
 		"POST /api/scim/credentials",

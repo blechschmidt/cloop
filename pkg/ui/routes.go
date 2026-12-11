@@ -1046,6 +1046,22 @@ func (s *Server) routeTable() []routeSpec {
 		{Pattern: "GET /api/projects/{idx}/readers", Handler: s.handleProjectReaders, Perm: read, Scope: scopeProjectIdx},
 		{Pattern: "PUT /api/projects/{idx}/readers", Handler: s.handleProjectReaderAdd, Perm: readers, Scope: scopeProjectIdx, Sudo: sudoWrites},
 		{Pattern: "DELETE /api/projects/{idx}/readers", Handler: s.handleProjectReaderRemove, Perm: readers, Scope: scopeProjectIdx, Sudo: sudoWrites},
+		// A project's egress proxy configuration (Task 20542): the proxy and
+		// how the project's runs use it, the proxy-only credentials it binds
+		// and what each destination reaches, its live sessions and the newest
+		// credentials presented and refused. Reading it is a read: the handler
+		// leaves out the names of credentials the caller may not see, and the
+		// firewall detail of a caller below config.write. Binding takes
+		// secret.own on the project — the floor, for one's own credential —
+		// and the handler asks secret.grant there and on the hub for a shared
+		// one, as a grant of it is held (holdsSharedSecretWrite). Ending a
+		// binding is its credential's owner's, or secret.revoke's on the
+		// project. Binding asks for a recent sign-in; ending one takes access
+		// away and does not. Never a value, in any answer or push. See
+		// egress_config_api.go.
+		{Pattern: "GET /api/projects/{idx}/egress", Handler: s.handleProjectEgress, Perm: read, Scope: scopeProjectIdx},
+		{Pattern: "POST /api/projects/{idx}/egress/bindings", Handler: s.handleProjectEgressBind, Perm: secOwn, Scope: scopeProjectIdx, Sudo: sudoWrites},
+		{Pattern: "DELETE /api/projects/{idx}/egress/bindings/{id}", Handler: s.handleProjectEgressUnbind, Perm: secOwn, Scope: scopeProjectIdx},
 		// Parallel features (Task 20341): git worktrees of the project, each
 		// with its own task list and run settings. Addressed through the
 		// parent project, so each is authorized against it; see
@@ -1327,6 +1343,14 @@ func (s *Server) routeTable() []routeSpec {
 		// Strictly less than GET /api/secrets, which stays at secGrant — see
 		// handleSecretCatalog for what is left out and why.
 		{Pattern: "GET /api/secrets/catalog", Handler: s.handleSecretCatalog, Perm: secRequest, Scope: scopeGlobal},
+		// An SSH server's host keys, for a proxy-only SSH credential's pin
+		// (Task 20542): the hub connects to the server as its egress proxy's
+		// SSH relay would, reads the keys it offers and stores nothing — the
+		// person confirms a fingerprint and the credential's mint, which asks
+		// for a recent sign-in, stores the pin. secret.own, the floor of
+		// minting one's own credential. A private address is fetched for a
+		// hub administrator alone. See egress_keyscan.go.
+		{Pattern: "POST /api/egress/ssh-host-keys", Handler: s.handleSSHHostKeys, Perm: secOwn, Scope: scopeGlobal},
 		{Pattern: "GET /api/grant-requests", Handler: s.handleGrantRequestsList, Perm: secRequest, Scope: scopeGlobal},
 		{Pattern: "POST /api/grant-requests", Handler: s.handleGrantRequestCreate, Perm: secRequest, Scope: scopeGlobal},
 		{Pattern: "POST /api/grant-requests/{id}/withdraw", Handler: s.handleGrantRequestWithdraw, Perm: secRequest, Scope: scopeGlobal},

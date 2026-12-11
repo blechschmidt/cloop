@@ -217,6 +217,8 @@ var customerLookups = map[string]lookupClass{
 	"quotas_api.go:handleQuotasList":                                {lookupOperator, "GET /api/quotas, user.manage"},
 	"readers_api.go:readerAudit":                                    {lookupInternal, "names both sides of a readers-list change in its audit row"},
 	"readers_push.go:pushReaders":                                   {lookupBounded, "each recipient's sections come from recipientProjectEntries, which carries the boundary"},
+	"egress_config_push.go:pushEgress":                              {lookupBounded, "each recipient's configuration is sent only for a project in recipientProjectEntries, which carries the boundary"},
+	"egress_config_api.go:projectRegistered":                        {lookupGated, "whether the gate-authorized project ({idx}) is still registered after a bind; it names nothing else"},
 	"readers_push.go:recipientProjectEntries":                       {lookupBounded, "filterEntriesForIdentity and narrowToReadable carry the boundary"},
 	"readonly.go:resolveReadOnly":                                   {lookupInternal, "the projects a dispatch is given to read, from readableProjects, which keeps within one customer"},
 	"reproduce_runner.go:resolveIsolatingExecutor":                  {lookupInternal, whyDispatch},

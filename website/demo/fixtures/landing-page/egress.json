@@ -1,0 +1,44 @@
+[
+ {
+  "request": "GET /api/projects/1/egress",
+  "body": {
+   "project": "landing-page",
+   "path": "/home/demo/projects/landing-page",
+   "proxy": {
+    "enabled": true,
+    "running": true,
+    "endpoint": "10.20.0.1:3128",
+    "presents": true
+   },
+   "mode": "off",
+   "mode_note": "This project binds no credential and holds no egress grant, so its runs do not use the egress proxy.",
+   "executor": {
+    "id": "local-docker",
+    "kind": "container"
+   },
+   "ca": {
+    "hosts": [],
+    "fingerprints": []
+   },
+   "bindings": [],
+   "ssh_relay": [],
+   "superset": {
+    "executor": "local-docker",
+    "ok": true,
+    "refused": 0,
+    "note": "No credential is bound, so there is nothing for the proxy to reach."
+   },
+   "sessions": [],
+   "activity": [],
+   "can_bind": true,
+   "bindable": [
+    {
+     "id": "sec_7d1e0c94b2a6f35e88c1d0b4",
+     "name": "status-api",
+     "scheme": "bearer",
+     "protocol": "https"
+    }
+   ]
+  }
+ }
+]

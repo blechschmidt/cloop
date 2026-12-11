@@ -15,6 +15,7 @@ package statedb
 import (
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -432,4 +433,113 @@ func (d *DB) EgressRefusals(runIDs []string, limit int) ([]EgressRefusal, error)
 		out = append(out, e)
 	}
 	return out, classifyDriverErr(rows.Err())
+}
+
+// EgressActivity is one entry of a project's egress log (Task 20542), read
+// from the control plane's audit trail: a proxy-only credential the egress
+// proxy presented (egress_credential.use) or was asked for and did not
+// present (egress_credential.refuse), or a connection or request the proxy
+// refused (egress.connect or egress.request with decision deny).
+//
+// An injection row is written once per session, binding and action, so these
+// are the moments a run first used or was refused a credential, not every
+// request it made.
+type EgressActivity struct {
+	At       time.Time
+	Action   string
+	Decision string
+	Host     string
+	Port     int
+	Reason   string
+	RunID    string
+	TaskID   string
+	// BindingID and SecretID name the binding and the credential an
+	// injection row concerns; empty on a proxy refusal. The secret's id is
+	// the row's entity: the trail's payloads redact every value under a key
+	// that names a secret, its id and name included, so a reader takes the
+	// name from the secret itself.
+	BindingID string
+	SecretID  string
+	// SessionID is the proxy session the row was written for.
+	SessionID string
+	// Constraints is, on an injection row, the bound destination the request
+	// fell under.
+	Constraints string
+}
+
+// egressActivityWindow is how many of the trail's newest rows the egress log
+// is read from. The proxy writes a row for every connection and request it
+// decides, so without a bound the log's read would walk every such row ever
+// written to find a project's newest; through the type index and the row id
+// it walks at most this many of each type.
+const egressActivityWindow = 20_000
+
+// ProjectEgressActivity returns a project's newest injection rows and newest
+// proxy refusals, at most limit of each, newest first, from the trail's
+// newest egressActivityWindow rows. It reads the control plane's trail, so it
+// is called on the control plane's handle.
+func (d *DB) ProjectEgressActivity(project string, limit int) ([]EgressActivity, error) {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	const cols = `SELECT timestamp, event_type,
+			COALESCE(json_extract(payload, '$.decision'), ''),
+			COALESCE(json_extract(payload, '$.host'), ''), COALESCE(json_extract(payload, '$.port'), 0),
+			COALESCE(json_extract(payload, '$.reason'), ''), COALESCE(json_extract(payload, '$.run_id'), ''),
+			COALESCE(json_extract(payload, '$.task_id'), ''), COALESCE(json_extract(payload, '$.binding_id'), ''),
+			CASE WHEN entity_id LIKE 'sec\_%' ESCAPE '\' THEN entity_id ELSE '' END,
+			COALESCE(json_extract(payload, '$.lease_id'), ''), COALESCE(json_extract(payload, '$.constraints'), '')
+		FROM audit_events`
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var newest int64
+	if err := d.conn.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM audit_events`).Scan(&newest); err != nil {
+		return nil, fmt.Errorf("statedb: egress activity: %w", classifyDriverErr(err))
+	}
+	floor := newest - egressActivityWindow
+	queries := []struct {
+		q    string
+		args []any
+	}{
+		{cols + ` WHERE event_type IN (?, ?) AND id > ? AND json_valid(payload)
+			  AND json_extract(payload, '$.project_id') = ?
+			ORDER BY id DESC LIMIT ?`,
+			[]any{string(auditaction.ActionEgressCredentialUse), string(auditaction.ActionEgressCredentialRefuse), floor, project, limit}},
+		{cols + ` WHERE event_type IN (?, ?) AND id > ? AND json_valid(payload)
+			  AND json_extract(payload, '$.decision') = 'deny'
+			  AND json_extract(payload, '$.project_id') = ?
+			ORDER BY id DESC LIMIT ?`,
+			[]any{string(auditaction.ActionEgressConnect), string(auditaction.ActionEgressRequest), floor, project, limit}},
+	}
+	var out []EgressActivity
+	for _, qa := range queries {
+		rows, err := d.conn.Query(qa.q, qa.args...)
+		if err != nil {
+			return nil, fmt.Errorf("statedb: egress activity: %w", classifyDriverErr(err))
+		}
+		for rows.Next() {
+			var e EgressActivity
+			var ts string
+			if err := rows.Scan(&ts, &e.Action, &e.Decision, &e.Host, &e.Port, &e.Reason, &e.RunID, &e.TaskID,
+				&e.BindingID, &e.SecretID, &e.SessionID, &e.Constraints); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("statedb: scan egress activity: %w", classifyDriverErr(err))
+			}
+			if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+				e.At = t
+			}
+			out = append(out, e)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("statedb: egress activity: %w", classifyDriverErr(err))
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
+	return out, nil
 }

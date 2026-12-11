@@ -114,6 +114,8 @@ func (b *Broker) RotateRefreshToken(ctx context.Context, req RefreshTokenRotatio
 		return b.denyf(ev, ErrSealFailed, "seal %s with the issued refresh token: %v", s.Name, err)
 	}
 	updated := s.WithEnvelope(env)
+	// The value changed, and the dashboard says when (Task 20542).
+	updated.Metadata = withEgressChangedAt(s.Metadata, b.now())
 	if err := updated.Validate(); err != nil {
 		return b.denyf(ev, ErrInvalidSecret, "%v", err)
 	}

@@ -251,10 +251,21 @@ func (s *Server) recipientProjectEntries(user *oidcauth.Identity, tok *apitoken.
 }
 
 // deliverReaders sends this member's sockets and event streams of workDir what
-// render makes for each one's credential, when that is anything. Rendering
-// runs with no client lock held: it reads the role and membership tables, and
-// a broadcast must not hold every socket hostage to a database wait.
+// render makes for each one's credential, when that is anything, as
+// project_readers frames.
 func (s *Server) deliverReaders(workDir string, render func(streamCredential) json.RawMessage) {
+	s.deliverRendered(workDir,
+		func(d json.RawMessage) wsMessage { return wsMessage{Type: "project_readers", Data: d} },
+		func(d string) sseEvent { return sseEvent{Event: "project_readers", Data: d} }, render)
+}
+
+// deliverRendered sends this member's sockets and event streams of workDir
+// what render makes for each one's credential, when that is anything, framed
+// by ws and sse. Rendering runs with no client lock held: it reads the role
+// and membership tables, and a broadcast must not hold every socket hostage
+// to a database wait.
+func (s *Server) deliverRendered(workDir string, ws func(json.RawMessage) wsMessage, sse func(string) sseEvent,
+	render func(streamCredential) json.RawMessage) {
 	s.hubMu.Lock()
 	sockets := make([]*hubClient, 0, len(s.hubClients[workDir]))
 	for hc := range s.hubClients[workDir] {
@@ -282,14 +293,14 @@ func (s *Server) deliverReaders(workDir string, render func(streamCredential) js
 	s.hubMu.Lock()
 	for i, hc := range sockets {
 		if _, still := s.hubClients[workDir][hc]; still && socketData[i] != nil {
-			s.sendOrLag(hc, wsMessage{Type: "project_readers", Data: socketData[i]})
+			s.sendOrLag(hc, ws(socketData[i]))
 		}
 	}
 	s.hubMu.Unlock()
 	s.mu.Lock()
 	for i, c := range streams {
 		if _, still := s.clients[c]; still && streamData[i] != nil {
-			s.sendSSEOrLag(c, sseEvent{Event: "project_readers", Data: string(streamData[i])})
+			s.sendSSEOrLag(c, sse(string(streamData[i])))
 		}
 	}
 	s.mu.Unlock()

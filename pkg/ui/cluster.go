@@ -734,6 +734,10 @@ func (s *Server) onBusInvalidate(ev hubcluster.Event) {
 		// An entry on a readers list changed on another member (Task
 		// 20503): this member pushes both projects' lists to its dashboards.
 		s.onBusReaders(ev)
+	case invalidateEgress:
+		// A project's egress configuration changed on another member (Task
+		// 20542): this member pushes it to its dashboards of the project.
+		s.onBusEgress(ev)
 	case invalidateBilling:
 		// A customer's billing figures changed on another member, or by
 		// `cloop customer billing` (Task 20530): this member pushes them to

@@ -155,6 +155,27 @@ type secretView struct {
 	// not, for the caller's own personal secrets.
 	Shareable    bool   `json:"shareable,omitempty"`
 	ShareBlocked string `json:"share_blocked,omitempty"`
+
+	// ChangedAt is, for a proxy-only credential, when its value last changed
+	// (Task 20542): its mint, or the egress proxy sealing in a refresh token
+	// its token endpoint rotated. With Fingerprint it is all the dashboard
+	// shows of a value, which no answer ever carries.
+	ChangedAt *time.Time `json:"changed_at,omitempty"`
+	// Bindings counts a proxy-only credential's standing bindings, for the
+	// warning before a delete ends them.
+	Bindings int `json:"bindings,omitempty"`
+}
+
+// withEgressFields fills in a proxy-only credential's last change and the
+// count of its standing bindings.
+func (v secretView) withEgressFields(sec secretbroker.Secret, bindings map[string]int) secretView {
+	if sec.Kind != secretbroker.KindEgressCredential {
+		return v
+	}
+	at := secretbroker.EgressCredentialChangedAt(sec)
+	v.ChangedAt = &at
+	v.Bindings = bindings[sec.ID]
+	return v
 }
 
 // grantView is one row of GET /api/grants, covering both brokers.
@@ -577,6 +598,15 @@ func (s *Server) handleSecretsList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	shares := secretSharesByID(bs.secret, secrets, viewer)
+	// Standing bindings per proxy-only credential, from one listing.
+	bindingCount := map[string]int{}
+	if bs.secret.KeepsBindings() {
+		if bindings, berr := bs.secret.ListBindings(secretbroker.BindingFilter{StandingOnly: true}); berr == nil {
+			for _, ib := range bindings {
+				bindingCount[ib.SecretID]++
+			}
+		}
+	}
 	for _, sec := range secrets {
 		v := secretView{
 			ID:           sec.ID,
@@ -593,7 +623,7 @@ func (s *Server) handleSecretsList(w http.ResponseWriter, r *http.Request) {
 			Mine:         sec.OwnedBy(viewer.Identity),
 			SharedWithMe: sec.SharedWithIdentity(viewer.Identity),
 			SharedWith:   shares[sec.ID],
-		}
+		}.withEgressFields(sec, bindingCount)
 		if v.SharedWithMe && !v.Mine && !viewer.Admin {
 			// Its metadata is its owner's notes — a pasted token's records the
 			// owner's project it was pasted for — and not part of what a share
@@ -822,7 +852,7 @@ func (s *Server) handleSecretCreate(w http.ResponseWriter, r *http.Request) {
 		Owner:       sec.Owner,
 		Personal:    sec.Personal(),
 		Mine:        sec.OwnedBy(viewer.Identity),
-	})
+	}.withEgressFields(sec, nil))
 }
 
 // handleSecretDelete serves DELETE /api/secrets/{id}.
@@ -2093,6 +2123,9 @@ func (s *Server) broadcastSecretsUpdate(event, id string) {
 	// Every hub member's clients, not only this one's (Task 20354): the
 	// change is to a hub-wide resource another member's dashboard is showing.
 	s.broadcastToAll(wsMessage{Type: "secrets_update", Data: json.RawMessage(payload)})
+	// A credential or an egress grant changed, which any project's Egress
+	// proxy section may show (Task 20542).
+	s.egressChangedAll()
 	// A request filed, decided, withdrawn or lapsed — or withdrawn by an
 	// offboarding — is a moment the approval notifier reports (Task 20427):
 	// wake it rather than leave the channel to its poll.

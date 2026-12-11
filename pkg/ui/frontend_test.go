@@ -320,6 +320,12 @@ var projectMoveViewSource string
 //go:embed readers_push.go
 var readersPushSource string
 
+// egressPushSource is pkg/ui/egress_config_push.go (Task 20542): the
+// project_egress push to each dashboard showing a project.
+//
+//go:embed egress_config_push.go
+var egressPushSource string
+
 // billingPushSource is pkg/ui/billing_push.go (Task 20530): the billing push
 // the Billing tab redraws a customer's month on.
 //
@@ -365,6 +371,7 @@ func allUISources() string {
 		"\n" + requirementsTraceSource +
 		"\n" + knowledgePushSource +
 		"\n" + readersPushSource +
+		"\n" + egressPushSource +
 		"\n" + billingPushSource +
 		"\n" + budgetSharesSource
 }

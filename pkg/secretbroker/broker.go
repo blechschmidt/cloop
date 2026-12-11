@@ -414,6 +414,10 @@ func (b *Broker) Mint(ctx context.Context, req MintRequest) (Secret, error) {
 		}
 	}
 	meta = withEgressCredentialMetadata(meta, egressDoc)
+	if egressDoc != nil {
+		// When the value last changed is shown in its place (Task 20542).
+		meta = withEgressChangedAt(meta, b.now())
+	}
 
 	// The ID is minted before the payload is sealed because it *is* the
 	// envelope's associated data: binding the ciphertext to the row it lives

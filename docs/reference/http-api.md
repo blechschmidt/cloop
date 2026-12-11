@@ -93,7 +93,7 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-448 endpoints, by the permission each one requires:
+452 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
@@ -102,7 +102,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `config.write` | 19 |
 | `executor.manage` | 51 |
 | `executor.read` | 6 |
-| `project.read` | 69 |
+| `project.read` | 70 |
 | `project.readers` | 2 |
 | `project.share` | 3 |
 | `project.write` | 17 |
@@ -110,7 +110,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `run.stop` | 3 |
 | `sandbox.attach` | 2 |
 | `secret.grant` | 15 |
-| `secret.own` | 24 |
+| `secret.own` | 27 |
 | `secret.request` | 5 |
 | `secret.revoke` | 3 |
 | `session.admin` | 2 |
@@ -237,6 +237,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | POST | `/api/device/token` | `public` | global |
 | GET | `/api/dictate` | `project.read` | project |
 | GET | `/api/disk-usage` | `project.read` | project |
+| POST | `/api/egress/ssh-host-keys` | `secret.own` | global |
 | GET | `/api/epics` | `project.read` | project |
 | GET | `/api/event-history` | `project.read` | project |
 | GET | `/api/events` | `project.read` | stream |
@@ -365,6 +366,9 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/projects/events` | `project.read` | project-list |
 | POST | `/api/projects/new` | `project.write` | global |
 | DELETE | `/api/projects/{idx}` | `project.write` | project-index |
+| GET | `/api/projects/{idx}/egress` | `project.read` | project-index |
+| POST | `/api/projects/{idx}/egress/bindings` | `secret.own` | project-index |
+| DELETE | `/api/projects/{idx}/egress/bindings/{id}` | `secret.own` | project-index |
 | POST | `/api/projects/{idx}/executor` | `executor.manage` | project-index |
 | GET | `/api/projects/{idx}/features` | `project.read` | project-index |
 | POST | `/api/projects/{idx}/features` | `project.write` | project-index |

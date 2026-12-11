@@ -130,6 +130,12 @@ type layoutFixture struct {
 	// the dedicated node its Billing view names (Task 20530).
 	CustomerName string `json:"customerName"`
 	NodeName     string `json:"nodeName"`
+	// EgressSecret is the proxy-only credential the Overview's Egress proxy
+	// section lists as bound, EgressSpare the one its bind dialog binds, and
+	// EgressHost the destination they are presented to (Task 20542).
+	EgressSecret string `json:"egressSecret"`
+	EgressSpare  string `json:"egressSpare"`
+	EgressHost   string `json:"egressHost"`
 }
 
 // The fixture's long content. Unbroken on purpose: CSS offers a line break at
@@ -422,6 +428,8 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 	seedLayoutPool(t, ts, s)
 	seedLayoutMove(t, primary, s)
 	seedLayoutBilling(t, srv, ts, primary, s)
+	seedLayoutEgress(t, srv, ts, primary, s)
+	egressBearer, _, egressSpare := layoutEgressNames(s)
 
 	return ts, srv, layoutFixture{
 		Project: s.Project, HiddenProject: s.HiddenProject, Goal: goal, Instructions: instructions,
@@ -433,7 +441,8 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 			s.URL), TranscriptMarker: s.Device,
 		PromptMarker: s.PromptMarker, ReplayOutput: s.ReplayOutput, DraftTitle: s.DraftTitle, Source: s.Source,
 		PoolName: layoutPool, ReaderProject: s.OtherProject, CustomerName: orString(s.CustomerName, layoutCustomerName),
-		NodeName: orString(s.NodeName, layoutNodeName),
+		NodeName:     orString(s.NodeName, layoutNodeName),
+		EgressSecret: egressBearer, EgressSpare: egressSpare, EgressHost: layoutEgressHost,
 		Assistant: []map[string]string{
 			{"role": "user", "content": layoutLong("what blocks", s.TaskTitle+"?")},
 			{"role": "assistant", "content": layoutLong("Nothing — it finished; the test is at", s.URL)},

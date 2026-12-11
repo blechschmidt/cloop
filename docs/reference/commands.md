@@ -2363,6 +2363,92 @@ host through the proxy, which relays SSH to a host the project bound an SSH
 credential to; see [SSH through the relay](../guides/secrets.md#ssh-through-the-relay).
 The subcommand below covers the other enforcement point, the packet filter.
 
+### `cloop secret add --egress-only`
+
+Store a proxy-only credential on the hub: one the hub's egress proxy presents
+on a run's requests to the destinations a project binds it to, and that no
+sandbox ever receives. The flags make the credential's document for you; see
+[Credentials only the egress proxy holds](../guides/secrets.md#credentials-only-the-egress-proxy-holds)
+for each scheme's fields.
+
+```bash
+cloop secret add vendor-api --egress-only --scheme bearer --value-file token.txt
+printf '%s\n' "$PASSWORD" | cloop secret add svc --egress-only --scheme basic --username svc
+cloop secret add git-deploy --egress-only --scheme ssh_private_key --username git \
+    --key-file ~/.ssh/deploy_ed25519 --fetch-host-key git.example.com \
+    --fingerprint SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+```
+
+The scheme's secret value (the token, the password, the client secret, a
+header's value) is read from `--value-file`, from stdin, or from a prompt that
+does not echo. It is never taken as an argument, where the process table and
+the shell's history would keep it. Several `--header`, `--param` or `--cookie`
+names take their values one per line, in order. Keys and certificates come from
+the files their flags name.
+
+An SSH scheme pins the server with `--known-hosts-file`, `--host-key`, or
+`--fetch-host-key HOST[:PORT]`. The last has the hub read the keys the server
+offers and prints their fingerprints. Compare one with the fingerprint the
+server's operator publishes, then confirm at the prompt or pass it with
+`--fingerprint`, which a script must do.
+
+The command asks the hub, as the dashboard does, so the hub decides whose the
+credential is: yours by default when you are signed in, the organisation's with
+`--shared`, which takes `secret.grant`. On a hub with single sign-on it asks for
+a recent sign-in.
+
+| Flag | Description |
+|------|-------------|
+| `--egress-only` | Required: store a proxy-only credential |
+| `--scheme` | `bearer`, `basic`, `header`, `query`, `cookie`, `digest`, `oauth2_client_credentials`, `oauth2_refresh_token`, `aws_sigv4`, `mtls_client_cert`, `ssh_private_key`, `ssh_password` or `ssh_certificate` |
+| `--file` | A whole credential document (JSON) instead of the scheme flags |
+| `--value-file` | Where the scheme's secret value is read from (`-` for stdin) |
+| `--username` | The username of a `basic`, `digest` or SSH scheme |
+| `--header`, `--param`, `--cookie` | A name of the `header`, `query` or `cookie` scheme (repeat for several) |
+| `--token-url`, `--client-id`, `--scope`, `--audience`, `--client-auth`, `--client-secret-file` | The OAuth 2.0 schemes' fields |
+| `--access-key-id`, `--region`, `--service`, `--session-token-file`, `--unsigned-payload` | The `aws_sigv4` scheme's fields |
+| `--cert-file`, `--key-file`, `--passphrase-file` | Certificates and keys, from files |
+| `--server-ca-file` | PEM certificates an HTTP scheme verifies the destination against |
+| `--known-hosts-file`, `--host-key`, `--fetch-host-key`, `--fingerprint` | An SSH scheme's host pin |
+| `--personal`, `--shared` | Whose the credential is |
+| `--hub`, `--token`, `--json` | As for [`cloop project readers`](#cloop-project-readers) |
+
+### `cloop project egress`
+
+Show a project's egress proxy configuration, and bind or unbind its proxy-only
+credentials, through the hub's routes.
+
+```bash
+cloop project egress show shop
+cloop project egress bind shop vendor-api https://api.vendor.example.com/v1 --methods GET,POST
+cloop project egress bind shop git-deploy ssh://git.example.com --branch 'feature/*'
+cloop project egress unbind shop ibd_3f9c2a7d10b4e865a1b2c3d4
+```
+
+`show` says how the project's runs use the proxy (not at all, under an egress
+grant, for the bindings alone, or refused and why), where the proxy listens,
+each binding with its destinations and whether the executor's firewall lets the
+proxy reach each one, the SSH relay's hosts, the live sessions, and the newest
+credentials presented and refused. Anyone who can see the project may show it.
+A credential's name is shown only to its owner, to people who may see the
+organisation's shared secrets, and to hub administrators.
+
+`bind` takes one or more destination URLs: `https://api.example.com/v1` names
+that path and below, `https://*.api.example.com` its subdomains, and
+`ssh://git.example.com` an SSH server. Binding your own credential takes
+`secret.own` on the project, a shared one `secret.grant` on the hub as well as
+on the project, and on a hub with single sign-on a recent sign-in. `unbind` takes the binding's id from `show`;
+it is the credential owner's to do, or needs `secret.revoke` on the project.
+
+| Flag | Applies to | Description |
+|------|-----------|-------------|
+| `--methods` | `bind` | Limit the `https` destinations to these methods |
+| `--websocket` | `bind` | Present it on WebSocket upgrades too |
+| `--cleartext` | `bind` | Accept `http://` destinations, where every hop can read it |
+| `--commands`, `--agent-forwarding`, `--x11-forwarding`, `--port-forwarding` | `bind` | What the SSH relay carries for an `ssh://` destination |
+| `--branch` | `bind` | A branch pattern a git push over SSH may update (repeat for several) |
+| `--hub`, `--token`, `--json` | all | As for [`cloop project readers`](#cloop-project-readers) |
+
 ### `cloop egress firewall`
 
 Show the packet filter that an egress authorisation compiles to, or ask what it

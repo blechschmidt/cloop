@@ -499,6 +499,9 @@ func talksOnlyToAHub(cmd *cobra.Command) bool {
 	for c := cmd; c != nil; c = c.Parent() {
 		switch c {
 		case loginCmd, logoutCmd, whoamiCmd, remoteCmd, knowledgeCmd, executorMoveCmd, projectReadersCmd,
+			// Task 20542: proxy-only credentials and a project's bindings,
+			// stored and changed through the hub's routes.
+			projectEgressCmd, secretAddCmd,
 			// A sandbox's ProxyCommand talks to the egress proxy alone, once per
 			// SSH connection, and must not stop to open a database first.
 			egressConnectCmd:

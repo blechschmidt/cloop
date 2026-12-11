@@ -44,6 +44,8 @@
       identity: '',
       sharing: false,
       shareID: null,
+      // The proxy-only credential's form, once loaded (Task 20542).
+      egressForm: null,
     };
 
     function loadSecretsPanel() {
@@ -242,11 +244,16 @@
       body.innerHTML = rows.map(s =>
         '<tr>' +
           '<td><strong>' + esc(s.name || '') + '</strong>' + _secOwnerBadge(s) + '</td>' +
-          '<td><span class="sec-chip kind">' + esc(s.kind || '') + '</span></td>' +
+          '<td>' + _secKindChip(s) + '</td>' +
           '<td class="sec-fp sec-hide-sm" title="A digest of the sealed record, not of the value. Re-storing the same credential yields a different fingerprint.">' +
-            esc(s.fingerprint || '—') + '</td>' +
-          '<td>' + (s.active_grants || 0) + ' active' +
-            (s.grants > s.active_grants ? ' <span class="sec-count">/ ' + s.grants + '</span>' : '') + '</td>' +
+            esc(s.fingerprint || '—') +
+            // A proxy-only credential's value is never shown: its fingerprint
+            // and when it last changed stand in for it (Task 20542).
+            (s.changed_at ? '<br><span class="sec-count">changed ' + esc(_secFmtTime(s.changed_at)) + '</span>' : '') + '</td>' +
+          '<td>' + (s.kind === 'egress_credential'
+            ? (s.bindings || 0) + ' bound'
+            : (s.active_grants || 0) + ' active' +
+              (s.grants > s.active_grants ? ' <span class="sec-count">/ ' + s.grants + '</span>' : '')) + '</td>' +
           '<td class="audit-time sec-hide-sm">' + esc(_secFmtTime(s.created_at)) + '</td>' +
           '<td><div class="sec-actions">' +
             '<button class="btn" data-global-perm="audit.read" data-perm-hide data-sec-audit="' + esc(s.id) + '">Audit</button>' +
@@ -289,6 +296,15 @@
         btn.addEventListener('click', () => secretsAuditFor('secret', btn.getAttribute('data-sec-audit')));
       });
       _secApplyGating();
+    }
+
+    // _secKindChip names a secret's kind; a proxy-only credential's says what
+    // presents it and how (Task 20542).
+    function _secKindChip(s) {
+      if (s.kind !== 'egress_credential') return '<span class="sec-chip kind">' + esc(s.kind || '') + '</span>';
+      const scheme = (s.metadata || {})['egress_credential.scheme'] || '';
+      return '<span class="sec-chip kind" title="Presented by the hub\u2019s egress proxy; no sandbox receives it">' +
+        'egress proxy' + (scheme ? ' \u00b7 ' + esc(scheme) : '') + '</span>';
     }
 
     // _secConstraintCell renders a grant's allowlist. Every dimension present is
@@ -655,9 +671,13 @@
       const sec = secState.secrets.filter(s => s.id === id)[0];
       const name = (sec && sec.name) || id;
       const live = (sec && sec.active_grants) || 0;
+      const bound = (sec && sec.bindings) || 0;
       const warn = live
         ? '\n\n' + live + ' active grant' + (live === 1 ? '' : 's') + ' will be revoked with it. Any project relying on this credential loses it at its next lease.'
-        : '';
+        : bound
+          ? '\n\n' + bound + ' binding' + (bound === 1 ? '' : 's') + ' end with it: the egress proxy stops presenting it to ' +
+            (bound === 1 ? 'its project' : 'their projects') + '\u2019 runs at once.'
+          : '';
       if (!confirm('Delete secret "' + name + '"?' + warn)) return;
       apiMethod('DELETE', '/api/secrets/' + encodeURIComponent(id)).then(ok).then(() => {
         toast('Secret deleted', 'ok');
@@ -926,12 +946,29 @@
       host_interface: 'The host\u2019s interface inventory: one name=ifname[,target=eth1][,address=172.31.99.200/24][,gateway=\u2026][,mtu=\u2026] per line. Moving one into a sandbox takes it away from the executor for the life of the run, so never name the interface this host is reached on.'
     };
 
+    // The proxy-only credential's form (Task 20542) is a script of its own,
+    // fetched the first time someone chooses the type; the page names it
+    // nowhere, and its URL is filled in here by the hub (static.go).
+    const EGRESSCRED_SRC = '{{asset:egresscred.js}}';
+    function _secEgressForm() {
+      if (!document.querySelector('meta[name="cloop-egresscred-src"]')) {
+        const m = document.createElement('meta');
+        m.setAttribute('name', 'cloop-egresscred-src');
+        m.setAttribute('content', EGRESSCRED_SRC);
+        document.head.appendChild(m);
+      }
+      return h.panel('egresscred');
+    }
+    // What the type select calls a kind: the proxy-only credential by what it
+    // does, the rest by their names.
+    const SEC_KIND_LABELS = {egress_credential: 'Injected by egress proxy'};
+
     function openSecretModal() {
       const kind = document.getElementById('secretKind');
       if (kind) {
         const kinds = secState.kinds.length ? secState.kinds
-          : ['github_pat','github_app','kubeconfig','registry','env','egress_proxy'];
-        kind.innerHTML = kinds.map(k => '<option value="' + esc(k) + '">' + esc(k) + '</option>').join('');
+          : ['github_pat','github_app','kubeconfig','registry','env','egress_proxy','egress_credential'];
+        kind.innerHTML = kinds.map(k => '<option value="' + esc(k) + '">' + esc(SEC_KIND_LABELS[k] || k) + '</option>').join('');
       }
       ['secretName','secretPayload'].forEach(id => {
         const el = document.getElementById(id);
@@ -959,6 +996,8 @@
       // buffer, and this modal is the one place in the dashboard that holds one.
       const p = document.getElementById('secretPayload');
       if (p) p.value = '';
+      // And whatever the proxy-only credential's form holds.
+      if (secState.egressForm) secState.egressForm.clear();
       closeOverlay('secret-overlay');
     }
 
@@ -966,6 +1005,18 @@
       const kind = ((document.getElementById('secretKind') || {}).value) || '';
       const hint = document.getElementById('secretPayloadHint');
       if (hint) hint.textContent = SEC_PAYLOAD_HINTS[kind] || '';
+      // A proxy-only credential is a form per scheme, not a payload box.
+      const egress = kind === 'egress_credential';
+      const group = document.getElementById('secretPayloadGroup');
+      const box = document.getElementById('secretEgressBox');
+      if (group) group.style.display = egress ? 'none' : '';
+      if (!box) return;
+      box.style.display = egress ? '' : 'none';
+      if (!egress) return;
+      if (!secState.egressForm) box.innerHTML = '<p class="sec-hint">Loading\u2026</p>';
+      _secEgressForm().then(f => { secState.egressForm = f.show(box); }).catch(() => {
+        box.innerHTML = '<p class="sec-hint" role="alert">This form did not load. Choose the type again to retry.</p>';
+      });
     }
 
     function submitSecret() {
@@ -982,6 +1033,14 @@
         personal: !(sharedEl && sharedEl.checked)
       };
       if (!body.name)    { _secFormError(errEl, 'A name is required.'); return; }
+      if (body.kind === 'egress_credential') {
+        // The document is built from the scheme's fields, and travels once,
+        // in this request.
+        if (!secState.egressForm) { _secFormError(errEl, 'The form has not loaded yet.'); return; }
+        const r = secState.egressForm.collect();
+        if (r.error) { _secFormError(errEl, r.error); return; }
+        body.payload = JSON.stringify(r.doc);
+      }
       if (!body.payload) { _secFormError(errEl, 'A payload is required.'); return; }
       if (errEl) errEl.style.display = 'none';
       if (btn) btn.disabled = true;
@@ -989,7 +1048,7 @@
       api('/api/secrets', body).then(ok).then(() => {
         if (btn) btn.disabled = false;
         closeSecretModal();
-        toast('Secret stored', 'ok');
+        toast(body.kind === 'egress_credential' ? 'Stored. Bind it to a project from its Overview.' : 'Secret stored', 'ok');
         loadSecrets();
       }).catch(err => {
         if (btn) btn.disabled = false;
@@ -2596,12 +2655,13 @@
               <select class="form-select" id="secretKind" data-change="onSecretKindChange"></select>
             </div>
           </div>
-          <div class="form-group">
+          <div class="form-group" id="secretPayloadGroup">
             <label class="form-label" for="secretPayload">Payload</label>
             <textarea class="form-input" id="secretPayload" rows="6" spellcheck="false" autocomplete="off"
                       style="font-family:var(--mono, monospace);font-size:12px" placeholder="ghp_…"></textarea>
             <div class="sec-hint" id="secretPayloadHint" style="margin-top:6px"></div>
           </div>
+          <div id="secretEgressBox" style="display:none"></div>
           <div class="form-group" id="secretOwnershipGroup">
             <label class="form-label">Who it belongs to</label>
             <label class="sec-own-opt"><input type="radio" name="secretOwnership" id="secretOwnPersonal" value="personal" checked>

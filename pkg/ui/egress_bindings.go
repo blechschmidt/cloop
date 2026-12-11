@@ -299,16 +299,13 @@ func egressTrustUndeliverable(ex executor.Executor) (string, string) {
 // session, or why some cannot be.
 func bindingReach(ex executor.Executor, grant *egressbroker.Grant,
 	bindings []secretbroker.InjectionBinding) ([]secretbroker.Destination, []string) {
-	var viaGrant secretbroker.ProjectReach
-	if grant != nil {
-		viaGrant.Egress = []secretbroker.EgressReach{{GrantID: grant.ID, Hosts: grant.Hosts, CIDRs: grant.CIDRs,
-			Ports: grant.Ports}}
+	if ex == nil {
+		return nil, []string{"no executor resolves for the run"}
 	}
-	superset, supersetName, err := fwpolicy.Superset(ex)
+	viaGrant, direct, supersetName, err := bindingReachInputs(ex, grant)
 	if err != nil {
 		return nil, []string{"the executor's firewall superset could not be read: " + err.Error()}
 	}
-	direct := secretbroker.ProjectReach{Unfiltered: superset == nil, Firewall: superset}
 	var out []secretbroker.Destination
 	var refusals []string
 	seen := map[string]bool{}
@@ -319,7 +316,8 @@ func bindingReach(ex executor.Executor, grant *egressbroker.Grant,
 			continue
 		}
 		seen[key] = true
-		if ok, _ := viaGrant.Reaches(d); ok {
+		v := boundDestinationReach(d, viaGrant, direct)
+		if v.ok {
 			out = append(out, d)
 			continue
 		}
@@ -331,17 +329,13 @@ func bindingReach(ex executor.Executor, grant *egressbroker.Grant,
 				continue
 			}
 		}
-		if ok, why := direct.Reaches(d); !ok {
-			bound := supersetName
-			if bound == "" {
-				bound = "its configuration"
-			}
-			refusals = append(refusals, fmt.Sprintf("binding %s names %s, which is outside executor %s's "+
-				"firewall superset (%s) and no egress grant of the project names: %s", bd.binding, d, ex.ID(),
-				bound, why))
-			continue
+		bound := supersetName
+		if bound == "" {
+			bound = "its configuration"
 		}
-		out = append(out, d)
+		refusals = append(refusals, fmt.Sprintf("binding %s names %s, which is outside executor %s's "+
+			"firewall superset (%s) and no egress grant of the project names: %s", bd.binding, d, ex.ID(),
+			bound, v.why))
 	}
 	return out, refusals
 }

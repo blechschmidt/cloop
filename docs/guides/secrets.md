@@ -1175,6 +1175,53 @@ identity provider suspends them until they are reactivated. The trail records
 each step as [`egress_credential.*`](../reference/audit-events.md#egress_credential)
 rows.
 
+### Storing and binding them
+
+In the dashboard, open **Secrets**, press **+ Secret** and choose **Injected by
+egress proxy** as the kind. The form asks for the fields of the scheme you pick.
+For an SSH scheme, **Fetch keys** has the hub connect to the server the way its
+egress proxy will and shows the fingerprint of each key the server offers. Only
+the keys you tick, after comparing them with the fingerprints the server's
+operator publishes, are used. The hub does not fetch from a loopback,
+link-local or metadata address, and fetches from a private address only for a
+hub administrator. Each fetch is an
+[`egress_credential.host_keys`](../reference/audit-events.md#egress_credential)
+row. The values go to the hub once, when you store the secret, and the form
+forgets them. The list shows the secret's fingerprint and when its value last
+changed, never the value. The value changes when the egress proxy stores a
+refresh token that its token endpoint rotated.
+
+A project's **Overview** has an **Egress proxy** section. It says how the
+project's runs use the proxy: not at all, under an egress grant, for the
+bindings alone, or refused, with the reason. It shows where the proxy listens,
+the hosts each run's CA is limited to, each binding with its destinations and
+whether the executor's firewall lets the proxy reach each one, the SSH relay's
+hosts, the live sessions with their CA fingerprints, and the newest credentials
+presented and refused. **Bind a credential** binds one of the credentials you
+may bind. Everyone who can read the project sees the section and it updates as
+things change. The name of a credential is shown only to its owner, to people
+who may see the organisation's shared secrets, and to hub administrators.
+
+From a terminal, [`cloop secret add --egress-only`](../reference/commands.md#cloop-secret-add---egress-only)
+stores one, reading its secret value from a file, stdin or a prompt that does
+not echo, and [`cloop project egress`](../reference/commands.md#cloop-project-egress)
+shows, binds and unbinds:
+
+```bash
+cloop secret add vendor-api --egress-only --scheme bearer --value-file token.txt
+cloop project egress bind shop vendor-api https://api.vendor.example.com/v1 --methods GET,POST
+cloop project egress show shop
+```
+
+Both go through the hub, like the dashboard. Binding your own credential takes
+`secret.own` on the project. Binding a shared one takes `secret.grant` on the
+hub as well as on the project, as granting one does: a role on one project does
+not hand the organisation's credentials to it. Ending a binding is its owner's,
+or needs `secret.revoke` on the project. On a hub with
+single sign-on, storing and binding ask for a recent sign-in; ending a binding
+does not. A run already going keeps the destinations it started with; runs
+started after a bind present the credential.
+
 ### How the proxy presents a credential
 
 The proxy presents every HTTP scheme. `basic`, `bearer`, `header`, `query`

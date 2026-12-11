@@ -156,6 +156,7 @@ func (s *Server) onTeamsChange(c hubteam.Change) {
 	// Readers section may name to whom, and offer to add, may have too
 	// (Task 20503).
 	s.readersRefreshAll()
+	s.egressRefreshAll()
 }
 
 // announceTeamsChange tells the other hub members the teams changed.

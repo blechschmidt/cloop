@@ -142,6 +142,8 @@ func (r *egressRegistry) add(egr *runEgress) {
 	r.mu.Lock()
 	r.all[egr] = ""
 	r.mu.Unlock()
+	// The project's Egress proxy section lists its live sessions (Task 20542).
+	notifyEgressProject(egr.workDir)
 }
 
 func (r *egressRegistry) bind(egr *runEgress, handleID string) {
@@ -154,8 +156,12 @@ func (r *egressRegistry) bind(egr *runEgress, handleID string) {
 
 func (r *egressRegistry) remove(egr *runEgress) {
 	r.mu.Lock()
+	_, had := r.all[egr]
 	delete(r.all, egr)
 	r.mu.Unlock()
+	if had {
+		notifyEgressProject(egr.workDir)
+	}
 }
 
 // byHandle returns the session the workload with handleID holds, or nil.
@@ -482,7 +488,14 @@ func matchingEgressGrant(svc *egressProxyService, req secretbroker.Requester, na
 	if err != nil {
 		return egressMatch{}, err
 	}
-	now := time.Now()
+	return pickEgressGrant(grants, req, named, time.Now()), nil
+}
+
+// pickEgressGrant is matchingEgressGrant's choice among grants: the named
+// one, or the first active one aimed at req, with the first inactive one
+// aimed at it for a refusal to name. The project's Egress proxy section
+// (Task 20542) asks it too, so it shows the grant dispatch would use.
+func pickEgressGrant(grants []egressbroker.Grant, req secretbroker.Requester, named string, now time.Time) egressMatch {
 	var m egressMatch
 	for i := range grants {
 		g := grants[i]
@@ -494,13 +507,13 @@ func matchingEgressGrant(svc *egressProxyService, req secretbroker.Requester, na
 		}
 		if g.Active(now) {
 			m.active = &g
-			return m, nil
+			return m
 		}
 		if m.inactive == nil {
 			m.inactive = &g
 		}
 	}
-	return m, nil
+	return m
 }
 
 // readEgressGrants lists the egress grants in the control plane at dir, for a
@@ -520,6 +533,11 @@ func readEgressGrants(dir string) ([]egressbroker.Grant, error) {
 		return nil, err
 	}
 	defer db.Close()
+	return readEgressGrantsFrom(db)
+}
+
+// readEgressGrantsFrom lists the egress grants on an open control-plane handle.
+func readEgressGrantsFrom(db *statedb.DB) ([]egressbroker.Grant, error) {
 	store, err := secretstore.NewEgressStore(db)
 	if err != nil {
 		return nil, err

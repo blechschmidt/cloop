@@ -212,3 +212,49 @@ func TestSigV4UnsignedPayloadAndSessionTokenAreValidated(t *testing.T) {
 		t.Error("unsigned_payload as a string was accepted")
 	}
 }
+
+// TestEgressCredentialChangedAt (Task 20542): the dashboard shows when a
+// proxy-only credential's value last changed in its place — stamped at mint
+// and when the egress proxy seals in a rotated refresh token, never taken
+// from the caller's metadata, and the creation time for a credential minted
+// before the stamp existed.
+func TestEgressCredentialChangedAt(t *testing.T) {
+	b, store, _, clock := newTestBroker(t)
+	first, issued := secretMarker(t, "rt1"), secretMarker(t, "rt2")
+	s, err := b.Mint(t.Context(), MintRequest{Name: "idp", Kind: KindEgressCredential,
+		Payload: refreshDoc(t, first), Actor: "test",
+		Metadata: map[string]string{MetaEgressChangedAt: "2000-01-01T00:00:00Z"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := EgressCredentialChangedAt(s); !got.Equal(s.CreatedAt.UTC()) {
+		t.Errorf("at mint: changed %v, created %v — the caller's stamp was taken", got, s.CreatedAt)
+	}
+	ib := bindTo(t, b, "idp", "/srv/app", mustDest(t, "https://api.example.com/v1"))
+	clock.advance(90 * time.Minute)
+	if err := b.RotateRefreshToken(t.Context(), RefreshTokenRotation{SecretID: s.ID, BindingID: ib.ID,
+		ProjectID: "/srv/app", RunID: "run-1", SessionID: "sess_1", Replaces: first, Issued: issued}); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	cur, err := store.GetSecret(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := EgressCredentialChangedAt(cur); !got.Equal(clock.Now().UTC().Truncate(time.Second)) {
+		t.Errorf("after the rotation: changed %v, want %v", got, clock.Now())
+	}
+	// Bookkeeping cannot move it.
+	if _, err := b.UpdateSecretMetadata(s.ID, func(m map[string]string) { m[MetaEgressChangedAt] = "2001-01-01T00:00:00Z" }); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ = store.GetSecret(s.ID)
+	if got := EgressCredentialChangedAt(cur); got.Year() == 2001 {
+		t.Errorf("metadata bookkeeping moved the stamp to %v", got)
+	}
+	// A credential with no stamp reads as changed when it was created.
+	legacy := cur
+	legacy.Metadata = map[string]string{MetaEgressScheme: "bearer"}
+	if got := EgressCredentialChangedAt(legacy); !got.Equal(legacy.CreatedAt.UTC()) {
+		t.Errorf("an unstamped credential: %v", got)
+	}
+}

@@ -2179,6 +2179,9 @@ func (s *Server) broadcastExecutorUpdate(event, executorID string) {
 	// And what this member's Hub health report finds of its executors
 	// (Task 20446). The others hear it through the bus (onBusWS).
 	s.hubHealthEvent()
+	// An executor's firewall, binding or state moves the projects' egress
+	// firewall check (Task 20542).
+	s.egressRefreshAll()
 }
 
 // broadcastExecutorUpdateLocal is broadcastExecutorUpdate for this hub
@@ -2193,6 +2196,7 @@ func (s *Server) broadcastExecutorUpdateLocal(event, executorID string) {
 	}
 	s.deliverToAll(wsMessage{Type: "executor_update", Data: json.RawMessage(payload)})
 	s.hubHealthEvent()
+	s.egressRefreshAll()
 }
 
 // makeExecutorStatusBroadcaster wraps a status mirror so a device going
