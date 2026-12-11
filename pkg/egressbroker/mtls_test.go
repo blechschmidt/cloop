@@ -15,12 +15,18 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -237,5 +243,23 @@ func TestADestinationRefusingTheClientCertificateIsAClearFailure(t *testing.T) {
 	}
 	if n := len(o.requests()); n != 0 {
 		t.Errorf("the destination served %d request(s)", n)
+	}
+}
+
+// TestConnDroppedKnowsAnEndedConnection: the failures a TLS 1.3 destination's
+// lost refusal of a client certificate shows up as, and not a timeout.
+func TestConnDroppedKnowsAnEndedConnection(t *testing.T) {
+	for _, err := range []error{
+		&net.OpError{Op: "write", Err: os.NewSyscallError("write", syscall.EPIPE)},
+		&net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)},
+		fmt.Errorf("round trip: %w", io.ErrUnexpectedEOF),
+		errors.New("http2: client conn could not be established"),
+	} {
+		if !connDropped(err) {
+			t.Errorf("connDropped(%v) = false", err)
+		}
+	}
+	if connDropped(context.DeadlineExceeded) || connDropped(errors.New("x509: certificate signed by unknown authority")) {
+		t.Error("a timeout or a verification failure reads as an ended connection")
 	}
 }

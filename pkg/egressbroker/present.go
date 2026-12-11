@@ -24,14 +24,17 @@ package egressbroker
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 )
@@ -58,6 +61,10 @@ type exchange struct {
 	// rejected is the destination rejecting the credential presented. Its
 	// answer is relayed, and the failure recorded once it has been.
 	rejected error
+	// tls13 records that the request's own connection was made with a TLS
+	// 1.3 handshake, after which a destination refuses a client certificate
+	// (see clientCertDropped).
+	tls13 atomic.Bool
 
 	scrubMu   sync.Mutex
 	scrubBase *scrubber
@@ -114,6 +121,13 @@ func (x *exchange) send(ctx context.Context) (*http.Response, error) {
 		// workload's as it is, its own Authorization included.
 		x.out.Trailer = nil
 		x.p.recordPresented(x.sess, x.inj)
+		x.out = x.out.WithContext(httptrace.WithClientTrace(x.out.Context(), &httptrace.ClientTrace{
+			TLSHandshakeDone: func(cs tls.ConnectionState, err error) {
+				if err == nil && cs.Version == tls.VersionTLS13 {
+					x.tls13.Store(true)
+				}
+			},
+		}))
 		return x.rt.RoundTrip(x.out)
 	case secretbroker.AuthDigest:
 		return x.digest(ctx)

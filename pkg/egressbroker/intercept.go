@@ -49,6 +49,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/hubca"
@@ -265,6 +266,9 @@ type interceptedConn struct {
 	requests atomic.Int64
 	// refusal is why the TLS handshake was refused, when it was.
 	refusal atomic.Pointer[error]
+	// certAsked records that the destination asked for the client
+	// certificate the proxy presents (clientCertDropped).
+	certAsked atomic.Bool
 
 	mu sync.Mutex
 	// transports are keyed by the roots they verify the destination against:
@@ -509,7 +513,7 @@ func (ic *interceptedConn) forward(ctx context.Context, w http.ResponseWriter, r
 		if ctx.Err() != nil {
 			return
 		}
-		ic.refuseWith(w, ic.sendErr(inj, err), x.scrubber())
+		ic.refuseWith(w, ic.sendErr(inj, err, x), x.scrubber())
 		return
 	}
 	defer resp.Body.Close()
@@ -530,11 +534,44 @@ func (ic *interceptedConn) forward(ctx context.Context, w http.ResponseWriter, r
 
 // sendErr classifies a failure to send a request on: the destination refusing
 // the client certificate the proxy presented, or upstreamErr's account.
-func (ic *interceptedConn) sendErr(inj *secretbroker.Injection, err error) error {
+func (ic *interceptedConn) sendErr(inj *secretbroker.Injection, err error, x *exchange) error {
 	if rerr, ok := clientCertRejected(inj, ic.authority(), err); ok {
 		return rerr
 	}
+	if rerr, ok := ic.clientCertDropped(inj, x, err); ok {
+		return rerr
+	}
 	return ic.upstreamErr(err)
+}
+
+// clientCertDropped recognises the other way a TLS 1.3 destination refuses a
+// client certificate. It checks the certificate once the client has finished
+// the handshake, and its alert can be lost to the connection's end: the
+// request's write meets a closed connection, or no HTTP/2 connection can be
+// set up on it. It counts only when the destination asked for the certificate
+// and the request's own connection was made with a TLS 1.3 handshake that
+// succeeded, so a connection that was already in use and failed later is
+// reported as what it is.
+func (ic *interceptedConn) clientCertDropped(inj *secretbroker.Injection, x *exchange, err error) (error, bool) {
+	if inj == nil || inj.Credential.MTLSClientCert == nil || x == nil || !x.tls13.Load() || !ic.certAsked.Load() {
+		return nil, false
+	}
+	if !connDropped(err) {
+		return nil, false
+	}
+	return fmt.Errorf("%w: %s refused the client certificate bound under %s: it ended the connection after the "+
+		"TLS 1.3 handshake, before answering", ErrCredentialRejected, ic.authority(), inj.BindingID), true
+}
+
+// connDropped reports whether err is a connection the far end ended.
+func connDropped(err error) bool {
+	if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "http2: client conn could not be established") ||
+		strings.Contains(msg, "broken pipe") || strings.Contains(msg, "connection reset by peer")
 }
 
 // clientCertRejected recognises the destination answering the client
@@ -618,7 +655,10 @@ func (ic *interceptedConn) tlsConfigFor(roots *x509.CertPool, cert *tls.Certific
 	if cert != nil {
 		// Offered whatever CAs the destination names: it was bound to this
 		// destination, and the destination decides whether it is enough.
-		cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cert, nil }
+		cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			ic.certAsked.Store(true)
+			return cert, nil
+		}
 	}
 	return cfg
 }
@@ -819,7 +859,7 @@ func (ic *interceptedConn) webSocket(ctx context.Context, w http.ResponseWriter,
 	resp, err := x.send(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			ic.refuseWith(w, ic.sendErr(inj, err), x.scrubber())
+			ic.refuseWith(w, ic.sendErr(inj, err, x), x.scrubber())
 		}
 		return
 	}

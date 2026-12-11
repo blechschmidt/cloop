@@ -2054,6 +2054,16 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **A destination that refuses a client certificate after a TLS 1.3 handshake
+  is reported as refusing it.** With TLS 1.3 a server checks the client
+  certificate after the client has finished the handshake, and its alert was
+  sometimes lost when it closed the connection: the proxy then answered 502
+  `dial_failed` instead of `credential_rejected`, about one time in fifteen in
+  the test that covers it. The proxy now also counts as a refusal a request
+  whose own connection was made with a TLS 1.3 handshake in which the
+  destination asked for the certificate, when that connection ends before any
+  answer (Task 20540).
+
 - **The Chat tab answers questions about its project.** Every message sent to
   the Chat went to `cloop do`, which can only turn text into a cloop command.
   A question came back as the dispatcher's own transcript around the output of
