@@ -48,6 +48,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -282,6 +283,12 @@ type AWSSigV4Auth struct {
 	SessionToken    string `json:"session_token,omitempty"`
 	Region          string `json:"region"`
 	Service         string `json:"service"`
+	// UnsignedPayload signs requests with the payload hash UNSIGNED-PAYLOAD
+	// instead of the body's SHA-256 (Task 20539): the proxy streams the body
+	// instead of holding it to hash it, which is what lets a run upload an
+	// object larger than the proxy holds. Amazon S3 accepts it; most other
+	// services refuse such a request, so leave it unset for them.
+	UnsignedPayload bool `json:"unsigned_payload,omitempty"`
 }
 
 // MTLSClientCert is the mtls_client_cert scheme's object.
@@ -385,7 +392,15 @@ func (c EgressCredential) Summary() string {
 	case c.Cookie != nil:
 		return "cookie " + names(c.Cookie.Cookies)
 	case c.AWSSigV4 != nil:
-		return "aws_sigv4 " + c.AWSSigV4.Service + " in " + c.AWSSigV4.Region
+		s := "aws_sigv4 " + c.AWSSigV4.Service + " in " + c.AWSSigV4.Region
+		if c.AWSSigV4.UnsignedPayload {
+			s += " (unsigned payload)"
+		}
+		return s
+	case c.MTLSClientCert != nil:
+		if end, ok := c.NotAfter(); ok {
+			return "mtls_client_cert (certificate valid until " + end.UTC().Format(time.RFC3339) + ")"
+		}
 	}
 	if pin, ok := c.Pin(); ok {
 		if strings.TrimSpace(pin.HostKey) != "" {
@@ -458,6 +473,73 @@ func (c EgressCredential) SecretValues() []string {
 		add(c.SSHCertificate.PrivateKey, c.SSHCertificate.Passphrase)
 	}
 	return out
+}
+
+// CertificateExpiryWarning is how long before a stored certificate expires the
+// hub starts saying so (Task 20539): on the mint's row and in the CLI's answer,
+// in `cloop hub doctor` and the dashboard's hub health, and on the row the
+// proxy writes when it first presents the credential to a session. A
+// certificate past its end is refused outright, at mint and when presented.
+const CertificateExpiryWarning = 30 * 24 * time.Hour
+
+// NotAfter is when the certificate a credential carries stops being valid —
+// a client certificate's leaf, or an SSH user certificate that has an end —
+// and false for a credential that carries none.
+func (c EgressCredential) NotAfter() (time.Time, bool) {
+	switch {
+	case c.MTLSClientCert != nil:
+		block, _ := pem.Decode([]byte(c.MTLSClientCert.Certificate))
+		if block == nil || block.Type != "CERTIFICATE" {
+			return time.Time{}, false
+		}
+		leaf, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return time.Time{}, false
+		}
+		return leaf.NotAfter.UTC(), true
+	case c.SSHCertificate != nil:
+		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(c.SSHCertificate.Certificate))
+		if err != nil {
+			return time.Time{}, false
+		}
+		cert, ok := pub.(*ssh.Certificate)
+		if !ok || cert.ValidBefore == ssh.CertTimeInfinity || cert.ValidBefore > math.MaxInt64 {
+			return time.Time{}, false
+		}
+		return time.Unix(int64(cert.ValidBefore), 0).UTC(), true
+	}
+	return time.Time{}, false
+}
+
+// CertificateExpiryNote says when a credential's certificate ends, for a row
+// or a warning: that it has expired, that it expires within
+// CertificateExpiryWarning of now, or "" when its end is further off.
+func CertificateExpiryNote(end, now time.Time) string {
+	if end.IsZero() {
+		return ""
+	}
+	left := end.Sub(now)
+	switch {
+	case left <= 0:
+		return "its certificate expired at " + end.UTC().Format(time.RFC3339)
+	case left < CertificateExpiryWarning:
+		return "its certificate expires at " + end.UTC().Format(time.RFC3339) + ", in " + roughDuration(left) +
+			"; mint a renewed one and bind it before then"
+	}
+	return ""
+}
+
+// roughDuration renders d in whole days, hours or minutes.
+func roughDuration(d time.Duration) string {
+	switch {
+	case d >= 48*time.Hour:
+		return fmt.Sprintf("%d days", int(d/(24*time.Hour)))
+	case d >= 2*time.Hour:
+		return fmt.Sprintf("%d hours", int(d/time.Hour))
+	case d >= 2*time.Minute:
+		return fmt.Sprintf("%d minutes", int(d/time.Minute))
+	}
+	return "less than two minutes"
 }
 
 // ParseEgressCredential decodes and validates an egress_credential payload at
@@ -841,6 +923,13 @@ func (a *AWSSigV4Auth) validate() error {
 	}
 	if err := checkVisible("aws_sigv4.session_token", a.SessionToken, 0, 8<<10); err != nil {
 		return err
+	}
+	// The session token goes into every signed request as it is stored
+	// (X-Amz-Security-Token), so it must be long enough to scrub.
+	if a.SessionToken != "" {
+		if err := checkPresentable("aws_sigv4.session_token", a.SessionToken); err != nil {
+			return err
+		}
 	}
 	if !lowerSlug(a.Region, 32) {
 		return egressCredErr("aws_sigv4.region must be a region name such as us-east-1 (lower-case letters, digits and dashes)")
@@ -1252,7 +1341,12 @@ const (
 	// MetaEgressTokenEndpoint is, for an OAuth 2.0 scheme, the host and port
 	// of its token endpoint, which the project's runs must reach.
 	MetaEgressTokenEndpoint = "egress_credential.token_endpoint"
-	metaEgressPrefix        = "egress_credential."
+	// MetaEgressNotAfter is, for a credential that carries a certificate (a
+	// client certificate, an SSH user certificate with an end), when it stops
+	// being valid, RFC 3339 in UTC (Task 20539): what hub doctor warns about
+	// without opening the payload.
+	MetaEgressNotAfter = "egress_credential.not_after"
+	metaEgressPrefix   = "egress_credential."
 )
 
 // withEgressCredentialMetadata returns meta with every egress_credential key
@@ -1279,6 +1373,9 @@ func withEgressCredentialMetadata(meta map[string]string, doc *EgressCredential)
 		return out
 	}
 	out[MetaEgressScheme] = string(doc.Scheme)
+	if end, ok := doc.NotAfter(); ok {
+		out[MetaEgressNotAfter] = end.UTC().Format(time.RFC3339)
+	}
 	if ep, ok := doc.TokenEndpoint(); ok {
 		if n, err := ep.Normalize(); err == nil {
 			out[MetaEgressTokenEndpoint] = n.String()
@@ -1311,6 +1408,25 @@ func EgressCredentialScheme(s Secret) (AuthScheme, error) {
 		return "", fmt.Errorf("%w: %s records no scheme it was minted with; mint it again", ErrMalformedPayload, s.Name)
 	}
 	return scheme, nil
+}
+
+// EgressCredentialNotAfter returns when the certificate an egress_credential
+// secret carries stops being valid, read from its metadata without opening it,
+// and false for one that carries none or was minted before Task 20539
+// recorded it.
+func EgressCredentialNotAfter(s Secret) (time.Time, bool) {
+	if s.Kind != KindEgressCredential {
+		return time.Time{}, false
+	}
+	raw := strings.TrimSpace(s.Metadata[MetaEgressNotAfter])
+	if raw == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.UTC(), true
 }
 
 // tokenEndpointOf reads an OAuth 2.0 credential's token endpoint from its

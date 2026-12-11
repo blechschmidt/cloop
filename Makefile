@@ -182,7 +182,8 @@ FUZZ_TARGETS := \
 	./pkg/gitproxy/:FuzzPackScan \
 	./pkg/requirements/:FuzzParseSpecFile \
 	./pkg/requirements/:FuzzSpecFileRoundTrip \
-	./pkg/requirements/:FuzzParseDraftAnswer
+	./pkg/requirements/:FuzzParseDraftAnswer \
+	./pkg/egressbroker/:FuzzParseAuthChallenges
 
 ## Through scripts/fuzz-ci.sh rather than a `go test -fuzz` per line, because
 ## two of its distinctions matter locally as much as in CI: Go intermittently

@@ -104,6 +104,13 @@ func TestInjectionReasonCoversEverySentinel(t *testing.T) {
 		ErrUpstreamUnverified: {hubmetrics.InjectionUpstreamTLS, "upstream_unverified"},
 		ErrUnscrubbable:       {hubmetrics.InjectionUnscrubbable, "unscrubbable"},
 		ErrConnectionLimit:    {hubmetrics.InjectionConnectionLimit, "connection_limit"},
+		// Task 20539: the schemes worked out per request.
+		ErrBodyTooLarge:       {hubmetrics.InjectionBodyTooLarge, "body_too_large"},
+		ErrProxyBusy:          {hubmetrics.InjectionBusy, "proxy_busy"},
+		ErrTokenEndpoint:      {hubmetrics.InjectionTokenEndpoint, "token_endpoint"},
+		ErrChallenge:          {hubmetrics.InjectionChallenge, "challenge_unanswerable"},
+		ErrSigningRefused:     {hubmetrics.InjectionSigning, "signing_refused"},
+		ErrCredentialRejected: {hubmetrics.InjectionCredentialRejected, "credential_rejected"},
 	}
 	seen := map[string]bool{}
 	for err, want := range cases {

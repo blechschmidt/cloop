@@ -111,8 +111,29 @@ func injectionReason(err error) string {
 		return hubmetrics.InjectionUnscrubbable
 	case errors.Is(err, ErrConnectionLimit):
 		return hubmetrics.InjectionConnectionLimit
+	case errors.Is(err, ErrBodyTooLarge):
+		return hubmetrics.InjectionBodyTooLarge
+	case errors.Is(err, ErrProxyBusy):
+		return hubmetrics.InjectionBusy
+	case errors.Is(err, ErrTokenEndpoint):
+		return hubmetrics.InjectionTokenEndpoint
+	case errors.Is(err, ErrChallenge):
+		return hubmetrics.InjectionChallenge
+	case errors.Is(err, ErrSigningRefused):
+		return hubmetrics.InjectionSigning
+	case errors.Is(err, ErrCredentialRejected):
+		return hubmetrics.InjectionCredentialRejected
 	}
 	return ""
+}
+
+// countTokenFetch records one request to an OAuth 2.0 token endpoint.
+func countTokenFetch(err error) {
+	if err == nil {
+		hubmetrics.EgressTokenFetches.Inc(hubmetrics.ResultSuccess)
+		return
+	}
+	hubmetrics.EgressTokenFetches.Inc(hubmetrics.ResultFailure)
 }
 
 // countInjectionRefusal records a refusal on a credential's destination.

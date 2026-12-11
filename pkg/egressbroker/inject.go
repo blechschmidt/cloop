@@ -56,11 +56,16 @@ func WithInjector(inj Injector) Option {
 }
 
 // PresentedSchemes are the schemes the proxy presents: the static ones, whose
-// credential is a header, a query parameter or a cookie written as stored. A
-// binding of any other scheme is refused before its payload is opened.
+// credential is a header, a query parameter or a cookie written as stored
+// (Task 20538), and those it works out per request — a Digest answer, an OAuth
+// 2.0 access token, an AWS SigV4 signature — or presents in its own TLS
+// handshake, a client certificate (Task 20539; present.go). A binding of any
+// other scheme, an SSH one, is refused before its payload is opened.
 var PresentedSchemes = []secretbroker.AuthScheme{
 	secretbroker.AuthBasic, secretbroker.AuthBearer, secretbroker.AuthHeader,
-	secretbroker.AuthQuery, secretbroker.AuthCookie,
+	secretbroker.AuthQuery, secretbroker.AuthCookie, secretbroker.AuthDigest,
+	secretbroker.AuthOAuth2ClientCredentials, secretbroker.AuthOAuth2RefreshToken,
+	secretbroker.AuthAWSSigV4, secretbroker.AuthMTLSClientCert,
 }
 
 // Presented is a credential the proxy presented on a session's behalf, for
@@ -83,11 +88,19 @@ type Presented struct {
 // strippedHeaders are removed from every request a credential is presented on.
 var strippedHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie"}
 
-// presentCredential strips what h and u carry under the credential's names and
-// adds the credential. It reports false for a scheme the proxy does not
-// present, having changed nothing.
+// staticSchemes are the schemes presentCredential writes: a credential that is
+// a header, a query parameter or a cookie written as stored.
+var staticSchemes = []secretbroker.AuthScheme{
+	secretbroker.AuthBasic, secretbroker.AuthBearer, secretbroker.AuthHeader,
+	secretbroker.AuthQuery, secretbroker.AuthCookie,
+}
+
+// presentCredential strips what h and u carry under a static credential's
+// names and adds the credential. It reports false for any other scheme —
+// one worked out per request (present.go), or one the proxy does not
+// present — having changed nothing.
 func presentCredential(h http.Header, u *url.URL, c secretbroker.EgressCredential) bool {
-	if !presentable(c.Scheme) {
+	if !staticScheme(c.Scheme) {
 		return false
 	}
 	names := append([]string(nil), strippedHeaders...)
@@ -135,8 +148,8 @@ func presentCredential(h http.Header, u *url.URL, c secretbroker.EgressCredentia
 	return true
 }
 
-func presentable(s secretbroker.AuthScheme) bool {
-	for _, p := range PresentedSchemes {
+func staticScheme(s secretbroker.AuthScheme) bool {
+	for _, p := range staticSchemes {
 		if p == s {
 			return true
 		}

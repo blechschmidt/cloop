@@ -58,6 +58,13 @@ const (
 	// run's behalf. Named in ProxyCredential, and by admits and String, and
 	// nowhere else.
 	useProxy
+
+	// useRefreshRotation is the egress proxy's token endpoint issuing a new
+	// refresh token in place of the one an oauth2_refresh_token credential
+	// holds (Task 20539): the payload is opened to check it still holds the
+	// one the endpoint was asked with, and sealed again with the new one.
+	// Named in RotateRefreshToken, and by admits and String, and nowhere else.
+	useRefreshRotation
 )
 
 // String completes "opened for …" in a refusal.
@@ -83,6 +90,8 @@ func (u payloadUse) String() string {
 		return "a guard presenting a lease's credential upstream"
 	case useProxy:
 		return "the egress proxy"
+	case useRefreshRotation:
+		return "keeping the refresh token the egress proxy uses current"
 	}
 	return "nothing anybody declared"
 }
@@ -90,12 +99,12 @@ func (u payloadUse) String() string {
 // admits reports whether a secret of kind k may be opened for u.
 func (u payloadUse) admits(k Kind) error {
 	switch {
-	case u == 0 || u > useProxy:
+	case u == 0 || u > useRefreshRotation:
 		return fmt.Errorf("%w: a payload is opened for a declared use, and this is none", ErrInvalidKind)
-	case k.ProxyOnly() && u != useProxy:
+	case k.ProxyOnly() && u != useProxy && u != useRefreshRotation:
 		return fmt.Errorf("%w: %s secrets are presented by the hub's egress proxy on a run's behalf, never opened for %s",
 			ErrProxyOnly, k, u)
-	case u == useProxy && !k.ProxyOnly():
+	case (u == useProxy || u == useRefreshRotation) && !k.ProxyOnly():
 		return fmt.Errorf("%w: the egress proxy presents only %s secrets, and this is a %s secret",
 			ErrInvalidKind, KindEgressCredential, k)
 	}

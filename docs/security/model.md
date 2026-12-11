@@ -472,6 +472,48 @@ reaches, gives it to the run; so does one that trades it for a token of its
 own in an answer body. The binding is the decision to trust the destination
 with it.
 
+**Digest, OAuth 2.0, SigV4 and client certificates are worked out on the hub.**
+For these schemes the proxy computes what goes into the request, so the run
+never sees the password, client secret, refresh token or AWS secret key. The
+values computed for a request (a Digest response, a SigV4 signature) are
+masked in the answer like the stored ones, and `Authentication-Info` is never
+relayed, as a header or as a trailer, because the hashes in it are where an
+offline attack on a Digest password would start
+(`TestDigestAnswersEveryAlgorithmAndCountsNonces`,
+`TestDigestAuthenticationInfoNeverReachesTheRunAsATrailer`). An
+OAuth 2.0 token endpoint is contacted the way a CONNECT from the run would be:
+only within the run's egress grant, past the address guard, over verified TLS,
+without following redirects, and only at the endpoint recorded when the secret
+was minted, which is the one the binding was checked against
+(`TestOAuthTokenEndpointOutsideTheGrantIsRefused`,
+`TestProxyCredentialHoldsTheTokenEndpointToTheOneTheBindingWasCheckedAgainst`).
+The endpoint's answer is read by the proxy and dropped; the access token joins
+the session's scrubber and the run's output redaction
+(`TestOAuthClientCredentialsAreObtainedOnceCachedAndNeverReachTheRun`), and a
+failure reaches the run as the OAuth error code with the provider's
+description scrubbed and clipped
+(`TestOAuthEndpointRefusalIsAClearAnswerThatLeaksNothing`). A refresh token the
+provider rotates is sealed into the secret through one accessor,
+`(*Broker).RotateRefreshToken`, which opens the payload for nothing else and
+returns none of it (`TestRotateRefreshTokenSealsTheIssuedTokenInPlace`;
+`tests/arch/proxyonly_test.go` holds the accessor to that). One hub member
+fetches once per credential at a time, so two projects bound to one
+credential never send its refresh token twice at once
+(`TestOneRefreshTokenIsNeverSentTwiceAtOnce`), and it never asks again with a
+refresh token it replaced
+(`TestARefreshTokenThisProcessReplacedIsNeverAskedWithAgain`). A client
+certificate is presented only on upstream connections that carry requests
+the secret broker matched to its binding, and deleting the secret takes it off
+the next request on an open connection
+(`TestRevokedClientCertificateMidSessionIsNoLongerPresented`). The workload's
+own AWS signature and presigned parameters are removed before the proxy signs,
+and the tests check every signature against AWS's SDK signer
+(`TestSigV4SignaturesVerifyWithTheAWSSigner`). What this does not cover: an
+access token obtained before its binding was revoked stays valid at the
+provider until it expires, since the proxy stops presenting it but does not
+revoke it; and two hub members refreshing a rotating refresh token at the same
+moment can trip the provider's reuse detection.
+
 **The IP-layer filter enforces layer 3.** `pkg/netfilter` compiles the same
 authorisation into an ordered, first-match-wins rule list that ends in an
 implicit drop. It renders that policy as an nftables ruleset on the sandbox

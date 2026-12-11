@@ -131,6 +131,12 @@ type Session struct {
 	presented presentation
 	// intercepting counts the session's terminated connections.
 	intercepting atomic.Int32
+	// digest holds the Digest challenges the session answers, with their
+	// nonce counts (digest.go).
+	digest digestNonces
+	// heldBytes is how much of the proxy's held-body budget the session's
+	// requests hold now (bodybuf.go).
+	heldBytes atomic.Int64
 }
 
 // beginIntercept takes a slot for a terminated connection, or reports that
@@ -175,28 +181,77 @@ func (s *Session) recordRow(action secretbroker.Action, bindingID string) bool {
 	return true
 }
 
-// present records the values a binding was presented with, and reports
-// whether they are new for the session: the first presentation of the
-// binding, or values that changed since.
-func (s *Session) present(bindingID string, values []string) bool {
+// maxPresentedPerBinding bounds the values a session keeps scrubbing for one
+// binding. An OAuth 2.0 credential adds an access token each time it renews
+// (Task 20539), and a run that lives for weeks would otherwise grow its
+// scrubber without end. The values a binding presents now are always kept;
+// the oldest of the rest go first.
+const maxPresentedPerBinding = 64
+
+// present records the values a binding was presented with and returns the
+// ones that are new for the session: all of them the first time the binding is
+// presented, and afterwards those it did not present before — a secret renewed
+// in place, a renewed access token. A binding's earlier values stay scrubbed,
+// since an answer can carry the value a destination was given before.
+func (s *Session) present(bindingID string, values []string) []string {
 	s.presented.mu.Lock()
 	defer s.presented.mu.Unlock()
 	if s.presented.values == nil {
 		s.presented.values = map[string][]string{}
 	}
-	if sameStrings(s.presented.values[bindingID], values) {
-		return false
+	have := s.presented.values[bindingID]
+	seen := make(map[string]bool, len(have)+len(values))
+	for _, v := range have {
+		seen[v] = true
 	}
-	// A binding's earlier values stay scrubbed after a renewal: an answer
-	// can carry the value a destination was given before it.
-	merged := append(append([]string(nil), s.presented.values[bindingID]...), values...)
-	s.presented.values[bindingID] = merged
+	var fresh []string
+	for _, v := range values {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			fresh = append(fresh, v)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	kept := append(append([]string(nil), have...), fresh...)
+	if over := len(kept) - maxPresentedPerBinding; over > 0 {
+		current := make(map[string]bool, len(values))
+		for _, v := range values {
+			current[v] = true
+		}
+		trimmed := kept[:0:0]
+		for _, v := range kept {
+			if over > 0 && !current[v] {
+				over--
+				continue
+			}
+			trimmed = append(trimmed, v)
+		}
+		kept = trimmed
+	}
+	s.presented.values[bindingID] = kept
 	var all []string
 	for _, vs := range s.presented.values {
 		all = append(all, vs...)
 	}
 	s.presented.scrub.Store(newScrubber(all))
-	return true
+	return fresh
+}
+
+// presentedValues returns every value the session presented, for a scrubber
+// that adds values of its own to them.
+func (s *Session) presentedValues() []string {
+	if s == nil {
+		return nil
+	}
+	s.presented.mu.Lock()
+	defer s.presented.mu.Unlock()
+	var all []string
+	for _, vs := range s.presented.values {
+		all = append(all, vs...)
+	}
+	return all
 }
 
 // scrubber returns what the session's answers are scrubbed with, nil before
@@ -211,22 +266,6 @@ func (s *Session) scrubber() *scrubber {
 // Intercepts reports whether the session terminates TLS to the destinations
 // its project bound proxy-only credentials to.
 func (s *Session) Intercepts() bool { return s != nil && s.intercept != nil }
-
-func sameStrings(have, want []string) bool {
-	if len(want) == 0 {
-		return true
-	}
-	set := make(map[string]bool, len(have))
-	for _, v := range have {
-		set[v] = true
-	}
-	for _, v := range want {
-		if !set[v] {
-			return false
-		}
-	}
-	return true
-}
 
 // connSet is a group of connections closed together.
 //

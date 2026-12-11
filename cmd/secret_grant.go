@@ -224,6 +224,16 @@ of the run, so the host cannot use it meanwhile.`,
 			return err
 		}
 		color.Green("✓ minted %s (%s) as %s", s.Name, s.Kind, s.ID)
+		// A certificate close to its end is stored, and said so (Task 20539).
+		if end, ok := secretbroker.EgressCredentialNotAfter(s); ok {
+			if note := secretbroker.CertificateExpiryNote(end, time.Now()); note != "" {
+				color.Yellow("  warning: %s", note)
+			}
+		}
+		if s.Kind.ProxyOnly() {
+			color.New(color.Faint).Println("  not bound yet — the egress proxy presents it once it is bound to a project's destinations")
+			return nil
+		}
 		color.New(color.Faint).Println("  no grant yet — nothing can use it until you run 'cloop secret grant'")
 		return nil
 	},

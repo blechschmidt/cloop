@@ -1492,9 +1492,25 @@ func (b *Broker) ProxyCredential(ctx context.Context, req InjectionRequest) (*In
 			return nil, refuse("%s's known_hosts has no entry for %s:%d", s.Name, host, req.Port)
 		}
 	}
+	// An OAuth 2.0 client secret goes to the token endpoint the binding was
+	// validated against — the one the secret's metadata recorded at mint,
+	// which Bind checked the project reaches (Task 20539) — and to no other.
+	if ep, ok := doc.TokenEndpoint(); ok {
+		got, gerr := ep.Normalize()
+		want, werr := tokenEndpointOf(s)
+		if gerr != nil || werr != nil || got.Scheme != want.Scheme || got.Host != want.Host || got.Port != want.Port {
+			return nil, refuse("%s's token endpoint is not the one recorded when it was minted, which its bindings "+
+				"were checked against; mint it again", s.Name)
+		}
+	}
 
 	ev.Action, ev.Decision = ActionEgressCredentialUse, DecisionAllow
 	ev.Reason = "presented " + doc.Summary()
+	if end, ok := doc.NotAfter(); ok {
+		if note := CertificateExpiryNote(end, b.now()); note != "" {
+			ev.Reason += "; " + note
+		}
+	}
 	if req.Record == nil || req.Record(ActionEgressCredentialUse, ib.ID) {
 		b.emit(ev)
 	}

@@ -406,6 +406,12 @@ func (b *Broker) Mint(ctx context.Context, req MintRequest) (Secret, error) {
 		}
 		egressDoc = &doc
 		ev.Constraints = doc.Summary()
+		// A certificate close to its end is minted, and the row says so
+		// (Task 20539): the credential stops working on that date, and the
+		// one who stored it is the one who can renew it.
+		if end, ok := doc.NotAfter(); ok {
+			ev.Reason = CertificateExpiryNote(end, b.now())
+		}
 	}
 	meta = withEgressCredentialMetadata(meta, egressDoc)
 

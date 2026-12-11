@@ -144,6 +144,8 @@ func newOrigin(t *testing.T, ca *testCA, host string, h2 bool, handler http.Hand
 		o.seen = append(o.seen, seenRequest{Method: r.Method, Host: r.Host, Path: r.URL.Path, RawPath: r.URL.RawPath,
 			RawQuery: r.URL.RawQuery, Proto: r.Proto, Header: r.Header.Clone(), Body: string(body)})
 		o.mu.Unlock()
+		// The handler reads the body as it arrived.
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
 		handler(w, r)
 	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{ca.leaf(t, host)}}
@@ -186,6 +188,9 @@ type injFixture struct {
 	grant   Grant
 	options Options
 	clock   func() time.Time
+	// injWrap, when set, wraps the secret broker before the proxy is given
+	// it.
+	injWrap func(Injector) Injector
 }
 
 type injOption func(*injFixture)
@@ -198,6 +203,11 @@ func withClock(fn func() time.Time) injOption { return func(f *injFixture) { f.c
 
 // withProxyOptions changes the proxy's options.
 func withProxyOptions(fn func(*Options)) injOption { return func(f *injFixture) { fn(&f.options) } }
+
+// withInjector wraps the secret broker the proxy asks for credentials.
+func withInjector(fn func(Injector) Injector) injOption {
+	return func(f *injFixture) { f.injWrap = fn }
+}
 
 // newInjFixture builds the secret broker and the proxy, and grants the project
 // egress to hosts on ports. Credentials are minted and bound with mint and bind
@@ -222,7 +232,11 @@ func newInjFixture(t *testing.T, ca *testCA, hosts []string, ports []int, opts .
 	for _, o := range opts {
 		o(f)
 	}
-	bopts := []Option{WithAuditor(audit), WithInjector(sb)}
+	var inj Injector = sb
+	if f.injWrap != nil {
+		inj = f.injWrap(sb)
+	}
+	bopts := []Option{WithAuditor(audit), WithInjector(inj)}
 	if f.clock != nil {
 		bopts = append(bopts, WithClock(f.clock))
 	}

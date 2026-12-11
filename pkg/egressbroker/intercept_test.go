@@ -994,6 +994,12 @@ func TestTheSessionCAIsConstrainedAndLaterBindingsStayTunnels(t *testing.T) {
 }
 
 func TestASchemeTheProxyDoesNotPresentIsRefusedOncePerSession(t *testing.T) {
+	// Every HTTP scheme is presented since Task 20539. A scheme the proxy
+	// does not present is still what a new scheme meets before the proxy
+	// learns it, so the list is narrowed here to one without digest.
+	saved := PresentedSchemes
+	PresentedSchemes = []secretbroker.AuthScheme{secretbroker.AuthBearer}
+	t.Cleanup(func() { PresentedSchemes = saved })
 	ca := newTestCA(t)
 	o := newOrigin(t, ca, "example.com", false, echoHandler)
 	f := newInjFixture(t, ca, []string{"example.com"}, []int{o.port},
@@ -1043,6 +1049,6 @@ func TestPresentCredentialStripsBeforeItAdds(t *testing.T) {
 	}
 	h2 := http.Header{"Authorization": {"x"}}
 	if presentCredential(h2, u, unsupported) || h2.Get("Authorization") != "x" {
-		t.Error("a scheme the proxy does not present changed the request")
+		t.Error("a scheme worked out per request was written as a static one")
 	}
 }

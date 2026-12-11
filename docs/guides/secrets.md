@@ -1118,7 +1118,7 @@ cloop secret mint api-token --kind egress_credential --file api-token.json
 | `digest` | `username`, `password` |
 | `oauth2_client_credentials` | `token_url`, `client_id`, `client_secret`, optional `scopes`, `audience`, `client_auth` (`basic` or `post`) |
 | `oauth2_refresh_token` | `token_url`, `client_id`, `refresh_token`, optional `client_secret`, `scopes`, `client_auth` |
-| `aws_sigv4` | `access_key_id`, `secret_access_key`, optional `session_token`, `region`, `service` |
+| `aws_sigv4` | `access_key_id`, `secret_access_key`, optional `session_token`, `region`, `service`, optional `unsigned_payload` |
 | `mtls_client_cert` | `certificate` (PEM, leaf first), `private_key` (PEM, unencrypted) |
 | `ssh_private_key` | `username`, `private_key`, optional `passphrase`, and a host pin |
 | `ssh_password` | `username`, `password`, and a host pin |
@@ -1133,6 +1133,15 @@ certificate, a certificate outside its validity period, a token URL that is
 not https or points at a loopback or metadata address, or a header that would
 change how the request is framed. Error messages name the field and never
 repeat its value.
+
+A credential that carries a certificate (`mtls_client_cert`, or an
+`ssh_certificate` with an end date) records when the certificate expires. If
+that is less than 30 days away, `cloop secret mint` prints a warning and the
+mint's audit row says so. From then on, `cloop hub doctor` and the dashboard's
+hub health panel name the credential (`egress.credential_expiry`), and so does
+the `egress_credential.use` row each run's session writes. Once the
+certificate has expired, the proxy refuses to present it. To renew one, mint
+the new certificate as a new secret, bind it, and delete the old one.
 
 A binding names one project and up to 32 destinations. A destination is a
 scheme (`https` or `ssh`), an exact host or a wildcard over one leftmost label
@@ -1163,9 +1172,10 @@ rows.
 
 ### How the proxy presents a credential
 
-The proxy presents `basic`, `bearer`, `header`, `query` and `cookie`
-credentials. A binding of any other scheme is refused at the proxy, and its
-requests are answered 403 without reaching the destination.
+The proxy presents every HTTP scheme. `basic`, `bearer`, `header`, `query`
+and `cookie` are written into the request as stored. The others are worked
+out for each request, as described below under
+[Digest, OAuth 2.0, AWS SigV4 and client certificates](#digest-oauth-20-aws-sigv4-and-client-certificates).
 
 For an `https` destination the proxy has to see the request, so it ends the
 run's TLS connection to that host itself. A run's proxy session gets its own
@@ -1193,10 +1203,12 @@ HTTP/2 and then:
 3. Before the credential is added, the proxy removes `Authorization`,
    `Proxy-Authorization`, `Cookie` and every header, query parameter and
    cookie the credential uses, so the run cannot send its own value next to
-   the proxy's. Every request to a host a credential is bound to also loses
-   its `Cookie`, `Range` and `If-Range` headers, and every answer from it
-   loses `Set-Cookie`: a session the destination opens for the credential
-   would otherwise be the run's to use on any path and method.
+   the proxy's. A client certificate goes in the TLS handshake instead, so a
+   request it is presented on keeps the run's own `Authorization`. Every
+   request to a host a credential is bound to also loses its `Cookie`,
+   `Range` and `If-Range` headers, and every answer from it loses
+   `Set-Cookie`: a session the destination opens for the credential would
+   otherwise be the run's to use on any path and method.
 4. The proxy sends the request on, verifying the destination's certificate
    against the system roots or the credential's `server_ca`. It never skips
    this check. A request no binding covers is verified against the system
@@ -1205,7 +1217,8 @@ HTTP/2 and then:
    host gets that host's own binding, or nothing.
 6. The answer comes back with every value the session presented masked in its
    headers, body and trailers: as written, base64-encoded, percent-encoded and
-   JSON-escaped. The mask has the same length as the value, so
+   JSON-escaped. That includes what the proxy worked out for the request, such
+   as a Digest response or a SigV4 signature. The mask has the same length as the value, so
    `Content-Length` still holds. The proxy asks for an unencoded answer,
    decodes gzip and deflate, and refuses an answer in any other encoding or
    one that is only part of a body (206). To catch a value split between two
@@ -1221,7 +1234,7 @@ Plain HTTP to a host a credential is bound to is refused, unless one of its
 bindings names that host and port as a `cleartext` destination.
 
 Each value the proxy writes into a request (a password, a token, a header,
-parameter or cookie value) must be at least 8 bytes long. A shorter value
+parameter or cookie value, an AWS session token) must be at least 8 bytes long. A shorter value
 could not be told apart from ordinary text in an answer, so the hub refuses
 to mint it. A session can have 32 connections terminated at once; another
 CONNECT to a bound host gets 429 until one closes.
@@ -1235,6 +1248,122 @@ Each refusal is written as a denied `egress.request` row and counted in
 
 In this build no executor kind gives a run its session's CA yet, so for now
 credentials are presented on cleartext destinations only.
+
+### Digest, OAuth 2.0, AWS SigV4 and client certificates
+
+These schemes need more than a header written into the request.
+
+#### Digest
+
+The proxy sends the request without credentials, reads the
+`WWW-Authenticate` challenge from the destination's 401, and sends the request
+again with the answer. It answers MD5, SHA-256 and SHA-512-256, each also as a
+`-sess` variant, with `qop` `auth`, `auth-int` or none, and `userhash`. When a
+destination offers several challenges, the proxy answers the strongest one. It
+never falls back to Basic. Each run's session keeps the challenge for later
+requests and counts its own uses of each nonce (`nc`), so later requests are
+answered up front without another 401. A stale nonce, or the next nonce a
+destination announces in `Authentication-Info`, is taken up automatically.
+`Authentication-Info` itself is not passed back to the run, as a header or as a
+trailer, because its `rspauth` is a hash of the password. Because the request
+may be sent twice, its body is held whole first.
+
+#### OAuth 2.0
+
+For `oauth2_client_credentials` and `oauth2_refresh_token` the
+proxy gets an access token from the credential's `token_url` and presents it
+as `Authorization: Bearer`. The token endpoint's answer never reaches the run.
+Before it contacts the endpoint, the proxy checks it the same way as a CONNECT
+from the run: the run's egress grant must allow the endpoint's host and port,
+every address it resolves to must pass the address guard, and its certificate
+must verify against the system roots or `server_ca`. It does not follow
+redirects. The binding was checked against the token endpoint recorded when
+the secret was minted, and the proxy refuses a payload whose endpoint differs
+from that record.
+
+Tokens are cached per binding, in memory, by each hub member separately. A
+token is renewed in the background once three quarters of its lifetime have
+passed, or 10 minutes if the endpoint gave no `expires_in`. Requests keep using
+the current token while the new one is fetched. If several requests need a
+token at the same moment, the proxy fetches it once for all of them, including
+requests of different projects bound to the same credential, so one hub member
+never sends a refresh token twice at once. If the
+endpoint cannot be reached, the current token keeps being presented until it
+expires. After that, requests get 502 with the reason, and the endpoint is not
+asked again for 5 seconds. When the destination answers 401 with
+`error="invalid_token"`, the proxy drops the token. A request without a body is
+then sent once more with a new token. A request with a body gets the
+destination's 401 passed back, and the next request gets the new token.
+
+When the endpoint issues a new refresh token in place of the one it was asked
+with, the hub seals the new one into the secret. Many providers retire the old
+token when they do this, and some revoke all of a client's tokens when a
+retired one is used again. Storing the new token means a restarted hub or
+another cluster member asks with the token the provider expects. The change is
+recorded as a `secret.renew` row. If the new token cannot be stored, the hub
+member keeps asking with it and never again with one it replaced. Two members
+that refresh one credential at the same moment can still both use the stored
+token, which a provider with reuse detection may treat as a stolen token.
+
+#### AWS SigV4
+
+The proxy removes whatever signature the run made (its
+`Authorization`, `X-Amz-Date`, `X-Amz-Security-Token` and
+`X-Amz-Content-Sha256`, and a presigned URL's `X-Amz-*` query parameters) and
+signs the request with the stored key, `region` and `service`. A
+`session_token` is sent as `X-Amz-Security-Token`. The signature covers the
+SHA-256 of the body, so the body is held whole first. With
+`"unsigned_payload": true` the proxy signs `UNSIGNED-PAYLOAD` instead and
+streams the body, which lets a run upload objects larger than the proxy holds.
+Amazon S3 accepts this; most other services do not. An upload that the run's
+SDK signs chunk by chunk (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`) carries a
+signature in every chunk, which the proxy does not rewrite, so it is refused
+with 400. Configure the client for single-part uploads, or use
+`unsigned_payload` with an SDK that sends `STREAMING-UNSIGNED-PAYLOAD-TRAILER`.
+The proxy builds the signature the way AWS's own SDK signer does, including
+escaping the path a second time for services other than S3, and its tests
+check each signature against that signer.
+
+#### Client certificates
+
+An `mtls_client_cert` is presented in the TLS
+handshake the proxy makes to a host and port it is bound to. A connection made
+with the certificate carries only requests to that binding. A binding cannot
+limit paths or methods, because one handshake covers every request on the
+connection. The proxy does not support TLS renegotiation, so a server that asks
+for the certificate only after the handshake does not get it.
+
+#### Request bodies
+
+Digest and SigV4 (unless `unsigned_payload` is set) need
+the whole body before anything is sent. The proxy holds at most 8 MiB per
+request, 16 MiB for one run's session and 64 MiB across all requests at once.
+A body counts against these as it arrives, so one that is declared large and
+never sent holds nothing. A larger body is refused with 413 before any of it
+reaches the destination, and a request that would go past a session's share or
+the total gets 503 and can be retried.
+
+#### When a scheme fails
+
+When one of these schemes fails, the run gets an answer from the proxy saying
+why, with `X-Cloop-Egress-Verdict` set as listed below. The answer never quotes
+the credential, the token endpoint's answer, or a value worked out from them.
+Each failure is written as a denied `egress.request` row and counted in
+[`cloop_egress_injection_refusals_total`](../operations/metrics.md#egress-broker).
+
+| Status | `X-Cloop-Egress-Verdict` | Cause |
+| --- | --- | --- |
+| 413 | `body_too_large` | the body is larger than the proxy holds for a Digest or SigV4 credential |
+| 503 | `proxy_busy` | the proxy, or the run's session, is holding as many request bodies as it may |
+| 502 | `challenge_unanswerable` | the destination's 401 offered no Digest challenge the proxy answers |
+| 502 | `token_endpoint` | no access token could be obtained: the endpoint is unreachable, refused the client (the OAuth error code is included), or gave no usable token |
+| 502 | `credential_rejected` | the destination refused the client certificate in the TLS handshake |
+| 403 | `token_endpoint` | the run's egress grant does not allow the token endpoint |
+| 400 | `signing_refused` | a request a SigV4 credential cannot sign |
+
+When a destination answers a presented credential with 401, its answer is
+passed back to the run unchanged apart from the masking. The failure is
+recorded and counted as `credential_rejected`.
 
 ---
 

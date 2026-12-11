@@ -949,9 +949,10 @@ because an emergency rotation (`--now`) named their runs, by `proxy`
 | `cloop_egress_sessions_live` | gauge | none |
 | `cloop_egress_injections_total` | counter | `scheme` |
 | `cloop_egress_injection_refusals_total` | counter | `reason` |
+| `cloop_egress_token_fetches_total` | counter | `result` |
 
 The broker records these itself, from the same typed error that each audit row
-is built from, so a verdict can't appear in one and not the other. All six are
+is built from, so a verdict can't appear in one and not the other. All seven are
 per process: a session lives in the broker that issued it, and so do its
 verdicts and its bytes. On a hub they come from the proxy that `cloop ui` hosts
 when [`executors.egress`](../reference/configuration.md#scoped-network-egress)
@@ -1006,19 +1007,23 @@ rate(cloop_egress_denials_total{reason="destination_blocked"}[5m]) > 0
 `cloop_egress_injections_total` counts the requests the proxy presented a
 [proxy-only credential](../guides/secrets.md#credentials-only-the-egress-proxy-holds)
 on, by the credential's `scheme` (`basic`, `bearer`, `header`, `query`,
-`cookie`). `cloop_egress_requests_total` counts the CONNECT that opened a
+`cookie`, `digest`, `oauth2_client_credentials`, `oauth2_refresh_token`,
+`aws_sigv4`, `mtls_client_cert`). A Digest credential is counted for each
+answer it sends, so a request whose first answer was refused as stale counts
+twice. `cloop_egress_requests_total` counts the CONNECT that opened a
 connection the proxy terminates TLS on. A request inside that connection is
 counted here when a credential is presented on it, or in the refusals below.
 It reaches `cloop_egress_requests_total` and `cloop_egress_denials_total` only
 when the session's own limits refuse it: a spent quota, an expired session, or
 a method the grant does not allow.
 
-`cloop_egress_injection_refusals_total` counts what the proxy refused on a
-destination a credential is bound to:
+`cloop_egress_injection_refusals_total` counts what failed on a destination
+a credential is bound to: what the proxy refused, and the answers in which the
+destination refused the credential it presented.
 
 | `reason` | Meaning |
 | --- | --- |
-| `binding_refused` | the request falls under a binding the secret broker would not present: unbound, its secret gone, a scheme the proxy does not present, or the request asks the server to read it as another method |
+| `binding_refused` | the request falls under a binding the secret broker would not present: unbound, its secret gone, a scheme the proxy does not present, a certificate past its end, or the request asks the server to read it as another method |
 | `cleartext` | plain HTTP to a host a credential is bound to, where no binding accepts cleartext |
 | `websocket` | a WebSocket upgrade no binding allows |
 | `misdirected` | a `Host`, absolute-form target or TLS server name that names another host than the CONNECT did |
@@ -1026,9 +1031,28 @@ destination a credential is bound to:
 | `upstream_tls` | the destination's certificate did not verify against the system roots or the credential's own CA bundle |
 | `unscrubbable` | the destination answered in an encoding the proxy cannot scrub, such as brotli, or with part of a body (206) |
 | `connection_limit` | a session asked for more than 32 connections terminated at once |
+| `body_too_large` | a Digest or SigV4 credential needed the request body held whole, and it was larger than the proxy holds (8 MiB) |
+| `busy` | the proxy was already holding as many request bodies as it may (64 MiB across all requests), or the run's session as many as one session may (16 MiB) |
+| `token_endpoint` | no access token could be obtained for an OAuth 2.0 credential: its token endpoint was outside the run's egress grant, unreachable, refused the client, or answered with no usable token. Also counted when a renewal in the background fails while the current token still serves |
+| `challenge` | the destination answered 401 without a Digest challenge the proxy can answer |
+| `signing` | a request a SigV4 credential cannot sign, such as an upload whose payload the workload signs chunk by chunk |
+| `credential_rejected` | the destination answered the credential the proxy presented with 401, and the answer is relayed to the run; or it refused the client certificate in the TLS handshake |
 
 A sustained `misdirected` or `binding_refused` rate is a workload probing for
 the credential; `upstream_tls` is a destination whose certificate changed.
+`token_endpoint` and `credential_rejected` usually mean a credential that was
+revoked or rotated at its provider; the audit row says which.
+
+`cloop_egress_token_fetches_total` counts the requests this process made to
+an OAuth 2.0 token endpoint, by `result` (`success`, `failure`). Each hub
+member caches the tokens it obtains, per binding, and renews one when three
+quarters of its life have passed, so the rate is about one per binding and
+member per token lifetime. A rate far above that means tokens are refused and
+fetched again.
+
+```promql
+rate(cloop_egress_token_fetches_total{result="failure"}[15m]) > 0
+```
 
 ## Sandbox firewall refusals
 

@@ -176,6 +176,11 @@ func steps(dir string, cfg *config.Config, opts Options, wal walSample, rep *Rep
 		// 20438).
 		step{"hubca", "Hub certificate authority", func(_ context.Context, add addFn) { checkHubCA(dir, cfg, opts, add) }},
 		step{"egress", "Egress proxy", func(ctx context.Context, add addFn) { checkEgressBroker(ctx, dir, cfg, opts, add) }},
+		// The certificates the proxy presents on runs' behalf, and when they
+		// stop working (Task 20539).
+		step{"egress.credential_expiry", "Proxy-only credential certificates", func(_ context.Context, add addFn) {
+			checkEgressCredentialExpiry(dir, add)
+		}},
 		// Beside it: the other way the hub sends data out on purpose — the
 		// text of its knowledge chunks to an embedding endpoint (Task 20471).
 		step{"knowledge.embeddings", "Knowledge embeddings", func(_ context.Context, add addFn) {

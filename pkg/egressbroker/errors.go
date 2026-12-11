@@ -120,4 +120,39 @@ var (
 	// ErrConnectionLimit: the session already has as many connections the
 	// proxy terminates TLS on as one session may.
 	ErrConnectionLimit = errors.New("egressbroker: too many terminated connections for the session")
+
+	// The failures of the schemes the proxy computes per request: Digest,
+	// OAuth 2.0, AWS SigV4 (Task 20539). Each is counted in
+	// cloop_egress_injection_refusals_total and written as a denied
+	// egress.request row.
+
+	// ErrBodyTooLarge: a request whose body the credential needs held — to
+	// answer a Digest challenge with it, or to sign its hash — is larger than
+	// the proxy holds. Answered 413.
+	ErrBodyTooLarge = errors.New("egressbroker: the request body is larger than the proxy holds to present the credential")
+
+	// ErrProxyBusy: the proxy is already holding as many request bodies as it
+	// may. Answered 503; a retry can succeed.
+	ErrProxyBusy = errors.New("egressbroker: the proxy is holding as many request bodies as it may")
+
+	// ErrTokenEndpoint: no access token could be obtained for an OAuth 2.0
+	// credential. Answered 502, or 403 when the run's egress grant does not
+	// reach the token endpoint — that error also wraps the grant's own
+	// sentinel (ErrHostNotAllowed, ErrPortNotAllowed, ErrDestinationBlocked).
+	ErrTokenEndpoint = errors.New("egressbroker: no access token could be obtained for the credential")
+
+	// ErrChallenge: the destination answered 401 without a Digest challenge
+	// the proxy can answer with the credential bound to it. Answered 502.
+	ErrChallenge = errors.New("egressbroker: the destination's challenge cannot be answered with the credential bound to it")
+
+	// ErrSigningRefused: a request the SigV4 credential bound to its
+	// destination cannot sign — a payload the workload signs chunk by chunk,
+	// a query string that does not parse. Answered 400.
+	ErrSigningRefused = errors.New("egressbroker: the request cannot be signed with the credential bound to its destination")
+
+	// ErrCredentialRejected: the destination answered the credential the
+	// proxy presented with 401, and its answer is relayed to the workload, or
+	// refused the client certificate in the TLS handshake, which is answered
+	// 502. Either way the failure is recorded and counted.
+	ErrCredentialRejected = errors.New("egressbroker: the destination rejected the credential the proxy presented")
 )

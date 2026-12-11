@@ -679,16 +679,26 @@ var (
 	// to. Per process, like the families above.
 	EgressInjections = Default.MustRegister(Definition{
 		Name:   "cloop_egress_injections_total",
-		Help:   "Requests the egress proxy presented a proxy-only credential on, by the credential's scheme (basic, bearer, header, query, cookie).",
+		Help:   "Requests the egress proxy presented a proxy-only credential on, by the credential's scheme (basic, bearer, header, query, cookie, digest, oauth2_client_credentials, oauth2_refresh_token, aws_sigv4, mtls_client_cert).",
 		Type:   TypeCounter,
 		Labels: []string{"scheme"},
 	})
 
 	EgressInjectionRefusals = Default.MustRegister(Definition{
 		Name:   "cloop_egress_injection_refusals_total",
-		Help:   "Requests and connections the egress proxy refused on a destination it presents credentials to, by reason (binding_refused, cleartext, websocket, misdirected, protocol, upstream_tls, unscrubbable, connection_limit).",
+		Help:   "Requests and connections on a destination the egress proxy presents credentials to that failed, by reason: what the proxy refused (binding_refused, cleartext, websocket, misdirected, protocol, upstream_tls, unscrubbable, connection_limit, body_too_large, busy, token_endpoint, challenge, signing) and answers in which the destination rejected the credential presented (credential_rejected).",
 		Type:   TypeCounter,
 		Labels: []string{"reason"},
+	})
+
+	// Access tokens the egress proxy obtained from an OAuth 2.0 token
+	// endpoint for a proxy-only credential (Task 20539). Per process: each
+	// hub member caches its own tokens.
+	EgressTokenFetches = Default.MustRegister(Definition{
+		Name:   "cloop_egress_token_fetches_total",
+		Help:   "Requests the egress proxy made to an OAuth 2.0 token endpoint for a proxy-only credential, by result (success, failure).",
+		Type:   TypeCounter,
+		Labels: []string{"result"},
 	})
 )
 
@@ -1496,6 +1506,23 @@ const (
 	// connection_limit: a session asked for more connections terminated at
 	// once than one session may have.
 	InjectionConnectionLimit = "connection_limit"
+	// The failures of the schemes the proxy computes per request (Task
+	// 20539). body_too_large: a body a digest or SigV4 credential needs held
+	// was larger than the proxy holds. busy: the proxy was holding as many
+	// bodies as it may. token_endpoint: no access token could be obtained
+	// for an OAuth 2.0 credential — the endpoint was not allowed for the run,
+	// unreachable, refused the client or answered with no usable token.
+	// challenge: a destination's 401 offered no Digest challenge the proxy
+	// answers. signing: a request a SigV4 credential cannot sign, such as one
+	// whose payload the workload signs chunk by chunk. credential_rejected:
+	// the destination answered the credential presented with 401, which is
+	// relayed to the run.
+	InjectionBodyTooLarge       = "body_too_large"
+	InjectionBusy               = "busy"
+	InjectionTokenEndpoint      = "token_endpoint"
+	InjectionChallenge          = "challenge"
+	InjectionSigning            = "signing"
+	InjectionCredentialRejected = "credential_rejected"
 
 	// Generic binary results.
 	ResultSuccess = "success"

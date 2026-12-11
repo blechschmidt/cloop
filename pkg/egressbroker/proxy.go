@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 )
 
@@ -91,9 +93,18 @@ type Options struct {
 	OnPresent func(Presented)
 	// UpstreamRoots replaces the system roots a terminated connection's
 	// destination is verified against when its credential names no CA bundle
-	// of its own. Tests set it; production leaves it nil. Verification is
-	// never skipped.
+	// of its own, and an OAuth 2.0 token endpoint is verified against. Tests
+	// set it; production leaves it nil. Verification is never skipped.
 	UpstreamRoots *x509.CertPool
+	// MaxHeldBody is the largest request body the proxy holds whole for a
+	// credential that needs it — a Digest answer, a SigV4 signature over the
+	// payload (Task 20539). A larger one is refused with 413. Zero means
+	// DefaultMaxHeldBody.
+	MaxHeldBody int64
+	// HeldBodyBudget bounds what the proxy holds across every request at
+	// once; a request that would go past it is refused with 503. Zero means
+	// DefaultHeldBodyBudget, and it is never below MaxHeldBody.
+	HeldBodyBudget int64
 }
 
 func (o Options) dialTimeout() time.Duration {
@@ -127,6 +138,31 @@ type Proxy struct {
 	// — so without this registry a CONNECT tunnel would outlive the proxy
 	// that is supposed to be its only route out.
 	tunnels connSet
+
+	// held is the budget of request bodies held whole (bodybuf.go).
+	held *semaphore.Weighted
+	// tokens are the OAuth 2.0 access tokens this proxy obtained for
+	// bindings, cached per process (oauth.go).
+	tokens *tokenSource
+	// lifetime ends when the proxy closes: work the proxy started on its
+	// own, a token renewal, stops with it.
+	lifetime     context.Context
+	stopLifetime context.CancelFunc
+	// background counts that work, so Close can wait for its rows.
+	background sync.WaitGroup
+}
+
+// startBackground registers work the proxy does on its own, or reports that
+// it is shutting down. Checked under the lock Close sets closed with, as
+// enter is.
+func (p *Proxy) startBackground() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	p.background.Add(1)
+	return true
 }
 
 // drainTimeout bounds how long Close waits for in-flight handlers.
@@ -152,7 +188,14 @@ func NewProxy(b *Broker, opts Options) (*Proxy, error) {
 	if b == nil {
 		return nil, fmt.Errorf("egressbroker: nil broker")
 	}
-	p := &Proxy{broker: b, opts: opts, done: make(chan struct{})}
+	p := &Proxy{broker: b, opts: opts, done: make(chan struct{}), held: newHeldBudget(opts)}
+	p.lifetime, p.stopLifetime = context.WithCancel(context.Background())
+	tokens, err := newTokenSource(p)
+	if err != nil {
+		p.stopLifetime()
+		return nil, err
+	}
+	p.tokens = tokens
 
 	p.dial = opts.Dial
 	if p.dial == nil {
@@ -282,6 +325,7 @@ func (p *Proxy) Close() error {
 	p.closed = true
 	close(p.done)
 	p.mu.Unlock()
+	p.stopLifetime()
 
 	err := p.srv.Close()
 	p.tunnels.closeAll()
@@ -290,6 +334,7 @@ func (p *Proxy) Close() error {
 	go func() {
 		p.inflight.Wait()
 		p.reaping.Wait()
+		p.background.Wait()
 		close(drained)
 	}()
 	select {
@@ -695,9 +740,6 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, sess *Session
 	if bound {
 		boundRequestHeaders(outReq.Header)
 	}
-	if inj != nil {
-		p.presentOn(sess, outReq, inj)
-	}
 	// What comes back to a session that presented a credential is scrubbed
 	// of it, which an encoded answer cannot be.
 	scrubbing := bound || inj != nil || sess.scrubber() != nil
@@ -725,14 +767,29 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, sess *Session
 	}
 	defer tr.CloseIdleConnections()
 
-	resp, err := tr.RoundTrip(outReq)
+	// The credential, when there is one, is presented as its scheme does
+	// (present.go): a header written, a challenge answered, a token
+	// obtained, a signature made.
+	x := &exchange{p: p, sess: sess, out: outReq, inj: inj, rt: tr, host: host, port: port}
+	defer x.close()
+	resp, err := x.send(ctx)
 	if err != nil {
 		if errors.Is(err, ErrQuotaExceeded) {
 			p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
 			p.refuse(w, nil, r, http.StatusForbidden, err)
 			return
 		}
-		derr := fmt.Errorf("%w: %s: %v", ErrDialFailed, dest.AddrPort(), err)
+		if presentationErr(err) {
+			err = scrubErr(err, x.scrubber())
+			countInjectionRefusal(err)
+			p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
+			p.refuse(w, nil, r, interceptStatus(err), err)
+			return
+		}
+		derr := fmt.Errorf("%w: %s could not be reached, or did not answer with HTTP", ErrDialFailed, dest.AddrPort())
+		if !scrubbing {
+			derr = fmt.Errorf("%w: %s: %v", ErrDialFailed, dest.AddrPort(), err)
+		}
 		p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, derr, "")
 		p.refuse(w, nil, r, http.StatusBadGateway, derr)
 		return
@@ -741,10 +798,13 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, sess *Session
 
 	if scrubbing {
 		// The answer goes through the scrubber, metered as it is written.
-		err := writeAnswer(w, r.Method, resp, answerOptions{scrub: sess.scrubber, meter: sess.addDown, bound: bound,
+		err := writeAnswer(w, r.Method, resp, answerOptions{scrub: x.scrubber, meter: sess.addDown, bound: bound,
 			scrubbing: true})
+		// The destination's refusal of the credential is recorded however
+		// the relay ended, in place of the exchange's allowed row.
+		x.recordRejected()
 		if err != nil {
-			err = scrubErr(err, sess.scrubber())
+			err = scrubErr(err, x.scrubber())
 			if !errors.Is(err, errAnswerStarted) {
 				countInjectionRefusal(err)
 				p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
@@ -754,6 +814,9 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, sess *Session
 			if errors.Is(err, ErrQuotaExceeded) || !isBenignCopyErr(err) {
 				p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
 			}
+			return
+		}
+		if x.rejected != nil {
 			return
 		}
 		p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, nil,
@@ -849,6 +912,10 @@ func verdictOf(err error) string {
 	switch {
 	case err == nil:
 		return "allow"
+	case errors.Is(err, ErrTokenEndpoint):
+		// The request itself was allowed; what failed, whatever the cause,
+		// was obtaining the token it is presented with.
+		return "token_endpoint"
 	case errors.Is(err, ErrHostNotAllowed):
 		return "host_not_allowed"
 	case errors.Is(err, ErrPortNotAllowed):
@@ -885,6 +952,16 @@ func verdictOf(err error) string {
 		return "unscrubbable"
 	case errors.Is(err, ErrConnectionLimit):
 		return "connection_limit"
+	case errors.Is(err, ErrBodyTooLarge):
+		return "body_too_large"
+	case errors.Is(err, ErrProxyBusy):
+		return "proxy_busy"
+	case errors.Is(err, ErrChallenge):
+		return "challenge_unanswerable"
+	case errors.Is(err, ErrSigningRefused):
+		return "signing_refused"
+	case errors.Is(err, ErrCredentialRejected):
+		return "credential_rejected"
 	default:
 		return "denied"
 	}

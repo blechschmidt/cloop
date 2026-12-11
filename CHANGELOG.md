@@ -12,6 +12,46 @@ schema and the hub's HTTP API may change in any release.
 
 ### Security
 
+- **The egress proxy presents Digest, OAuth 2.0, AWS SigV4 and client
+  certificate credentials.** Until now it presented only credentials written
+  into a request as stored and refused the other HTTP schemes. A `digest`
+  credential answers the destination's 401 challenge (MD5, SHA-256 and
+  SHA-512-256, each also `-sess`, with `qop` `auth`, `auth-int` or none, and
+  `userhash`), keeps the challenge for the session's later requests and counts
+  each nonce's uses per session; it never falls back to Basic. An
+  `oauth2_client_credentials` or `oauth2_refresh_token` credential is presented
+  as a bearer token the proxy obtains from the credential's token endpoint,
+  caches per binding in each hub member's memory, renews in the background
+  before it expires, and fetches once for any number of concurrent requests.
+  The endpoint is contacted only within the run's egress grant, past the
+  address guard, over verified TLS and without redirects, and only at the
+  endpoint recorded when the secret was minted; its answer never reaches the
+  run. While the endpoint is unreachable the current token is used until it
+  expires, then requests get 502 with the reason. Fetches are shared per
+  credential, so projects bound to one credential never send its refresh
+  token twice at once. A refresh token the provider rotates is sealed into the
+  secret in its place, so a restarted hub or another member asks with the
+  token the provider expects. An `aws_sigv4`
+  credential re-signs the request after removing the run's own signature and
+  presigned parameters, with the stored region, service and session token,
+  over the body's SHA-256 or, with the new `unsigned_payload` option,
+  `UNSIGNED-PAYLOAD` for streamed S3 uploads; chunk-signed uploads are refused
+  with 400. An `mtls_client_cert` is presented in the TLS handshake to the host
+  and port it is bound to; a destination refusing it in the handshake is a
+  502. A body that Digest or SigV4 needs held whole is capped at 8 MiB per
+  request (413), and counted as it arrives against 16 MiB per run's session
+  and 64 MiB at once (503). Digest responses and signatures are masked in
+  answers like stored values, and `Authentication-Info` is dropped from
+  headers and trailers. Every failure is
+  answered with a reason that quotes no credential, written as a denied
+  `egress.request` row and counted in `cloop_egress_injection_refusals_total`
+  under a new reason (`body_too_large`, `busy`, `token_endpoint`, `challenge`,
+  `signing`, `credential_rejected`); token fetches are counted in the new
+  `cloop_egress_token_fetches_total`. A stored certificate's end is recorded at
+  mint: one within 30 days is warned about by `cloop secret mint`, the mint's
+  audit row, each session's `egress_credential.use` row, and `cloop hub
+  doctor` and the hub health panel (`egress.credential_expiry`) (Task 20539).
+
 - **The egress proxy presents proxy-only credentials, and hands none back.**
   A proxy session can now carry its own certificate authority, minted from
   `pkg/hubca` when the session is issued and limited by critical X.509 name

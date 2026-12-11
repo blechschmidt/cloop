@@ -436,22 +436,14 @@ func (ic *interceptedConn) credentialFor(ctx context.Context, r *http.Request) (
 }
 
 // authority is the destination as a Host field names it.
-func (ic *interceptedConn) authority() string {
-	if ic.port == 443 {
-		if strings.Contains(ic.host, ":") {
-			return "[" + ic.host + "]"
-		}
-		return ic.host
-	}
-	return net.JoinHostPort(ic.host, strconv.Itoa(ic.port))
-}
+func (ic *interceptedConn) authority() string { return hostAuthority(ic.host, ic.port, 443) }
 
 // outbound builds the request the proxy sends for r: the same method, path,
 // query and body, for the CONNECT's host, with the workload's headers less
 // those that frame or route a connection and those that could carry what the
-// destination keyed to the credential — and the credential, when there is
-// one.
-func (ic *interceptedConn) outbound(ctx context.Context, r *http.Request, inj *secretbroker.Injection) *http.Request {
+// destination keyed to the credential. The credential is presented on it by
+// the exchange that sends it (present.go).
+func (ic *interceptedConn) outbound(ctx context.Context, r *http.Request) *http.Request {
 	out := r.Clone(ctx)
 	out.RequestURI = ""
 	out.Host = ic.authority()
@@ -460,10 +452,12 @@ func (ic *interceptedConn) outbound(ctx context.Context, r *http.Request, inj *s
 	out.Header = forwardedHeaders(r.Header)
 	boundRequestHeaders(out.Header)
 	out.Close = false
-	if inj != nil {
-		ic.p.presentOn(ic.sess, out, inj)
-	}
 	return out
+}
+
+// exchange is what sends out with the credential inj, over rt.
+func (ic *interceptedConn) exchange(out *http.Request, inj *secretbroker.Injection, rt http.RoundTripper) *exchange {
+	return &exchange{p: ic.p, sess: ic.sess, out: out, inj: inj, rt: rt, host: ic.host, port: ic.port, tls: true}
 }
 
 // boundRequestHeaders strips from a request to a destination a credential is
@@ -476,20 +470,13 @@ func boundRequestHeaders(h http.Header) {
 	h.Set("Accept-Encoding", "identity")
 }
 
-// presentOn strips what out carries under the credential's names, adds the
-// credential, and records what was presented.
+// presentOn strips what out carries under a static credential's names, adds
+// the credential, and records what was presented.
 func (p *Proxy) presentOn(sess *Session, out *http.Request, inj *secretbroker.Injection) {
 	presentCredential(out.Header, out.URL, inj.Credential)
 	// Trailers can be read by a destination as if they were headers.
 	out.Trailer = nil
-	countInjection(inj.Credential.Scheme)
-	values := inj.Credential.SecretValues()
-	if sess.present(inj.BindingID, values) && p.opts.OnPresent != nil {
-		p.opts.OnPresent(Presented{
-			SessionID: sess.ID, RunID: sess.RunID, ProjectID: sess.ProjectID, ExecutorID: sess.ExecutorID,
-			BindingID: inj.BindingID, SecretName: inj.SecretName, Values: values,
-		})
-	}
+	p.recordPresented(sess, inj)
 }
 
 // forwardedHeaders copies a request's headers less the hop-by-hop ones and the
@@ -507,33 +494,65 @@ func forwardedHeaders(in http.Header) http.Header {
 	return out
 }
 
-// forward sends one request on and relays the answer.
+// forward sends one request on, presenting the credential as its scheme does,
+// and relays the answer.
 func (ic *interceptedConn) forward(ctx context.Context, w http.ResponseWriter, r *http.Request, inj *secretbroker.Injection) {
-	out := ic.outbound(ctx, r, inj)
 	tr, err := ic.transportFor(inj)
 	if err != nil {
 		ic.refuse(w, err)
 		return
 	}
-	resp, err := tr.RoundTrip(out)
+	x := ic.exchange(ic.outbound(ctx, r), inj, tr)
+	defer x.close()
+	resp, err := x.send(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return
 		}
-		ic.refuse(w, ic.upstreamErr(err))
+		ic.refuseWith(w, ic.sendErr(inj, err), x.scrubber())
 		return
 	}
 	defer resp.Body.Close()
-	if err := writeAnswer(w, r.Method, resp, answerOptions{scrub: ic.sess.scrubber, bound: true}); err != nil {
+	// The destination's refusal of the credential is the trail's and the
+	// counter's however the answer's relay ends.
+	defer x.recordRejected()
+	if err := writeAnswer(w, r.Method, resp, answerOptions{scrub: x.scrubber, bound: true}); err != nil {
 		if errors.Is(err, errAnswerStarted) {
 			if !isBenignCopyErr(err) {
 				ic.p.broker.auditRequest(ic.sess, secretbroker.ActionEgressRequest, ic.host, ic.port,
-					scrubErr(err, ic.sess.scrubber()), "")
+					scrubErr(err, x.scrubber()), "")
 			}
 			return
 		}
-		ic.refuse(w, err)
+		ic.refuseWith(w, err, x.scrubber())
 	}
+}
+
+// sendErr classifies a failure to send a request on: the destination refusing
+// the client certificate the proxy presented, or upstreamErr's account.
+func (ic *interceptedConn) sendErr(inj *secretbroker.Injection, err error) error {
+	if rerr, ok := clientCertRejected(inj, ic.authority(), err); ok {
+		return rerr
+	}
+	return ic.upstreamErr(err)
+}
+
+// clientCertRejected recognises the destination answering the client
+// certificate the proxy presented with a TLS alert — during the handshake
+// (TLS 1.2), or on the first read after it (TLS 1.3, where the server checks
+// the certificate once the client has finished) — as the destination
+// rejecting the credential.
+func clientCertRejected(inj *secretbroker.Injection, authority string, err error) (error, bool) {
+	if inj == nil || inj.Credential.MTLSClientCert == nil {
+		return nil, false
+	}
+	var op *net.OpError
+	if !errors.As(err, &op) || op.Op != "remote error" || op.Err == nil {
+		return nil, false
+	}
+	alert := strings.TrimPrefix(op.Err.Error(), "tls: ")
+	return fmt.Errorf("%w: %s refused the client certificate bound under %s in the TLS handshake (%s)",
+		ErrCredentialRejected, authority, inj.BindingID, clipText(alert, 60)), true
 }
 
 // upstreamErr classifies a failure to reach the destination in a sentence of
@@ -541,7 +560,7 @@ func (ic *interceptedConn) forward(ctx context.Context, w http.ResponseWriter, r
 // the request — its query, a credential in it — back.
 func (ic *interceptedConn) upstreamErr(err error) error {
 	switch {
-	case errors.Is(err, ErrQuotaExceeded), errors.Is(err, ErrSessionExpired):
+	case errors.Is(err, ErrQuotaExceeded), errors.Is(err, ErrSessionExpired), presentationErr(err):
 		return err
 	case isVerifyError(err):
 		return fmt.Errorf("%w: %s presented a certificate that %s", ErrUpstreamUnverified, ic.authority(),
@@ -592,17 +611,69 @@ func (ic *interceptedConn) rootsFor(inj *secretbroker.Injection) (*x509.CertPool
 }
 
 // tlsConfigFor is the TLS the proxy speaks to the destination: verified
-// against roots (nil is the system's), for the CONNECT's host.
-func (ic *interceptedConn) tlsConfigFor(roots *x509.CertPool, protos ...string) *tls.Config {
-	return &tls.Config{ServerName: ic.host, RootCAs: roots, MinVersion: tls.VersionTLS12, NextProtos: protos}
+// against roots (nil is the system's), for the CONNECT's host, presenting
+// cert when a client certificate is bound to it.
+func (ic *interceptedConn) tlsConfigFor(roots *x509.CertPool, cert *tls.Certificate, protos ...string) *tls.Config {
+	cfg := &tls.Config{ServerName: ic.host, RootCAs: roots, MinVersion: tls.VersionTLS12, NextProtos: protos}
+	if cert != nil {
+		// Offered whatever CAs the destination names: it was bound to this
+		// destination, and the destination decides whether it is enough.
+		cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cert, nil }
+	}
+	return cfg
+}
+
+// clientCertKey names the client certificate bound to the request's
+// destination, "" for a credential of another scheme: a hash of the stored
+// certificate and key, so a transport made with one is found again without
+// parsing the key.
+func clientCertKey(inj *secretbroker.Injection) string {
+	if inj == nil || inj.Credential.MTLSClientCert == nil {
+		return ""
+	}
+	c := inj.Credential.MTLSClientCert
+	h := sha256.New()
+	h.Write([]byte(c.Certificate))
+	h.Write([]byte{0})
+	h.Write([]byte(c.PrivateKey))
+	return "|client:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// clientCertFor returns the client certificate bound to the request's
+// destination, nil for a credential of another scheme, and its key.
+func clientCertFor(inj *secretbroker.Injection) (*tls.Certificate, string, error) {
+	key := clientCertKey(inj)
+	if key == "" {
+		return nil, "", nil
+	}
+	c := inj.Credential.MTLSClientCert
+	pair, err := tls.X509KeyPair([]byte(c.Certificate), []byte(c.PrivateKey))
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %s's client certificate and key do not form a pair", ErrCredentialRefused,
+			inj.SecretName)
+	}
+	return &pair, key, nil
 }
 
 // transportFor returns the client that sends a request on: one per set of
-// roots for the life of the terminated connection, so its connections to the
-// destination are kept alive across the workload's requests and are never
-// shared with another connection or session.
+// roots and client certificate for the life of the terminated connection, so
+// its connections to the destination are kept alive across the workload's
+// requests, a connection made with a client certificate carries only the
+// requests that certificate is bound to, and none is shared with another
+// connection or session.
 func (ic *interceptedConn) transportFor(inj *secretbroker.Injection) (*http.Transport, error) {
 	roots, key, err := ic.rootsFor(inj)
+	if err != nil {
+		return nil, err
+	}
+	key += clientCertKey(inj)
+	ic.mu.Lock()
+	tr, ok := ic.transports[key]
+	ic.mu.Unlock()
+	if ok {
+		return tr, nil
+	}
+	cert, _, err := clientCertFor(inj)
 	if err != nil {
 		return nil, err
 	}
@@ -611,10 +682,10 @@ func (ic *interceptedConn) transportFor(inj *secretbroker.Injection) (*http.Tran
 	if tr, ok := ic.transports[key]; ok {
 		return tr, nil
 	}
-	tr := &http.Transport{
+	tr = &http.Transport{
 		Proxy:                  nil,
 		DialContext:            ic.dialUpstream,
-		TLSClientConfig:        ic.tlsConfigFor(roots),
+		TLSClientConfig:        ic.tlsConfigFor(roots, cert),
 		ForceAttemptHTTP2:      true,
 		DisableCompression:     true,
 		MaxIdleConns:           interceptUpstreamConns,
@@ -676,7 +747,13 @@ func (ic *interceptedConn) dialUpstream(ctx context.Context, _, _ string) (net.C
 // refuse answers a request the proxy will not forward, records it, and counts
 // it. What the refusal says is scrubbed of what the session presented.
 func (ic *interceptedConn) refuse(w http.ResponseWriter, err error) {
-	err = scrubErr(err, ic.sess.scrubber())
+	ic.refuseWith(w, err, ic.sess.scrubber())
+}
+
+// refuseWith is refuse with the scrubber of an exchange, which also masks what
+// was worked out for its request.
+func (ic *interceptedConn) refuseWith(w http.ResponseWriter, err error, s *scrubber) {
+	err = scrubErr(err, s)
 	countInjectionRefusal(err)
 	ic.p.broker.auditRequest(ic.sess, secretbroker.ActionEgressRequest, ic.host, ic.port, err, "")
 	writeRefusal(w, interceptStatus(err), err)
@@ -716,7 +793,7 @@ func (ic *interceptedConn) webSocket(ctx context.Context, w http.ResponseWriter,
 		ic.refuse(w, fmt.Errorf("%w: the connection cannot be handed over", ErrProtocolRefused))
 		return
 	}
-	out := ic.outbound(ctx, r, inj)
+	out := ic.outbound(ctx, r)
 	out.Header.Del("Accept-Encoding")
 	out.Header.Set("Connection", "Upgrade")
 	out.Header.Set("Upgrade", r.Header.Get("Upgrade"))
@@ -727,56 +804,44 @@ func (ic *interceptedConn) webSocket(ctx context.Context, w http.ResponseWriter,
 		ic.refuse(w, err)
 		return
 	}
-	raw, err := ic.dialUpstream(ctx, "tcp", "")
+	cert, _, err := clientCertFor(inj)
 	if err != nil {
-		ic.refuse(w, ic.upstreamErr(err))
+		ic.refuse(w, err)
 		return
 	}
-	defer raw.Close()
-	// The handshake is bounded, and ends with the request: a destination
-	// that never answers must not hold the handler, and the connection with
-	// it, for as long as the session lives.
-	_ = raw.SetDeadline(time.Now().Add(ic.p.opts.dialTimeout()))
-	stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Now()) })
-	upstream := tls.Client(raw, ic.tlsConfigFor(roots, "http/1.1"))
-	if err := upstream.HandshakeContext(ctx); err != nil {
-		stop()
-		ic.refuse(w, ic.upstreamErr(err))
-		return
-	}
-	if err := out.Write(upstream); err != nil {
-		stop()
-		ic.refuse(w, ic.upstreamErr(err))
-		return
-	}
-	br := bufio.NewReader(upstream)
-	resp, err := http.ReadResponse(br, out)
-	if !stop() || err != nil {
-		if err == nil {
-			_ = resp.Body.Close()
-		}
+	// The handshake goes through the credential's exchange like any request
+	// — a Digest challenge answered, an access token obtained, a signature
+	// made — over a connection of its own that is kept for the relay.
+	up := &upgradeTripper{ic: ic, ctx: ctx, roots: roots, cert: cert}
+	defer up.close()
+	x := ic.exchange(out, inj, up)
+	defer x.close()
+	resp, err := x.send(ctx)
+	if err != nil {
 		if ctx.Err() == nil {
-			ic.refuse(w, ic.upstreamErr(errors.Join(err, errors.New("the handshake did not finish"))))
+			ic.refuseWith(w, ic.sendErr(inj, err), x.scrubber())
 		}
 		return
 	}
-	_ = raw.SetDeadline(time.Time{})
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		defer resp.Body.Close()
-		if err := writeAnswer(w, r.Method, resp, answerOptions{scrub: ic.sess.scrubber, bound: true}); err != nil &&
+		defer x.recordRejected()
+		if err := writeAnswer(w, r.Method, resp, answerOptions{scrub: x.scrubber, bound: true}); err != nil &&
 			!errors.Is(err, errAnswerStarted) {
-			ic.refuse(w, err)
+			ic.refuseWith(w, err, x.scrubber())
 		}
 		return
 	}
+	upstream, br := up.conn, up.br
 	client, cbuf, err := hj.Hijack()
 	if err != nil {
 		return
 	}
 	defer client.Close()
 	h := resp.Header.Clone()
-	deleteHeaders(h, "Sec-Websocket-Extensions", "Set-Cookie", "Set-Cookie2")
-	scrubHeader(h, ic.sess.scrubber())
+	deleteHeaders(h, "Sec-Websocket-Extensions", "Set-Cookie", "Set-Cookie2", "Authentication-Info",
+		"Proxy-Authentication-Info")
+	scrubHeader(h, x.scrubber())
 	if _, err := cbuf.WriteString("HTTP/1.1 101 Switching Protocols\r\n"); err != nil {
 		return
 	}
@@ -793,7 +858,7 @@ func (ic *interceptedConn) webSocket(ctx context.Context, w http.ResponseWriter,
 		_, _ = io.Copy(upstream, cbuf.Reader)
 		_ = upstream.Close()
 	}()
-	sw := newScrubWriter(client, ic.sess.scrubber)
+	sw := newScrubWriter(client, x.scrubber)
 	if _, err := io.Copy(sw, br); err != nil {
 		sw.Abort()
 	} else {
@@ -802,4 +867,66 @@ func (ic *interceptedConn) webSocket(ctx context.Context, w http.ResponseWriter,
 	_ = client.Close()
 	_ = upstream.Close()
 	<-done
+}
+
+// upgradeTripper sends a WebSocket handshake over a connection of its own and
+// keeps the connection of the last one it sent, for the relay. A scheme that
+// sends the handshake twice — a Digest challenge answered — gets a new
+// connection for each.
+type upgradeTripper struct {
+	ic    *interceptedConn
+	ctx   context.Context
+	roots *x509.CertPool
+	cert  *tls.Certificate
+
+	raw  net.Conn
+	conn *tls.Conn
+	br   *bufio.Reader
+}
+
+// RoundTrip dials the destination, makes the TLS handshake and sends req,
+// returning the answer's head with its connection kept.
+func (u *upgradeTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	u.close()
+	ctx := u.ctx
+	raw, err := u.ic.dialUpstream(ctx, "tcp", "")
+	if err != nil {
+		return nil, err
+	}
+	// The handshake is bounded, and ends with the request: a destination
+	// that never answers must not hold the handler, and the connection with
+	// it, for as long as the session lives.
+	_ = raw.SetDeadline(time.Now().Add(u.ic.p.opts.dialTimeout()))
+	stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Now()) })
+	upstream := tls.Client(raw, u.ic.tlsConfigFor(u.roots, u.cert, "http/1.1"))
+	if err := upstream.HandshakeContext(ctx); err != nil {
+		stop()
+		_ = raw.Close()
+		return nil, err
+	}
+	if err := req.Write(upstream); err != nil {
+		stop()
+		_ = raw.Close()
+		return nil, err
+	}
+	br := bufio.NewReader(upstream)
+	resp, err := http.ReadResponse(br, req)
+	if !stop() || err != nil {
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		_ = raw.Close()
+		return nil, errors.Join(err, errors.New("the handshake did not finish"))
+	}
+	_ = raw.SetDeadline(time.Time{})
+	u.raw, u.conn, u.br = raw, upstream, br
+	return resp, nil
+}
+
+// close drops the kept connection.
+func (u *upgradeTripper) close() {
+	if u.raw != nil {
+		_ = u.raw.Close()
+		u.raw, u.conn, u.br = nil, nil, nil
+	}
 }

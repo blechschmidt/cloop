@@ -75,10 +75,14 @@ var foreignSecretsSet = map[string]string{
 var proxyCredentialConsumers = map[string]string{
 	"pkg/egressbroker": "the egress proxy (Task 20538): it asks for the credential per request on a connection it " +
 		"terminated or a plain-HTTP request it parsed, writes it into the request it sends upstream and nowhere " +
-		"else, and scrubs it from every answer it relays to the workload. The one hand-off it makes is " +
-		"Options.OnPresent, which is given the values as strings for the hub to add to the run's output " +
-		"redaction and push scan, both held in the hub process's memory and never written into a spec, an " +
-		"environment, a file or a lease",
+		"else, and scrubs it from every answer it relays to the workload. Since Task 20539 it also works out " +
+		"what a credential is presented as — a Digest answer, an AWS SigV4 signature, an OAuth 2.0 access " +
+		"token it obtains from the credential's token endpoint and caches in its own memory, a client " +
+		"certificate in its own TLS handshake — and hands a refresh token the endpoint rotated to the secret " +
+		"broker to seal (RotateRefreshToken); the endpoint's answer never reaches the workload. The one " +
+		"hand-off it makes is Options.OnPresent, which is given the values as strings for the hub to add to " +
+		"the run's output redaction and push scan, both held in the hub process's memory and never written " +
+		"into a spec, an environment, a file or a lease",
 }
 
 // proxyOnlyNames are the exported names whose use outside pkg/secretbroker
@@ -399,11 +403,31 @@ func TestOnlyTheProxyAccessorOpensForTheProxy(t *testing.T) {
 	allowed := map[string]bool{
 		"Broker.ProxyCredential": true, "payloadUse.admits": true, "payloadUse.String": true,
 	}
-	foundAccessor := false
+	// useRefreshRotation (Task 20539) is the other use that opens a
+	// proxy-only credential: named by (*Broker).RotateRefreshToken, which
+	// returns nothing but an error, and by payloadUse's own methods.
+	rotationAllowed := map[string]bool{
+		"Broker.RotateRefreshToken": true, "payloadUse.admits": true, "payloadUse.String": true,
+	}
+	foundAccessor, foundRotation := false, false
 	for _, bf := range parseBrokerFiles(t) {
 		enclosing(bf.file, func(n ast.Node, where string) {
 			switch v := n.(type) {
 			case *ast.Ident:
+				if v.Name == "useRefreshRotation" {
+					if rotationAllowed[where] && bf.name == "proxyonly.go" ||
+						where == "Broker.RotateRefreshToken" && bf.name == "refreshrotate.go" {
+						if where == "Broker.RotateRefreshToken" {
+							foundRotation = true
+						}
+						return
+					}
+					t.Errorf("%s/%s:%s names useRefreshRotation.\n"+
+						"    useRefreshRotation opens a proxy-only credential to replace its refresh token, and only\n"+
+						"    (*Broker).RotateRefreshToken may use it: it seals the payload again and returns nothing\n"+
+						"    of it.", secretbrokerDir, bf.name, where)
+					return
+				}
 				if v.Name != "useProxy" {
 					return
 				}
@@ -446,6 +470,9 @@ func TestOnlyTheProxyAccessorOpensForTheProxy(t *testing.T) {
 	}
 	if !foundAccessor {
 		t.Error("(*Broker).ProxyCredential no longer names useProxy; this gate is checking nothing")
+	}
+	if !foundRotation {
+		t.Error("(*Broker).RotateRefreshToken no longer names useRefreshRotation; this gate is checking nothing")
 	}
 }
 

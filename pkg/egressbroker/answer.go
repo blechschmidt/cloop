@@ -54,7 +54,10 @@ func writeAnswer(w http.ResponseWriter, method string, resp *http.Response, o an
 	h := sanitizeHeaders(resp.Header)
 	scrubbing := o.bound || o.scrubbing || o.scrub() != nil
 	if o.bound {
-		deleteHeaders(h, "Set-Cookie", "Set-Cookie2")
+		// Authentication-Info answers the proxy's own Digest credential: its
+		// rspauth is a hash of the password, which an offline guess at the
+		// password starts from.
+		deleteHeaders(h, boundAnswerDropped...)
 		if resp.StatusCode == http.StatusPartialContent {
 			return fmt.Errorf("%w: a partial answer from a destination a credential is bound to", ErrUnscrubbable)
 		}
@@ -124,7 +127,10 @@ func writeAnswer(w http.ResponseWriter, method string, resp *http.Response, o an
 		if o.scrub().contains(k) {
 			continue
 		}
-		if o.bound && (strings.EqualFold(k, "Set-Cookie") || strings.EqualFold(k, "Set-Cookie2")) {
+		// A trailer is a header that arrives late: what a bound answer may
+		// not carry in its header it may not carry here either (RFC 7616
+		// §3.5 sends Authentication-Info as a trailer for auth-int).
+		if o.bound && namedAmong(k, boundAnswerDropped) {
 			continue
 		}
 		for _, v := range vs {
@@ -132,6 +138,22 @@ func writeAnswer(w http.ResponseWriter, method string, resp *http.Response, o an
 		}
 	}
 	return nil
+}
+
+// boundAnswerDropped are the fields an answer from a destination a credential
+// is bound to never carries to the workload, as headers or as trailers: a
+// session the destination opens for the credential, and the destination's
+// answer to the proxy's own Digest credential.
+var boundAnswerDropped = []string{"Set-Cookie", "Set-Cookie2", "Authentication-Info", "Proxy-Authentication-Info"}
+
+// namedAmong reports whether name is one of names, in any case.
+func namedAmong(name string, names []string) bool {
+	for _, n := range names {
+		if strings.EqualFold(name, n) {
+			return true
+		}
+	}
+	return false
 }
 
 // answerEncoding reads every Content-Encoding field of an answer. It returns
@@ -177,6 +199,25 @@ func writeRefusal(w http.ResponseWriter, status int, err error) {
 // interceptStatus maps a refusal on a terminated connection to its status.
 func interceptStatus(err error) int {
 	switch {
+	case errors.Is(err, ErrTokenEndpoint):
+		// A token endpoint the run's grant does not reach is a policy
+		// refusal; one that failed is the upstream's.
+		if errors.Is(err, ErrHostNotAllowed) || errors.Is(err, ErrPortNotAllowed) || errors.Is(err, ErrDestinationBlocked) {
+			return http.StatusForbidden
+		}
+		return http.StatusBadGateway
+	case errors.Is(err, ErrBodyTooLarge):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, ErrProxyBusy):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, ErrChallenge):
+		return http.StatusBadGateway
+	case errors.Is(err, ErrSigningRefused):
+		return http.StatusBadRequest
+	case errors.Is(err, ErrCredentialRejected):
+		// Only refused, not relayed, when there is no answer to relay: a
+		// client certificate refused in the TLS handshake.
+		return http.StatusBadGateway
 	case errors.Is(err, ErrMisdirected):
 		return http.StatusMisdirectedRequest
 	case errors.Is(err, ErrProtocolRefused):
