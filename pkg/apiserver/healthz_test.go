@@ -12,25 +12,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blechschmidt/cloop/internal/statedbtest"
 	"github.com/blechschmidt/cloop/pkg/state"
-	"github.com/blechschmidt/cloop/pkg/statedb"
 )
 
-// initStateDB creates a minimal but valid .cloop/state.db at workDir so the
-// readiness check can stat + open + ping it. The file remains on disk after
-// the helper closes its handle.
+// initStateDB puts a fully migrated, empty .cloop/state.db at workDir so the
+// readiness check can stat + open + ping it. It copies the migrated template
+// rather than migrating: a migration under -race is seconds of CPU, and the
+// parallel subtests' migrations once starved another subtest's probe past its
+// one-second budget in CI ("statedb ping: context deadline exceeded").
 func initStateDB(t *testing.T, workDir string) string {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(workDir, ".cloop"), 0o755); err != nil {
-		t.Fatalf("mkdir .cloop: %v", err)
-	}
 	dbPath := state.StateDBPath(workDir)
-	db, err := statedb.Open(dbPath)
-	if err != nil {
-		t.Fatalf("statedb.Open: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("statedb.Close: %v", err)
+	if !statedbtest.Seed(t, dbPath) {
+		t.Fatalf("a database is already at %s", dbPath)
 	}
 	return dbPath
 }
