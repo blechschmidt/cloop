@@ -259,9 +259,16 @@ func (r *reproduceRunner) run(ctx context.Context, rs runSpec) (*taskreplay.RunO
 	spec = applyGitProxyTrust(spec)
 	// An agent re-run's Claude credential stays on the hub too (Task 20435),
 	// behind a relay session standing on the lease this call closes.
-	if spec, _, err = applyModelRelay(spec, ex, rs.ProjectDir, lease, relayDispatch{
+	var relayed string
+	if spec, relayed, err = applyModelRelay(spec, ex, rs.ProjectDir, lease, relayDispatch{
 		runID: runID, payer: harnessClear.relayPayerFor(), provider: harnessClear.relayProviderFor(ex, rs.ProjectDir),
 	}); err != nil {
+		return nil, err
+	}
+	// The project's bound credentials against the lease's, the git proxy's
+	// and the relay's hosts (Task 20541).
+	if spec, err = applyEgressCoexistence(spec, egress, ex, harnessClear.relayProviderFor(ex, rs.ProjectDir),
+		relayed != ""); err != nil {
 		return nil, err
 	}
 	spec = labelHubCATrust(spec, ex)

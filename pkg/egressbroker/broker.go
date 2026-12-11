@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blechschmidt/cloop/pkg/hubca"
 	"github.com/blechschmidt/cloop/pkg/hubmetrics"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 )
@@ -350,6 +351,17 @@ type RedeemRequest struct {
 	// them, presenting the credential bound to it. Without it, or when the
 	// project binds no SSH destination, such a CONNECT is a tunnel too.
 	SSHRelay bool
+	// Reach are the destinations the session may reach under its project's
+	// credential bindings, beyond what its grant names (Task 20541): the
+	// destinations of the project's active bindings that the hub checked, at
+	// dispatch, against the firewall superset of the executor the run is on.
+	// Each is reached only while a binding still names it, and only at a
+	// public address (bindreach.go).
+	Reach []secretbroker.Destination
+	// BindingsOnly redeems the session for the project's credential bindings
+	// alone, with no egress grant: its policy is Reach and nothing else, its
+	// quotas the broker's defaults. GrantID must be empty and Reach not.
+	BindingsOnly bool
 }
 
 // Redeem mints a single-use proxy credential for the first active grant that
@@ -385,11 +397,18 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 		RunID:      req.RunID,
 	}
 
+	reach, err := normalizeReach(req.Reach)
+	if err != nil {
+		return nil, b.deny(base, err)
+	}
+	now := b.now()
+	if req.BindingsOnly {
+		return b.redeemForBindings(ctx, req, r, base, reach, now)
+	}
 	grants, err := b.store.ListGrants()
 	if err != nil {
 		return nil, b.deny(base, fmt.Errorf("%w: list grants: %v", ErrGrantNotFound, err))
 	}
-	now := b.now()
 
 	var chosen *Grant
 	var lastReason string
@@ -434,6 +453,47 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 		return nil, b.deny(base, fmt.Errorf("%w: %s", ErrNoGrant, lastReason))
 	}
 
+	snapshot := *chosen
+	if snapshot.MaxBytesUp == 0 {
+		snapshot.MaxBytesUp = b.defaultUp
+	}
+	if snapshot.MaxBytesDown == 0 {
+		snapshot.MaxBytesDown = b.defaultDown
+	}
+	return b.issue(ctx, req, r, base, snapshot, reach, now)
+}
+
+// redeemForBindings issues a session for a project's credential bindings
+// alone (RedeemRequest.BindingsOnly, Task 20541): no grant is chosen, the
+// policy is the bound destinations the hub checked, and the quotas are the
+// broker's defaults.
+func (b *Broker) redeemForBindings(ctx context.Context, req RedeemRequest, r secretbroker.Requester,
+	base secretbroker.Event, reach []secretbroker.Destination, now time.Time) (*Redemption, error) {
+	switch {
+	case strings.TrimSpace(req.GrantID) != "":
+		return nil, b.deny(base, fmt.Errorf("%w: a session for the project's bindings alone names no grant",
+			ErrInvalidGrant))
+	case len(reach) == 0:
+		countRefusal(ErrNoGrant)
+		return nil, b.deny(base, fmt.Errorf("%w: the session would be for the project's credential bindings, "+
+			"and none was given to reach", ErrNoGrant))
+	case b.injector == nil:
+		countRefusal(ErrNoGrant)
+		return nil, b.deny(base, fmt.Errorf("%w: this proxy presents no credentials, so a session for the "+
+			"project's credential bindings would serve nothing", ErrNoGrant))
+	case r.ProjectID == "":
+		return nil, b.deny(base, fmt.Errorf("%w: a session for credential bindings needs the project they are "+
+			"bound to", ErrInvalidGrant))
+	}
+	snapshot := Grant{MaxBytesUp: b.defaultUp, MaxBytesDown: b.defaultDown}
+	return b.issue(ctx, req, r, base, snapshot, reach, now)
+}
+
+// issue mints the session for the policy snapshot chosen — a grant's, or a
+// bindings-only session's (snapshot.ID "") — records it, and makes it live.
+func (b *Broker) issue(ctx context.Context, req RedeemRequest, r secretbroker.Requester, base secretbroker.Event,
+	snapshot Grant, reach []secretbroker.Destination, now time.Time) (*Redemption, error) {
+	actor := base.Actor
 	id, err := newSessionID()
 	if err != nil {
 		return nil, err
@@ -442,16 +502,9 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 	if err != nil {
 		return nil, err
 	}
-	snapshot := *chosen
-	if snapshot.MaxBytesUp == 0 {
-		snapshot.MaxBytesUp = b.defaultUp
-	}
-	if snapshot.MaxBytesDown == 0 {
-		snapshot.MaxBytesDown = b.defaultDown
-	}
 	sess := &Session{
 		ID:         id,
-		GrantID:    chosen.ID,
+		GrantID:    snapshot.ID,
 		Grant:      snapshot,
 		ExecutorID: r.ExecutorID,
 		ProjectID:  r.ProjectID,
@@ -463,12 +516,19 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 		doneCh:     make(chan struct{}),
 		// Who it was issued to, and nothing else of the request: the executor
 		// as the hub recorded it, for the project (Task 20432).
-		requester: secretbroker.NewRequester(r.Executor(), secretbroker.RequestScope{ProjectID: r.ProjectID}),
+		requester:  secretbroker.NewRequester(r.Executor(), secretbroker.RequestScope{ProjectID: r.ProjectID}),
+		boundReach: reach,
 	}
-	sess.setExpiry(chosen.SessionDeadline(now, b.maxSessionTTL))
+	sess.setExpiry(snapshot.SessionDeadline(now, b.maxSessionTTL))
 	var interceptNote string
+	var interceptHosts []string
 	if req.Intercept {
-		sess.intercept, interceptNote = b.mintInterceptCA(ctx, r.ProjectID)
+		var ca *hubca.InterceptCA
+		ca, interceptHosts, interceptNote = b.mintInterceptCA(ctx, r.ProjectID, id, token)
+		if ca != nil {
+			sess.intercept.Store(ca)
+			sess.interceptPEM = ca.CertPEM()
+		}
 	}
 	var relayNote, knownHosts string
 	if req.SSHRelay {
@@ -483,6 +543,7 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 	}
 	proxyURL, err := buildProxyURL(endpoint, sess.ID, token)
 	if err != nil {
+		sess.end("its proxy URL could not be built")
 		return nil, b.deny(base, err)
 	}
 
@@ -509,26 +570,32 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 	// in which case the session is already in the map and Revoke's snapshot
 	// closes it. Checking before the insert would leave a window where
 	// neither happens and a live session outlives its authority.
-	if fresh, ferr := b.store.GetGrant(chosen.ID); ferr != nil || !fresh.Active(b.now()) {
-		b.CloseSession(sess.ID, "grant became inactive during redemption")
-		reason := "grant was revoked or expired during redemption"
-		why := fresh.DenySentinel()
-		if ferr != nil {
-			reason = "grant disappeared during redemption"
-			why = ErrNoGrant
+	if snapshot.ID != "" {
+		if fresh, ferr := b.store.GetGrant(snapshot.ID); ferr != nil || !fresh.Active(b.now()) {
+			b.CloseSession(sess.ID, "grant became inactive during redemption")
+			reason := "grant was revoked or expired during redemption"
+			why := fresh.DenySentinel()
+			if ferr != nil {
+				reason = "grant disappeared during redemption"
+				why = ErrNoGrant
+			}
+			countRefusal(why)
+			return nil, b.deny(base, fmt.Errorf("%w: %s", ErrNoGrant, reason))
 		}
-		countRefusal(why)
-		return nil, b.deny(base, fmt.Errorf("%w: %s", ErrNoGrant, reason))
 	}
 
 	ev := base
-	ev.GrantID = chosen.ID
-	ev.Subject = chosen.Subject.String()
-	ev.Constraints = snapshot.Summary()
+	ev.GrantID = snapshot.ID
+	ev.Subject = snapshot.Subject.String()
+	ev.Constraints = sessionConstraints(snapshot, reach)
 	ev.LeaseID = sess.ID
 	ev.ExpiresAt = sess.ExpiresAt()
 	ev.Decision = secretbroker.DecisionAllow
 	ev.Reason = "proxy session issued"
+	if snapshot.ID == "" {
+		ev.Subject = string(secretbroker.SubjectProject) + ":" + r.ProjectID
+		ev.Reason = "proxy session issued for the project's credential bindings, with no egress grant"
+	}
 	if interceptNote != "" {
 		ev.Reason += "; " + interceptNote
 	}
@@ -543,8 +610,9 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 
 	red := &Redemption{Session: sess, Token: token, ProxyURL: proxyURL,
 		NoProxy: append([]string(nil), req.NoProxy...)}
-	if sess.intercept != nil {
-		red.InterceptCA = sess.intercept.CertPEM()
+	if len(sess.interceptPEM) > 0 {
+		red.InterceptCA = append([]byte(nil), sess.interceptPEM...)
+		red.InterceptHosts = interceptHosts
 	}
 	if knownHosts != "" {
 		red.SSHKnownHosts = knownHosts
@@ -606,6 +674,9 @@ func (b *Broker) ExtendSession(ctx context.Context, id string) (time.Time, error
 	}
 	b.recordExtension(sess)
 	ev.Subject = g.Subject.String()
+	if sess.GrantID == "" {
+		ev.Subject = string(secretbroker.SubjectProject) + ":" + sess.ProjectID
+	}
 	ev.ExpiresAt = sess.ExpiresAt()
 	ev.Decision = secretbroker.DecisionAllow
 	ev.Reason = "proxy session renewed"
@@ -633,6 +704,12 @@ func (b *Broker) RecheckSession(id string) error {
 // recheckGrant re-reads the session's grant and refuses one that has been
 // revoked, has expired, or is no longer issued to the session's requester.
 func (b *Broker) recheckGrant(sess *Session, now time.Time) (Grant, error) {
+	if sess.GrantID == "" {
+		// A session for its project's credential bindings alone (Task
+		// 20541): there is no grant to re-read. What it reaches is asked of
+		// the bindings as they stand, at every connection (bindreach.go).
+		return sess.Grant, nil
+	}
 	g, err := b.store.GetGrant(sess.GrantID)
 	if err != nil {
 		return Grant{}, fmt.Errorf("%w: grant %s can no longer be read", ErrNoGrant, sess.GrantID)

@@ -366,7 +366,22 @@ const (
 	// an interim frame and would answer it with a protocol error, so an agent
 	// only sends them on a session that negotiated v32. See
 	// MinInterimProjectResultVersion.
-	ProtocolVersion = 32
+	//
+	// v33 makes the agent honour Spec.EgressTrust (Task 20541): for a run
+	// whose project binds proxy-only credentials, the hub's egress proxy
+	// session comes with its interception CA — name-constrained to the bound
+	// https hosts — and the SSH relay's known_hosts line for the bound ssh
+	// hosts. The agent's drivers write them, with the ssh_config that sends
+	// OpenSSH through the relay, where the workload reads them (read-only at
+	// executor.SandboxEgressDir in a container, a private directory beside a
+	// host process) and set the variables naming them. No frame changes; the
+	// field rides inside the Spec, public like Spec.GitCA. Gated on the hub
+	// side and refused, not degraded: an older agent ignores the field, and
+	// its run would reach the bound hosts with no credential presented and
+	// fail in ways nothing names — or, worse, look like it worked — so the
+	// hub refuses the dispatch and names the upgrade. See
+	// MinEgressTrustVersion.
+	ProtocolVersion = 33
 	// MinProtocolVersion is the oldest version this build still accepts.
 	MinProtocolVersion = 1
 	// MinRevocationVersion is the first version whose agents understand the
@@ -646,6 +661,15 @@ const MinProjectConfinementVersion = 30
 // SupportsProjectConfinement reports whether an agent speaking this protocol
 // version honours Spec.ConfineToProject.
 func SupportsProjectConfinement(version int) bool { return version >= MinProjectConfinementVersion }
+
+// MinEgressTrustVersion is the first protocol whose agents place the egress
+// proxy's trust for a workload (Spec.EgressTrust, Task 20541). An older agent
+// ignores the field.
+const MinEgressTrustVersion = 33
+
+// SupportsEgressTrust reports whether an agent speaking this protocol version
+// honours Spec.EgressTrust.
+func SupportsEgressTrust(version int) bool { return version >= MinEgressTrustVersion }
 
 // MinReadOnlyProjectsVersion is the first protocol whose agents place the
 // other projects a run may read (Spec.ReadOnly, Task 20501). An older agent

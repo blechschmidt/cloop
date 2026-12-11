@@ -118,6 +118,13 @@ type runEgress struct {
 
 	stopKeepalive func()
 	once          sync.Once
+
+	// bound are the destinations the session reaches under its project's
+	// credential bindings, bindingsOnly whether it holds no grant, and
+	// bindings the ids of the bindings it was issued for (Task 20541).
+	bound        []secretbroker.Destination
+	bindingsOnly bool
+	bindings     []string
 }
 
 // liveEgress is every run session this hub holds open.
@@ -319,6 +326,36 @@ func applyEgressSession(spec executor.Spec, ex executor.Executor, workDir string
 	}
 
 	svc := activeEgressProxy()
+	// A project that binds proxy-only credentials (Task 20541): its runs get
+	// a session whatever else is true, or are refused — never started without
+	// what the project bound presented. A project whose bindings cannot be
+	// read might bind some, so it is refused too.
+	bindings, bindErr := activeProjectBindings(svc, workDir)
+	if bindErr != nil {
+		if !egressProxyWanted.Load() {
+			// A hub that runs no egress proxy presents no binding to any
+			// run, and refuses a binding project's run when it can read
+			// the bindings; one failed read is no reason to refuse every
+			// other project's. Said in the hub's log.
+			fmt.Fprintf(os.Stderr, "ui: egress: read the credential bindings of %s: %v\n", workDir,
+				secretbroker.RedactString(bindErr.Error()))
+			bindings = nil
+		} else {
+			return spec, nil, &egressBindingsError{ProjectPath: workDir, ExecutorID: ex.ID(),
+				Reason: "its credential bindings could not be read: " + secretbroker.RedactString(bindErr.Error())}
+		}
+	}
+	if len(bindings) > 0 {
+		if recErr != nil {
+			// Which grant reaches the run turns on a record that cannot be
+			// read, and a run that went on would reach the bound hosts with
+			// nothing presented.
+			return spec, nil, &egressBindingsError{ProjectPath: workDir, ExecutorID: ex.ID(),
+				Reason: "the hub's record of the executor could not be read: " +
+					secretbroker.RedactString(recErr.Error())}
+		}
+		return applyBindingEgress(spec, ex, workDir, run, requester, named, bindings)
+	}
 	if recErr != nil {
 		// Which egress grants reach this run turns on a record that cannot be
 		// read: refused when the sandbox named one, as an unreadable grant

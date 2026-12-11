@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/blechschmidt/cloop/pkg/caps"
+	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/hostsandbox"
 	"github.com/blechschmidt/cloop/pkg/isolationprobe"
 )
@@ -31,5 +32,16 @@ func Main() {
 	if err := caps.Confine(); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 	}
+	// A run whose project binds credentials for the hub's egress proxy to
+	// present (Task 20541): the sandbox's own trust store, with the proxy
+	// session's CA added, for every program this process starts. Before
+	// anything can start one; a no-op outside such a run.
+	trustDir, err := executor.PrepareEgressTrust(executor.EgressTrustEnv{})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	}
 	Execute()
+	if trustDir != "" {
+		_ = os.RemoveAll(trustDir)
+	}
 }

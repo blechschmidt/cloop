@@ -1596,6 +1596,12 @@ func (e *Executor) choosePodImage(ctx context.Context, spec executor.Spec) (chos
 func (e *Executor) podRequestWith(spec executor.Spec, img chosenImage, handleID, namespace,
 	workspaceSecret string) (podRequest, error) {
 	image, prov := img.image, img.prov
+	// The egress proxy's trust (Task 20541): its files ride in the lease
+	// Secret, so they are decided here, where whether there is one is.
+	trustFiles, err := egressTrustFiles(spec.EgressTrust, podGitCA(spec.GitCA, e.opts.GitCABundle))
+	if err != nil {
+		return podRequest{}, err
+	}
 	req := podRequest{
 		ExecutorID:            e.id,
 		HandleID:              handleID,
@@ -1630,6 +1636,8 @@ func (e *Executor) podRequestWith(spec executor.Spec, img chosenImage, handleID,
 		SecretFiles:           spec.SecretFiles,
 		GitCABundle:           e.opts.GitCABundle,
 		GitCA:                 podGitCA(spec.GitCA, e.opts.GitCABundle),
+		EgressTrust:           spec.EgressTrust.Clone(),
+		EgressTrustFiles:      trustFiles,
 		ProjectSeed:           len(spec.ProjectSeed) > 0,
 		ReadOnly:              spec.ReadOnly,
 		ImageProvenance:       prov,
@@ -1696,7 +1704,8 @@ func (e *Executor) podRequestWith(spec executor.Spec, img chosenImage, handleID,
 	// from the same plans), so an environment of nothing but GIT_CONFIG_COUNT
 	// names a Secret nothing reads. A project seed is carried there too
 	// (projectresult.go).
-	if len(spec.SecretFiles) > 0 || len(spec.Env) > 0 || len(spec.ProjectSeed) > 0 || req.GitCA != nil {
+	if len(spec.SecretFiles) > 0 || len(spec.Env) > 0 || len(spec.ProjectSeed) > 0 || req.GitCA != nil ||
+		len(trustFiles) > 0 {
 		req.LeaseSecretName = leaseSecretName(handleID)
 	}
 

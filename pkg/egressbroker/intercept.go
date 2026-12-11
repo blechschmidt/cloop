@@ -52,6 +52,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/hubca"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 )
@@ -90,29 +91,38 @@ const (
 //
 // The CA's clock is the wall clock whatever the broker's: a workload checks
 // the certificates it is shown against its own time.
-func (b *Broker) mintInterceptCA(ctx context.Context, project string) (*hubca.InterceptCA, string) {
+//
+// Its key is derived from the session's id and token (Task 20541), so any hub
+// process the token is presented to can open the CA again from the
+// certificate the session's record keeps (bindreach.go).
+func (b *Broker) mintInterceptCA(ctx context.Context, project, sessionID, token string) (*hubca.InterceptCA, []string, string) {
 	if b.injector == nil {
-		return nil, "this proxy presents no credentials, so it terminates no TLS"
+		return nil, nil, "this proxy presents no credentials, so it terminates no TLS"
 	}
 	dests, err := b.injector.InjectionDestinations(ctx, project)
 	if err != nil {
-		return nil, "the project's credential bindings could not be read, so no TLS is terminated: " + err.Error()
+		return nil, nil, "the project's credential bindings could not be read, so no TLS is terminated: " + err.Error()
 	}
-	var hosts []string
+	var hosts, hostPorts []string
 	for _, d := range dests {
 		if d.Scheme == secretbroker.ProtocolHTTPS {
 			hosts = append(hosts, d.Host)
+			hostPorts = append(hostPorts, EgressHostPort(d.Host, d.Port))
 		}
 	}
 	if len(hosts) == 0 {
-		return nil, ""
+		return nil, nil, ""
 	}
-	ca, err := hubca.NewInterceptCA(hosts, nil)
+	key, err := interceptCAKey(sessionID, token)
 	if err != nil {
-		return nil, "no interception CA could be minted, so no TLS is terminated: " + err.Error()
+		return nil, nil, "no interception CA could be minted, so no TLS is terminated: " + err.Error()
 	}
-	return ca, "TLS to " + strings.Join(ca.Names(), ", ") + " is terminated with interception CA " +
-		hubca.Serial(ca.Certificate())
+	ca, err := hubca.NewInterceptCAWithKey(key, hosts, nil)
+	if err != nil {
+		return nil, nil, "no interception CA could be minted, so no TLS is terminated: " + err.Error()
+	}
+	return ca, executor.SortedEgressHosts(hostPorts), "TLS to " + strings.Join(ca.Names(), ", ") +
+		" is terminated with interception CA " + hubca.Serial(ca.Certificate())
 }
 
 // interceptPlan is a CONNECT the proxy terminates: its host and port and the
@@ -121,6 +131,12 @@ type interceptPlan struct {
 	host  string
 	port  int
 	dests []secretbroker.Destination
+	// viaBinding: the session reached the destination under its project's
+	// bindings rather than its grant (Task 20541).
+	viaBinding bool
+	// unopened: the session terminates TLS to the destination and its CA
+	// could not be opened, so the CONNECT is refused (Task 20541).
+	unopened bool
 }
 
 // planIntercept decides whether a CONNECT to host:port is terminated. It
@@ -128,7 +144,8 @@ type interceptPlan struct {
 // destination and the session still cannot present it.
 func (p *Proxy) planIntercept(ctx context.Context, sess *Session, host string, port int) (*interceptPlan, string) {
 	inj := p.broker.injector
-	if inj == nil || sess.intercept == nil || sess.ProjectID == "" {
+	ca := sess.interceptCA()
+	if inj == nil || (ca == nil && !sess.Intercepts()) || sess.ProjectID == "" {
 		return nil, ""
 	}
 	dests, err := inj.InjectionDestinations(ctx, sess.ProjectID)
@@ -139,7 +156,14 @@ func (p *Proxy) planIntercept(ctx context.Context, sess *Session, host string, p
 	if len(named) == 0 {
 		return nil, ""
 	}
-	if !sess.intercept.Permits(host) {
+	if ca == nil {
+		// A session restored from its record whose CA could not be opened
+		// with the token presented (Task 20541): its workload trusts the CA
+		// for this host, and a tunnel would carry its requests to the
+		// destination with nothing presented. Refused, saying why.
+		return &interceptPlan{host: host, port: port, unopened: true}, ""
+	}
+	if !ca.Permits(host) {
 		return nil, "a credential bound to " + host + " after this session was issued is not presented on it"
 	}
 	return &interceptPlan{host: host, port: port, dests: named}, ""
@@ -148,6 +172,14 @@ func (p *Proxy) planIntercept(ctx context.Context, sess *Session, host string, p
 // intercept serves a terminated CONNECT until the connection ends.
 func (p *Proxy) intercept(w http.ResponseWriter, sess *Session, dest Destination, plan *interceptPlan) {
 	host, port := plan.host, plan.port
+	if plan.unopened {
+		err := fmt.Errorf("%w: the session's interception CA could not be opened in this hub process, so the "+
+			"credential bound to %s cannot be presented", ErrCredentialRefused, host)
+		countInjectionRefusal(err)
+		p.broker.auditRequest(sess, secretbroker.ActionEgressConnect, host, port, err, "")
+		p.refuse(w, nil, nil, http.StatusBadGateway, err)
+		return
+	}
 	// Each terminated connection holds buffers on the hub, so a session may
 	// keep only so many open at once.
 	if !sess.beginIntercept() {
@@ -182,7 +214,15 @@ func (p *Proxy) intercept(w http.ResponseWriter, sess *Session, dest Destination
 	}
 	conn := &interceptConn{Conn: client, sess: sess, pending: pending, closed: make(chan struct{})}
 	ic := &interceptedConn{p: p, sess: sess, dest: dest, host: host, port: port,
-		transports: map[string]*http.Transport{}}
+		transports: map[string]*http.Transport{}, viaBinding: plan.viaBinding}
+	// Terminated because a binding names the destination, for as long as one
+	// does (Task 20541): within seconds of the last one ending, the
+	// connection ends, and the workload's next CONNECT is judged afresh.
+	release := p.holdReach(sess, []string{secretbroker.ProtocolHTTPS}, host, port, func(error) {
+		_ = conn.Close()
+		ic.closeUpstreams()
+	})
+	defer release()
 
 	// The connection is registered with its session as two handles, one per
 	// side: ending the session closes the workload's socket and every socket
@@ -263,6 +303,11 @@ type interceptedConn struct {
 	host string
 	port int
 
+	// viaBinding: the session reached the destination under its project's
+	// bindings, not its grant (Task 20541), so the grant's methods do not
+	// govern it.
+	viaBinding bool
+
 	requests atomic.Int64
 	// refusal is why the TLS handshake was refused, when it was.
 	refusal atomic.Pointer[error]
@@ -331,7 +376,11 @@ func (ic *interceptedConn) certificate(hello *tls.ClientHelloInfo) (*tls.Certifi
 			return nil, rerr
 		}
 	}
-	return ic.sess.intercept.Leaf(ic.host)
+	ca := ic.sess.interceptCA()
+	if ca == nil {
+		return nil, fmt.Errorf("%w: the session's interception CA is not open", ErrCredentialRefused)
+	}
+	return ca.Leaf(ic.host)
 }
 
 // ServeHTTP handles one request on the terminated connection.
@@ -360,6 +409,13 @@ func (ic *interceptedConn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ic.refuse(w, err)
 		return
 	}
+	if inj != nil {
+		// A request presenting a credential — a response still streaming, a
+		// WebSocket relayed for as long as it lives — ends within seconds of
+		// its binding (Task 20541).
+		release := ic.p.holdBinding(ic.sess, inj.BindingID, func(error) { cancel() })
+		defer release()
+	}
 	if upgradeOf(r) != "" {
 		ic.webSocket(ctx, w, r, inj)
 		return
@@ -383,9 +439,13 @@ func (ic *interceptedConn) admit(r *http.Request) error {
 		return err
 	}
 	// The method is visible here, as on the plain-HTTP path, so the grant's
-	// method list holds here too.
-	if err := ic.sess.Grant.CheckMethod(r.Method); err != nil {
-		return err
+	// method list holds here too — on a connection the grant reached. One
+	// the session reached under its project's bindings (Task 20541) is not
+	// the grant's to limit: the hub checked that the run reaches it anyway.
+	if !ic.viaBinding {
+		if err := ic.sess.Grant.CheckMethod(r.Method); err != nil {
+			return err
+		}
 	}
 	if up := upgradeOf(r); up != "" && !strings.EqualFold(up, "websocket") {
 		return fmt.Errorf("%w: an upgrade to %q", ErrProtocolRefused, clipText(up, 40))
@@ -878,6 +938,14 @@ func (ic *interceptedConn) webSocket(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 	defer client.Close()
+	// A relayed WebSocket carries the credential's authority for as long as
+	// it lives, so it ends within seconds of its binding (Task 20541): both
+	// sockets closed, which ends both copies below.
+	release := ic.p.holdBinding(ic.sess, inj.BindingID, func(error) {
+		_ = client.Close()
+		_ = upstream.Close()
+	})
+	defer release()
 	h := resp.Header.Clone()
 	deleteHeaders(h, "Sec-Websocket-Extensions", "Set-Cookie", "Set-Cookie2", "Authentication-Info",
 		"Proxy-Authentication-Info")

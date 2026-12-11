@@ -345,3 +345,43 @@ func VirtualLevel(vs executor.VirtualSpec) *Rules {
 	}
 	return NetworkLevel(vs.Sandbox.Network)
 }
+
+// Superset is the firewall superset of the executor a workload lands on: the
+// executor's configured level, the device's stored rule set and the
+// executor's own level, composed outermost first — what any project's run
+// there may reach at most, before the project's own rules narrow it. nil means
+// none of the three filters, so the executor's sandboxes reach the network
+// unfiltered. name says where the bound came from, for a sentence.
+//
+// The egress proxy reaches the destinations a project bound credentials to on
+// its runs' behalf, and a destination outside this superset is one the
+// executor's operator did not let its sandboxes reach (Task 20541).
+func Superset(ex executor.Executor) (*Rules, string, error) {
+	if ex == nil {
+		return nil, "", nil
+	}
+	pos := executor.PostureOf(ex)
+	var device *Rules
+	if src := currentSource(); src != nil {
+		d, err := src.DeviceFirewall(pos.DeviceID)
+		if err != nil {
+			return nil, "", fmt.Errorf("%w: device %s's firewall rules could not be read: %v",
+				executor.ErrUnsupported, pos.DeviceID, err)
+		}
+		device = d
+	}
+	levels := []Level{
+		{Kind: "config", Name: "executor " + ex.ID() + "'s configuration", Rules: pos.Config},
+		{Kind: "device", Name: "device " + pos.DeviceID + "'s firewall", Rules: device},
+		{Kind: "own", Name: ownName(pos), Rules: pos.Own},
+	}
+	cur, err := Chain(levels)
+	if err != nil {
+		return nil, "", err
+	}
+	if cur == nil {
+		return nil, "", nil
+	}
+	eff := CloseMetadata(*cur)
+	return &eff, describeLevels(levels), nil
+}

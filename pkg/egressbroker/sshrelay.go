@@ -86,9 +86,6 @@ const (
 	// sshRelayHostCertLifetime is how long a host certificate the relay
 	// presents is valid. A workload checks it once, at the handshake.
 	sshRelayHostCertLifetime = 12 * time.Hour
-	// sshRelayRecheck is how often a relayed connection asks again whether its
-	// binding still stands, so one unbound mid-connection ends it.
-	sshRelayRecheck = 30 * time.Second
 	// maxSSHRelaysPerSession bounds the connections one session may have the
 	// proxy relay at once. Each holds two SSH connections on the hub, and
 	// each of their channels a window of what a peer may send before the

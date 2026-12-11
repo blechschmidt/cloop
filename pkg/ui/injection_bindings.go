@@ -41,5 +41,8 @@ func (s *Server) dropProjectBindings(r *http.Request, entry multiui.ProjectEntry
 		return err
 	}
 	_, err = b.UnbindProject(r.Context(), entry.Path, s.auditActor(r), "the project was removed from the hub")
+	// A run of the project still holding a connection on the strength of a
+	// binding loses it now, not at the proxy's next check (Task 20541).
+	kickEgressBindings()
 	return err
 }

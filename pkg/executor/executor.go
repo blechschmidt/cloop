@@ -535,6 +535,17 @@ type Spec struct {
 	// gitca.go.
 	GitCA *GitCA `json:"git_ca,omitempty"`
 
+	// EgressTrust is what this workload needs to use the credentials its
+	// project bound for the hub's egress proxy to present (Task 20541): the
+	// session's interception CA, constrained to the bound https hosts, and
+	// the SSH relay's known_hosts line for the bound ssh hosts. Public, like
+	// GitCA; the session credential stays in Env, declared sensitive, and
+	// the bound credentials never leave the proxy. Each driver writes the
+	// files (EgressTrust.Files) where the workload can read them and sets the
+	// variables naming them (EgressTrust.Apply). nil when the session
+	// presents nothing. Never set without EgressProxy. See egresstrust.go.
+	EgressTrust *EgressTrust `json:"egress_trust,omitempty"`
+
 	// Secrets attributes parts of Env and the filesystem to the secret
 	// leases that produced them, so a driver can take an individual
 	// credential back mid-run. See SecretBinding.
@@ -812,6 +823,18 @@ func (s Spec) Validate() error {
 	}
 	if s.EgressProxy != nil {
 		if err := s.EgressProxy.Validate(); err != nil {
+			return err
+		}
+	}
+	// What a driver writes into a sandbox for the egress proxy's credential
+	// presentation (Task 20541): checked where every driver starts from, so a
+	// CA that is not a name-constrained CA certificate reaches no filesystem.
+	if s.EgressTrust != nil {
+		if s.EgressProxy == nil {
+			return fmt.Errorf("%w: egress_trust is set without egress_proxy; it is the trust of a proxy "+
+				"session, and the workload was given none", ErrInvalidSpec)
+		}
+		if err := s.EgressTrust.Validate(); err != nil {
 			return err
 		}
 	}

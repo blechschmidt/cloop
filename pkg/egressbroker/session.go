@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/hubca"
 	"github.com/blechschmidt/cloop/pkg/hubmetrics"
 	"github.com/blechschmidt/cloop/pkg/redact"
@@ -125,8 +126,20 @@ type Session struct {
 
 	// intercept is the CA the session's workload trusts for the https
 	// destinations its project had proxy-only credentials bound to when it
-	// was redeemed (Task 20538); nil when the session terminates no TLS.
-	intercept *hubca.InterceptCA
+	// was redeemed (Task 20538); nil when the session terminates no TLS, or
+	// when this process restored it and no CONNECT has presented the token
+	// its key is derived from yet (bindreach.go). Read it with interceptCA.
+	intercept atomic.Pointer[hubca.InterceptCA]
+	// interceptPEM is that CA's certificate, kept in the session's record so
+	// a process restoring the session can open the CA again (Task 20541).
+	// Fixed at redemption or restore. interceptMu serialises the opening.
+	interceptPEM []byte
+	interceptMu  sync.Mutex
+	// boundReach are the destinations the session reaches under its
+	// project's credential bindings, as the hub checked them at dispatch
+	// (RedeemRequest.Reach, Task 20541). Fixed at redemption or restore; each
+	// still needs a binding standing to be reached (bindreach.go).
+	boundReach []secretbroker.Destination
 	// presented is what the session has presented (inject.go).
 	presented presentation
 	// intercepting counts the session's terminated connections.
@@ -278,7 +291,7 @@ func (s *Session) scrubber() *scrubber {
 
 // Intercepts reports whether the session terminates TLS to the destinations
 // its project bound proxy-only credentials to.
-func (s *Session) Intercepts() bool { return s != nil && s.intercept != nil }
+func (s *Session) Intercepts() bool { return s != nil && len(s.interceptPEM) > 0 }
 
 // connSet is a group of connections closed together.
 //
@@ -391,9 +404,9 @@ func (s *Session) end(reason string) bool {
 	s.tunnelsCut.Store(int64(s.live.count() / 2))
 	s.doneOnce.Do(func() { close(s.doneCh) })
 	s.live.closeAll()
-	if s.intercept != nil {
+	if ca := s.intercept.Load(); ca != nil {
 		// What the CA signed for this session dies with it.
-		s.intercept.Retire()
+		ca.Retire()
 	}
 	return true
 }
@@ -554,6 +567,10 @@ type Redemption struct {
 	// workload trusts it, for the hosts its name constraints permit and no
 	// others. Public.
 	InterceptCA []byte
+	// InterceptHosts are the https destinations the interception CA was
+	// minted for, as "host:port" (Task 20541): the URLs the workload's git
+	// trusts it for (executor.EgressTrust.HTTPSHosts).
+	InterceptHosts []string
 	// SSHKnownHosts is the known_hosts line the workload's OpenSSH trusts the
 	// session's SSH relay with (Task 20540): an @cert-authority line naming
 	// the project's SSH-bound hosts and the relay CA's public key. Empty when
@@ -574,32 +591,28 @@ func (r Redemption) SSHConfig(knownHostsPath, connect string) string {
 	if r.SSHKnownHosts == "" || len(r.SSHHosts) == 0 {
 		return ""
 	}
-	seen := map[string]bool{}
-	var hosts []string
-	for _, h := range r.SSHHosts {
-		name := h
-		if strings.HasPrefix(h, "[") {
-			if end := strings.Index(h, "]"); end > 0 {
-				name = h[1:end]
-			}
-		}
-		if !seen[name] {
-			seen[name] = true
-			hosts = append(hosts, name)
-		}
+	// One rendering for the hub and every driver (Task 20541).
+	return executor.EgressSSHConfig(r.SSHHosts, knownHostsPath, connect)
+}
+
+// Trust is the public half of the redemption a workload's sandbox is given
+// with its proxy variables (Task 20541): the interception CA and the hosts it
+// vouches for, the SSH relay's known_hosts line and its hosts. nil when the
+// session presents nothing.
+func (r Redemption) Trust() *executor.EgressTrust {
+	t := &executor.EgressTrust{}
+	if len(r.InterceptCA) > 0 {
+		t.CA = append([]byte(nil), r.InterceptCA...)
+		t.HTTPSHosts = append([]string(nil), r.InterceptHosts...)
 	}
-	return "Host " + strings.Join(hosts, " ") + "\n" +
-		"    ProxyCommand " + connect + " %r@%h:%p\n" +
-		"    UserKnownHostsFile " + knownHostsPath + "\n" +
-		"    GlobalKnownHostsFile /dev/null\n" +
-		"    StrictHostKeyChecking yes\n" +
-		"    UpdateHostKeys no\n" +
-		"    CheckHostIP no\n" +
-		// The relay logs in with the binding's credential, and the workload
-		// with nothing: its own keys and a password prompt have no part.
-		"    PubkeyAuthentication no\n" +
-		"    PasswordAuthentication no\n" +
-		"    BatchMode yes\n"
+	if r.SSHKnownHosts != "" {
+		t.SSHKnownHosts = r.SSHKnownHosts
+		t.SSHHosts = append([]string(nil), r.SSHHosts...)
+	}
+	if t.Empty() {
+		return nil
+	}
+	return t
 }
 
 // ProxyEnvKeys names the variables Env sets that carry the session's

@@ -20,8 +20,11 @@ package hubca
 // refuse a certificate it signed for any other name, so the workload's trust
 // in it stops at the bound destinations' domains, whatever trust store it is
 // added to. Within them the proxy asks for a leaf only for a host a binding
-// names. Its key exists only in the memory
-// of the hub process whose proxy serves the session; nothing writes it down.
+// names. Since Task 20541 its key is derived from the session's token
+// (pkg/egressbroker), so the hub process serving the session (after a restart,
+// or another member) opens it again from the token the run presents and the
+// certificate the session's record keeps; nothing writes the key down.
+// Whoever holds the token can derive it, as they can use the session.
 //
 // Leaves are minted on demand, one exact host each, short-lived, and cached
 // for the session's connections. The CA mints a leaf only for a name its own
@@ -35,6 +38,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"strings"
@@ -47,8 +51,8 @@ const (
 	// the run it was minted for: a session is renewed for as long as its run
 	// lives, and the workload trusts this CA, not its leaves, so a CA that
 	// expired under a long run would end every intercepted connection it
-	// makes. Its key never leaves the memory of the hub process that minted
-	// it, which is what makes a long lifetime cheap.
+	// makes. Nothing but the run's own sandbox trusts it, and its key is
+	// never written down, which is what makes a long lifetime cheap.
 	InterceptCALifetime = 365 * 24 * time.Hour
 	// InterceptLeafLifetime is how long a leaf for one destination is valid.
 	InterceptLeafLifetime = 12 * time.Hour
@@ -107,6 +111,21 @@ func InterceptNames(hosts []string) ([]string, error) {
 // InterceptNames). clock is the time source for the CA and its leaves; nil is
 // the wall clock.
 func NewInterceptCA(hosts []string, clock func() time.Time) (*InterceptCA, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("hubca: generate the interception CA's key: %w", err)
+	}
+	return NewInterceptCAWithKey(key, hosts, clock)
+}
+
+// NewInterceptCAWithKey is NewInterceptCA for a key the caller holds: the
+// egress proxy derives a session's from the session's token (Task 20541), so
+// that any hub process the token is presented to can open the CA again with
+// OpenInterceptCA and the certificate the session's record keeps.
+func NewInterceptCAWithKey(key *ecdsa.PrivateKey, hosts []string, clock func() time.Time) (*InterceptCA, error) {
+	if key == nil || key.Curve != elliptic.P256() {
+		return nil, errors.New("hubca: an interception CA's key is a P-256 key")
+	}
 	if clock == nil {
 		clock = time.Now
 	}
@@ -118,10 +137,6 @@ func NewInterceptCA(hosts []string, clock func() time.Time) (*InterceptCA, error
 		return nil, errors.New("hubca: an interception CA needs at least one host to vouch for")
 	}
 	now := clock()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, fmt.Errorf("hubca: generate the interception CA's key: %w", err)
-	}
 	serial, err := newSerial()
 	if err != nil {
 		return nil, err
@@ -162,6 +177,40 @@ func NewInterceptCA(hosts []string, clock func() time.Time) (*InterceptCA, error
 	}
 	return &InterceptCA{
 		cert: cert, certPEM: pemCert(der), names: names, clock: clock,
+		key: key, leaves: map[string]*tls.Certificate{},
+	}, nil
+}
+
+// OpenInterceptCA opens an interception CA a hub process minted with
+// NewInterceptCAWithKey, from its certificate and its key (Task 20541): the
+// certificate a session's record keeps, the key the session's token derives.
+// The certificate must be an interception CA — a CA with critical name
+// constraints — and certify key; a key that does not match is refused, so a
+// record whose certificate was swapped opens nothing.
+func OpenInterceptCA(certPEM []byte, key *ecdsa.PrivateKey, clock func() time.Time) (*InterceptCA, error) {
+	if key == nil {
+		return nil, errors.New("hubca: no key to open the interception CA with")
+	}
+	if clock == nil {
+		clock = time.Now
+	}
+	block, rest := pem.Decode(certPEM)
+	if block == nil || block.Type != "CERTIFICATE" || len(strings.TrimSpace(string(rest))) != 0 {
+		return nil, errors.New("hubca: the interception CA's certificate is not one PEM certificate")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("hubca: parse the interception CA: %w", err)
+	}
+	if !cert.IsCA || !cert.PermittedDNSDomainsCritical || !Constrained(cert) {
+		return nil, errors.New("hubca: the certificate is not a name-constrained CA")
+	}
+	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	if !ok || !pub.Equal(&key.PublicKey) {
+		return nil, errors.New("hubca: the key does not belong to the interception CA's certificate")
+	}
+	return &InterceptCA{
+		cert: cert, certPEM: pemCert(block.Bytes), names: ConstraintNames(cert), clock: clock,
 		key: key, leaves: map[string]*tls.Certificate{},
 	}, nil
 }

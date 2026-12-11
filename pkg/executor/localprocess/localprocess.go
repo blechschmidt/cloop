@@ -142,6 +142,9 @@ type record struct {
 	// git trusts for the proxy's URL (Spec.GitCA, Task 20409), removed when
 	// it finishes. Empty when the Spec carried none.
 	gitCADir string
+	// trustDir is the private directory holding the egress proxy's trust
+	// (Spec.EgressTrust, Task 20541), removed when the workload ends.
+	trustDir string
 	// sandboxDir is the private directory of a sandboxed workload: its
 	// temporary files, and its home when the hub gave it none of its own.
 	// Removed when it ends.
@@ -493,6 +496,16 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, collector *sub
 		_ = pipeW.Close()
 		return executor.Handle{}, err
 	}
+	// The egress proxy's trust (Task 20541), in a private directory of the
+	// run's own as the CA above is; after it, since Node's bundle there
+	// supersedes and includes the CA's NODE_EXTRA_CA_CERTS.
+	env, egressTrustDir, err := withEgressTrust(spec, env)
+	if err != nil {
+		_ = pipeR.Close()
+		_ = pipeW.Close()
+		removeGitCA(gitCADir)
+		return executor.Handle{}, err
+	}
 
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...) //nolint:gosec // argv is caller-supplied, never shell-interpreted
 	cmd.Dir = spec.WorkDir
@@ -518,10 +531,11 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, collector *sub
 	// environment and the files everything above prepared.
 	var sandboxDir string
 	if spec.HostSandbox != nil {
-		if sandboxDir, err = sandboxCommand(cmd, spec, gitCADir); err != nil {
+		if sandboxDir, err = sandboxCommand(cmd, spec, gitCADir, egressTrustDir); err != nil {
 			_ = pipeR.Close()
 			_ = pipeW.Close()
 			removeGitCA(gitCADir)
+			removeEgressTrust(egressTrustDir)
 			return executor.Handle{}, err
 		}
 	}
@@ -530,6 +544,7 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, collector *sub
 		_ = pipeR.Close()
 		_ = pipeW.Close()
 		removeGitCA(gitCADir)
+		removeEgressTrust(egressTrustDir)
 		removeSandboxDir(sandboxDir)
 		if spec.HostSandbox != nil {
 			if errors.Is(err, syscall.EPERM) && hostsandbox.UsesNamespaces() {
@@ -559,6 +574,7 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, collector *sub
 		subscribers: make(map[*subscriber]struct{}),
 		redactor:    spec.Redactor(),
 		gitCADir:    gitCADir,
+		trustDir:    egressTrustDir,
 		sandboxDir:  sandboxDir,
 	}
 	if collector != nil {
@@ -1191,6 +1207,7 @@ func (e *Executor) finish(rec *record, state executor.State, exitCode int, errMs
 	// driver is e.mu before rec.mu (see pruneLocked).
 	if final.Terminal() {
 		removeGitCA(rec.gitCADir)
+		removeEgressTrust(rec.trustDir)
 		removeSandboxDir(rec.sandboxDir)
 		executor.ForgetHandle(e.handleStore(), rec.id)
 		// And the lease attribution with it: the process is gone, so this

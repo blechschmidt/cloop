@@ -151,6 +151,13 @@ var (
 	// driver's backstop, never a bundle the agent would refuse to start.
 	ErrNodeCABundleUnsupported = errors.New("remote: agent cannot hand two hub CAs to the harness's Node.js")
 
+	// ErrEgressTrustUnsupported: the run's project binds proxy-only
+	// credentials the hub's egress proxy presents (Task 20541), and this
+	// agent predates placing the proxy session's trust for a workload
+	// (MinEgressTrustVersion). Refused rather than run without it: the run
+	// would reach the bound hosts with no credential presented.
+	ErrEgressTrustUnsupported = errors.New("remote: agent cannot place the egress proxy's trust for a workload")
+
 	// ErrForwardedDevicesUnsupported: the run's project holds a device
 	// forwarder binding (Task 20430), and this executor cannot attach the
 	// device into a sandbox — its agent predates the device channel

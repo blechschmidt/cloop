@@ -1962,6 +1962,14 @@ func jsonWorkloadErr(w http.ResponseWriter, err error) {
 		writeSandboxDenied(w, "sandbox_egress_unavailable", egressDenied.Error(), egressDenied.Remediation(), nil)
 		return
 	}
+	// Its project binds proxy-only credentials the hub cannot present to a
+	// run where it would go (Task 20541): refused rather than run with the
+	// bound hosts reached and nothing presented.
+	var bindingsDenied *egressBindingsError
+	if errors.As(err, &bindingsDenied) {
+		writeSandboxDenied(w, "proxy_credentials_unavailable", bindingsDenied.Error(), bindingsDenied.Remediation(), nil)
+		return
+	}
 	// The image the project named is not one this hub will run (Task 20177).
 	// A 409 like the two above — the request is well-formed and what conflicts
 	// is the repo's image with the hub's trust policy — carrying the rule that

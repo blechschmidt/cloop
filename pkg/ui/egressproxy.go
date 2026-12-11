@@ -68,6 +68,10 @@ type egressProxyService struct {
 	bound *net.TCPAddr
 	// advertised is the configured advertise_addr with a port, or "".
 	advertised string
+	// injector is the secret broker the proxy presents proxy-only
+	// credentials through, nil when it cannot open them; the dispatch step
+	// reads a project's bindings through it (Task 20541).
+	injector *secretbroker.Broker
 	// served is closed when Serve returns.
 	served chan struct{}
 	// statusKey names this process's hub_owners row.
@@ -210,6 +214,7 @@ func startEgressProxy(cfg *config.Config, dir string, port int) (*egressProxySer
 		}
 	} else {
 		extra = append(extra, egressbroker.WithInjector(inj))
+		svc.injector = inj
 	}
 	broker, err := newEgressBroker(db, cfg, svc.defaultEndpoint(), extra...)
 	if err != nil {

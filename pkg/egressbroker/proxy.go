@@ -159,6 +159,9 @@ type Proxy struct {
 	// sshLogins bounds the SSH relay's logins across every session at once
 	// (sshrelay.go).
 	sshLogins chan struct{}
+	// watch ends what open connections do on the strength of a binding once
+	// it stops standing (bindreach.go, Task 20541).
+	watch bindingWatch
 }
 
 // startBackground registers work the proxy does on its own, or reports that
@@ -199,6 +202,7 @@ func NewProxy(b *Broker, opts Options) (*Proxy, error) {
 	}
 	p := &Proxy{broker: b, opts: opts, done: make(chan struct{}), held: newHeldBudget(opts),
 		sshLogins: make(chan struct{}, max(2, runtime.NumCPU()))}
+	p.watch.p = p
 	p.lifetime, p.stopLifetime = context.WithCancel(context.Background())
 	tokens, err := newTokenSource(p)
 	if err != nil {
@@ -452,10 +456,10 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, sess *Sess
 	ctx, cancel := context.WithTimeout(r.Context(), p.opts.dialTimeout())
 	defer cancel()
 
-	dest, err := Resolve(ctx, p.opts.Resolver, sess.Grant, host, port)
-	if err == nil {
-		err = p.refused(dest)
-	}
+	// A session this process restored opens its interception CA with the
+	// token the CONNECT presents (Task 20541).
+	p.reviveIntercept(sess, r)
+	dest, viaBinding, err := p.authorize(ctx, sess, true, host, port)
 	if err != nil {
 		p.broker.auditRequest(sess, secretbroker.ActionEgressConnect, host, port, err, "")
 		p.refuse(w, nil, r, statusFor(err), err)
@@ -474,6 +478,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, sess *Sess
 	// terminated as TLS.
 	plan, note := p.planIntercept(ctx, sess, host, port)
 	if plan != nil {
+		plan.viaBinding = viaBinding
 		cancel()
 		p.intercept(w, sess, dest, plan)
 		return
@@ -530,8 +535,24 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, sess *Sess
 		return
 	}
 	defer p.unregisterTunnel(sess, client, upstream)
+	// Why the watch ended the tunnel, when it did: the handler writes the
+	// one close row, with this reason, once the copies stop.
+	var unbound atomic.Pointer[error]
+	if viaBinding {
+		// Reached under the project's bindings, for as long as one names
+		// the destination (Task 20541).
+		release := p.holdReach(sess, reachSchemes(true), host, port, func(err error) {
+			unbound.CompareAndSwap(nil, &err)
+			_ = client.Close()
+			_ = upstream.Close()
+		})
+		defer release()
+	}
 
 	opened := "tunnel opened to " + dest.Addr.String()
+	if viaBinding {
+		opened += ", which the project's credential bindings name"
+	}
 	if note != "" {
 		opened += "; " + note
 	}
@@ -568,6 +589,9 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, sess *Sess
 	}
 
 	err = p.tunnel(client, upstream, sess)
+	if why := unbound.Load(); why != nil {
+		err = *why
+	}
 	p.closeTunnel(client, upstream, sess, host, port, err)
 }
 
@@ -711,12 +735,6 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, sess *Session
 		p.refuse(w, sess, r, http.StatusBadRequest, err)
 		return
 	}
-	if err := sess.Grant.CheckMethod(r.Method); err != nil {
-		p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
-		p.refuse(w, nil, r, http.StatusForbidden, err)
-		return
-	}
-
 	// Bound the whole exchange by the session.
 	//
 	// The tunnel path gets this from a socket deadline; here there is no
@@ -728,14 +746,23 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, sess *Session
 	ctx, cancel := sess.BindContext(r.Context())
 	defer cancel()
 
-	dest, err := Resolve(ctx, p.opts.Resolver, sess.Grant, host, port)
-	if err == nil {
-		err = p.refused(dest)
-	}
+	dest, viaBinding, err := p.authorize(ctx, sess, false, host, port)
 	if err != nil {
 		p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
 		p.refuse(w, nil, r, statusFor(err), err)
 		return
+	}
+	// The grant's method list, for a destination the grant reached; one the
+	// project's bindings reached is not the grant's to limit (Task 20541).
+	if !viaBinding {
+		if err := sess.Grant.CheckMethod(r.Method); err != nil {
+			p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
+			p.refuse(w, nil, r, http.StatusForbidden, err)
+			return
+		}
+	} else {
+		release := p.holdReach(sess, reachSchemes(false), host, port, func(error) { cancel() })
+		defer release()
 	}
 	if err := sess.checkLive(p.broker.now()); err != nil {
 		p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
@@ -753,6 +780,12 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, sess *Session
 		p.broker.auditRequest(sess, secretbroker.ActionEgressRequest, host, port, err, "")
 		p.refuse(w, nil, r, interceptStatus(err), err)
 		return
+	}
+	if inj != nil {
+		// Presenting the credential, for as long as its binding stands (Task
+		// 20541).
+		release := p.holdBinding(sess, inj.BindingID, func(error) { cancel() })
+		defer release()
 	}
 
 	outReq := r.Clone(ctx)

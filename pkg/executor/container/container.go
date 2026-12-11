@@ -435,6 +435,9 @@ type record struct {
 	// gitCADir holds the hub CA bound into this container (Spec.GitCA, Task
 	// 20409), removed when it is terminal. Empty when the Spec carried none.
 	gitCADir string
+	// egressTrustDir holds the egress proxy's trust bound into this
+	// container (Spec.EgressTrust, Task 20541), removed by finish.
+	egressTrustDir string
 	// readOnlyDir holds the covers of the read-only projects' hidden entries
 	// (Spec.ReadOnly, Task 20501), removed when it is terminal. Empty when
 	// nothing needed covering.
@@ -788,6 +791,22 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, extraMounts []
 	if caMount != nil {
 		extraMounts = append(append([]mount(nil), extraMounts...), *caMount)
 	}
+	// The egress proxy's trust (Task 20541): the session's interception CA,
+	// the SSH relay's known_hosts and the ssh_config using it, bound
+	// read-only at executor.SandboxEgressDir. After the hub's CA, whose
+	// NODE_EXTRA_CA_CERTS Node's bundle here supersedes and includes.
+	spec, trustMount, trustDir, err := e.stageEgressTrust(spec)
+	if err != nil {
+		return executor.Handle{}, err
+	}
+	defer func() {
+		if !started {
+			removeEgressTrust(trustDir)
+		}
+	}()
+	if trustMount != nil {
+		extraMounts = append(append([]mount(nil), extraMounts...), *trustMount)
+	}
 	// The other projects the run may read (Task 20501), bound read-only at
 	// /readonly/<slug> with their hidden entries covered; see readonly.go.
 	roMounts, roDir, err := e.readOnlyMounts(spec)
@@ -1090,9 +1109,10 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, extraMounts []
 		// The staged credentials belong to this container now: they are wiped
 		// by finish, which every terminal path funnels through, rather than by
 		// the deferred cleanup above.
-		secretStage: stage,
-		gitCADir:    caDir,
-		readOnlyDir: roDir,
+		secretStage:    stage,
+		gitCADir:       caDir,
+		egressTrustDir: trustDir,
+		readOnlyDir:    roDir,
 		// Retained where Spec.Env is not: an interface list is a set of
 		// handles and host device names with no credential in it, and
 		// without it a graceful stop could not return the interfaces.
@@ -2587,6 +2607,7 @@ func (e *Executor) finish(rec *record, state executor.State, exitCode int, errMs
 	// until the next reboot.
 	rec.secretStage.remove()
 	removeGitCA(rec.gitCADir)
+	removeEgressTrust(rec.egressTrustDir)
 	removeReadOnlyStage(rec.readOnlyDir)
 	// A feature workload's tree and output wait for the hub to collect them,
 	// but not forever. See feature.go.

@@ -870,6 +870,10 @@ func (s *Server) handleSecretDelete(w http.ResponseWriter, r *http.Request) {
 		writeBrokerError(w, err, "delete secret")
 		return
 	}
+	// A proxy-only credential's bindings ended with it: the egress proxy
+	// drops what open connections hold on its strength now, not at its next
+	// check (Task 20541).
+	kickEgressBindings()
 	s.broadcastAuditAppend(string(secretbroker.ActionDeleteSec))
 	s.broadcastSecretsUpdate("secret_deleted", id)
 	var res grantRevocationResult

@@ -34,15 +34,15 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/blechschmidt/cloop/pkg/secretbroker"
 )
 
-// sshRelayRecheckEvery is how often a relayed connection asks again whether
-// its binding stands, and sshRelayProgramWait how long a session channel may
-// stay open without starting a program. Tests shorten them.
-var (
-	sshRelayRecheckEvery = sshRelayRecheck
-	sshRelayProgramWait  = 30 * time.Second
-)
+// sshRelayProgramWait is how long a session channel may stay open without
+// starting a program. Tests shorten it. How often a relayed connection asks
+// again whether its binding stands is the proxy's watch's period,
+// bindingRecheckEvery (bindreach.go).
+var sshRelayProgramWait = 30 * time.Second
 
 // The channel and request types the relay knows.
 const (
@@ -103,20 +103,21 @@ func (rc *sshRelayConn) run(chans <-chan ssh.NewChannel, reqs <-chan *ssh.Reques
 }
 
 // recheck ends the connection once its binding no longer stands: unbound, its
-// secret deleted, its owner deactivated.
+// secret deleted, its owner deactivated — within the proxy watch's period, or
+// at once when the hub asks the proxy to check (Task 20541).
 func (rc *sshRelayConn) recheck() {
-	t := time.NewTicker(sshRelayRecheckEvery)
-	defer t.Stop()
-	for {
+	ended := make(chan error, 1)
+	release := rc.p.holdBinding(rc.sess, rc.inj.BindingID, func(err error) {
 		select {
-		case <-rc.stop:
-			return
-		case <-t.C:
-			if err := rc.stillBound(); err != nil {
-				rc.end(err)
-				return
-			}
+		case ended <- err:
+		default:
 		}
+	})
+	defer release()
+	select {
+	case <-rc.stop:
+	case err := <-ended:
+		rc.end(fmt.Errorf("%w; the relayed connection was closed", err))
 	}
 }
 
@@ -140,7 +141,7 @@ func (rc *sshRelayConn) stillBound() error {
 	var err error
 	if bc, ok := rc.p.broker.injector.(bindingChecker); ok {
 		if err = bc.InjectionStands(ctx, rc.sess.ProjectID, rc.inj.BindingID); err != nil {
-			err = fmt.Errorf("%w: %v", ErrCredentialRefused, err)
+			err = fmt.Errorf("%w: %w", ErrCredentialRefused, err)
 		}
 	} else {
 		_, err = rc.credential(ctx, rc.inj.BindingID)
@@ -366,7 +367,11 @@ func (rc *sshRelayConn) sessionChannel(nc ssh.NewChannel) {
 	// ended since the login opens nothing more.
 	if err := rc.stillBound(); err != nil {
 		_ = nc.Reject(ssh.Prohibited, relayMessage(err, rc.sess.scrubber()))
-		rc.end(err)
+		if !errors.Is(err, secretbroker.ErrBindingUnreadable) {
+			// Unbound: the connection goes. A read that failed says nothing
+			// about the binding, so only this session is refused.
+			rc.end(err)
+		}
 		return
 	}
 	up, upReqs, err := rc.up.OpenChannel(sshChanSession, nc.ExtraData())

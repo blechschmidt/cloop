@@ -191,6 +191,11 @@ type injFixture struct {
 	// injWrap, when set, wraps the secret broker before the proxy is given
 	// it.
 	injWrap func(Injector) Injector
+	// brokerOpts are further options of the egress broker, and grants the
+	// store it was built over (Task 20541).
+	brokerOpts []Option
+	grants     Store
+	injector   Injector
 }
 
 type injOption func(*injFixture)
@@ -240,7 +245,9 @@ func newInjFixture(t *testing.T, ca *testCA, hosts []string, ports []int, opts .
 	if f.clock != nil {
 		bopts = append(bopts, WithClock(f.clock))
 	}
-	b, err := New(NewMemStore(), bopts...)
+	bopts = append(bopts, f.brokerOpts...)
+	f.grants, f.injector = NewMemStore(), inj
+	b, err := New(f.grants, bopts...)
 	if err != nil {
 		t.Fatal(err)
 	}

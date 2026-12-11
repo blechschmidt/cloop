@@ -647,9 +647,9 @@ func TestSSHRelayClosesWhenTheGrantIsRevoked(t *testing.T) {
 // TestSSHRelayClosesWhenTheBindingEnds: a binding unbound mid-connection
 // opens no further session at once, and ends the connection at the next check.
 func TestSSHRelayClosesWhenTheBindingEnds(t *testing.T) {
-	old := sshRelayRecheckEvery
-	sshRelayRecheckEvery = 100 * time.Millisecond
-	t.Cleanup(func() { sshRelayRecheckEvery = old })
+	old := bindingRecheckEvery
+	bindingRecheckEvery = 100 * time.Millisecond
+	t.Cleanup(func() { bindingRecheckEvery = old })
 
 	keyPEM, key := newKeyPEM(t)
 	srv := newSSHTestServer(t, withServerKey("git", key.PublicKey(), nil))

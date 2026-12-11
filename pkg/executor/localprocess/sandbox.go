@@ -55,7 +55,7 @@ func leaseEnvKeys(spec executor.Spec) map[string]bool {
 // hub CA it wrote, the binaries it starts, and the temporary directory it
 // makes. Anything it cannot provide fails the start; nothing is started
 // without the sandbox it asked for.
-func sandboxCommand(cmd *exec.Cmd, spec executor.Spec, gitCADir string) (string, error) {
+func sandboxCommand(cmd *exec.Cmd, spec executor.Spec, privateDirs ...string) (string, error) {
 	sb := spec.HostSandbox
 	if spec.WorkDir == "" {
 		return "", fmt.Errorf("%w: a sandboxed workload needs a work directory", executor.ErrInvalidSpec)
@@ -159,8 +159,12 @@ func sandboxCommand(cmd *exec.Cmd, spec executor.Spec, gitCADir string) (string,
 	// The program by the path it is exec'd at as well as the file that is: in
 	// namespace mode a path under a private directory is bound back by name.
 	readOnly = append(readOnly, helper, resolved, program)
-	if gitCADir != "" {
-		readOnly = append(readOnly, gitCADir)
+	// The hub's CA and the egress proxy's trust this driver wrote for the
+	// run (Tasks 20409, 20541).
+	for _, d := range privateDirs {
+		if d != "" {
+			readOnly = append(readOnly, d)
+		}
 	}
 	for _, b := range spec.Secrets {
 		if b.Dir != "" {
@@ -206,7 +210,7 @@ func SandboxCommand(cmd *exec.Cmd, spec executor.Spec) (string, error) {
 	if err := spec.HostSandbox.Validate(); err != nil {
 		return "", err
 	}
-	return sandboxCommand(cmd, spec, "")
+	return sandboxCommand(cmd, spec)
 }
 
 // RemoveSandboxDir removes a directory SandboxCommand made, and nothing else.

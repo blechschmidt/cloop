@@ -420,7 +420,11 @@ func secretFileVolumes(secretName string, files []executor.SecretFile) ([]volume
 func (e *Executor) provisionLeaseSecret(ctx context.Context, spec executor.Spec, cli *client,
 	handleID, namespace string) (*leaseSecretState, *pendingSecret, error) {
 
-	data, err := leaseSecretData(spec.SecretFiles, spec.Env, spec.ProjectSeed)
+	// The variables the egress proxy's trust sets as plain values are not
+	// delivered from here too (Task 20541): buildPod drops them from what it
+	// reads, and the keys go with them.
+	_, trustNames := egressTrustEnv(spec.EgressTrust, spec.Env)
+	data, err := leaseSecretData(spec.SecretFiles, withoutEnvNames(spec.Env, trustNames), spec.ProjectSeed)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -443,6 +447,26 @@ func (e *Executor) provisionLeaseSecret(ctx context.Context, spec executor.Spec,
 				"than the %d a Kubernetes Secret can hold", executor.ErrInvalidSpec, total, maxLeaseSecretBytes)
 		}
 		data[hubCAKey] = ca.PEM
+	}
+	// The egress proxy's trust (Task 20541): public files, projected beside
+	// the hub's CA. The same files podRequestWith decided, from the same
+	// inputs.
+	trustFiles, err := egressTrustFiles(spec.EgressTrust, podGitCA(spec.GitCA, e.opts.GitCABundle))
+	if err != nil {
+		return nil, nil, err
+	}
+	if data, err = addEgressTrustData(data, trustFiles); err != nil {
+		return nil, nil, err
+	}
+	if len(trustFiles) > 0 {
+		total := 0
+		for k, v := range data {
+			total += len(k) + len(v)
+		}
+		if total > maxLeaseSecretBytes {
+			return nil, nil, fmt.Errorf("%w: this run's lease Secret would be %d bytes with the egress proxy's "+
+				"trust, more than the %d a Kubernetes Secret can hold", executor.ErrInvalidSpec, total, maxLeaseSecretBytes)
+		}
 	}
 	if len(data) == 0 {
 		return nil, nil, nil

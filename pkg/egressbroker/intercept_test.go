@@ -936,7 +936,7 @@ func TestQuotaExpiryAndRevocationEndATerminatedConnection(t *testing.T) {
 				t.Fatal("a request went through after the session was closed")
 			}
 		}
-		if _, err := f.red.Session.intercept.Leaf("example.com"); err == nil {
+		if _, err := f.red.Session.interceptCA().Leaf("example.com"); err == nil {
 			t.Error("the closed session's CA still mints certificates")
 		}
 	})

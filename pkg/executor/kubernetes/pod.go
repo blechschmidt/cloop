@@ -727,6 +727,14 @@ type podRequest struct {
 	// here.
 	GitCA *executor.GitCA
 
+	// EgressTrust is the egress proxy's trust (Spec.EgressTrust, Task 20541),
+	// and EgressTrustFiles what it writes: the bytes travel in the Secret
+	// named by LeaseSecretName under egressTrustKeyPrefix keys and are
+	// projected read-only at executor.SandboxEgressDir in the harness
+	// container. See egresstrust.go.
+	EgressTrust      *executor.EgressTrust
+	EgressTrustFiles []executor.EgressTrustFile
+
 	// ReadOnly are the other projects the run may read (Spec.ReadOnly, Task
 	// 20501). The workspace init container fetches a snapshot of each from
 	// the hub, with the run's session token from the lease Secret, into a
@@ -787,16 +795,23 @@ func buildPod(req podRequest) (*pod, error) {
 	// variable of the Spec's own is a reference into the lease Secret, so no
 	// credential it carries is in the object anyone with `get pods` can read.
 	harnessGit := append([][2]string{{"safe.directory", PodWorkspace}}, req.gitCAPairs()...)
-	env, err := harnessEnv(req.LeaseSecretName, req.Env, harnessGit)
+	// The egress proxy's trust (Task 20541): git trusts the session's CA for
+	// the bound https hosts alone, and the variables naming the trust's files
+	// are plain values that supersede any of the Spec's of the same name.
+	harnessGit = append(harnessGit, req.EgressTrust.GitConfigPairs(executor.SandboxEgressDir)...)
+	trustEnv, trustNames := egressTrustEnv(req.EgressTrust, req.Env)
+	env, err := harnessEnv(req.LeaseSecretName, withoutEnvNames(req.Env, trustNames), harnessGit)
 	if err != nil {
 		return nil, err
 	}
 	// And Node's trust in the hub's CA, for a harness whose model calls go
 	// to the hub's relay (Task 20435): a path, not a credential, so a plain
-	// value like the git pairs.
-	if req.GitCA != nil && req.GitCA.Node {
+	// value like the git pairs. The egress trust's Node bundle, when there
+	// is one, carries the hub's CA too and is the one named.
+	if req.GitCA != nil && req.GitCA.Node && !trustNames[executor.NodeCAEnvKey] {
 		env = append(env, envVar{Name: executor.NodeCAEnvKey, Value: executor.SandboxGitCAFile})
 	}
+	env = append(env, trustEnv...)
 
 	runAsUser := req.RunAsUser
 	if runAsUser <= 0 {
@@ -1053,6 +1068,15 @@ func buildPod(req podRequest) (*pod, error) {
 		}
 		spec.Volumes = append(spec.Volumes, hubCAVolumeFor(req.LeaseSecretName))
 		mounts = append(mounts, hubCAMount())
+	}
+	// And the egress proxy's trust, from the same Secret (Task 20541), in the
+	// harness only: the workspace's fetch does not go through the proxy.
+	if len(req.EgressTrustFiles) > 0 {
+		if strings.TrimSpace(req.LeaseSecretName) == "" {
+			return nil, fmt.Errorf("%w: the egress proxy's trust has no lease Secret to travel in", executor.ErrInvalidSpec)
+		}
+		spec.Volumes = append(spec.Volumes, egressTrustVolumeFor(req.LeaseSecretName, req.EgressTrustFiles))
+		mounts = append(mounts, egressTrustMount())
 	}
 
 	// The harness argv, possibly wrapped so the work it produces — the files it

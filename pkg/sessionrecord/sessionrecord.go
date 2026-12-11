@@ -31,6 +31,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/egressbroker"
 	"github.com/blechschmidt/cloop/pkg/gitproxy"
 	"github.com/blechschmidt/cloop/pkg/kubeguard"
+	"github.com/blechschmidt/cloop/pkg/secretbroker"
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
 
@@ -239,6 +240,13 @@ type EgressScope struct {
 	// SSHHosts are the hosts the session's SSH relay vouches for (Task
 	// 20540), so the process restoring it relays them too.
 	SSHHosts []string `json:"ssh_hosts,omitempty"`
+	// InterceptCA is the certificate of the session's interception CA (Task
+	// 20541), PEM: the process restoring the session opens the CA again with
+	// the key the session's token derives. Public.
+	InterceptCA string `json:"intercept_ca,omitempty"`
+	// Bound are the destinations the session reaches under its project's
+	// credential bindings (Task 20541).
+	Bound []secretbroker.Destination `json:"bound,omitempty"`
 }
 
 // EgressStore is an egressbroker.SessionStore over the control plane's
@@ -256,7 +264,8 @@ func (e EgressStore) SaveSession(rec egressbroker.SessionRecord) error {
 	if err != nil {
 		return err
 	}
-	scope, err := json.Marshal(EgressScope{Grant: rec.Grant, Labels: rec.Labels, SSHHosts: rec.SSHHosts})
+	scope, err := json.Marshal(EgressScope{Grant: rec.Grant, Labels: rec.Labels, SSHHosts: rec.SSHHosts,
+		InterceptCA: string(rec.InterceptCA), Bound: rec.Bound})
 	if err != nil {
 		return err
 	}
@@ -363,7 +372,7 @@ func EgressRecord(row statedb.ProxySessionRow) (egressbroker.SessionRecord, erro
 		ID: row.SessionID, TokenSHA256: row.TokenSHA256, GrantID: row.GrantID, Grant: scope.Grant,
 		ExecutorID: row.ExecutorID, ProjectID: row.ProjectID, TaskID: row.TaskID, RunID: row.RunID,
 		Actor: row.Actor, Labels: scope.Labels, IssuedAt: row.IssuedAt, ExpiresAt: row.ExpiresAt,
-		Counters: counters, SSHHosts: scope.SSHHosts,
+		Counters: counters, SSHHosts: scope.SSHHosts, InterceptCA: []byte(scope.InterceptCA), Bound: scope.Bound,
 	}, nil
 }
 

@@ -1059,6 +1059,17 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, virtual *Virtu
 		}
 	}
 
+	// The egress proxy's trust (Task 20541), for a run whose project binds
+	// proxy-only credentials. The hub refuses such a dispatch to an older
+	// device before it gets here, naming the upgrade; this is the driver's
+	// backstop, for a path that did not ask first.
+	if spec.EgressTrust != nil && !SupportsEgressTrust(sess.Version()) {
+		return executor.Handle{}, fmt.Errorf("%w: %s", ErrEgressTrustUnsupported, executor.NeedsProtocol(
+			e.subject(), sess.Version(), MinEgressTrustVersion,
+			"to present the credentials this project binds through the hub's egress proxy",
+			"Or unbind the project's proxy-only credentials to run it there without them."))
+	}
+
 	// The control plane names the handle, not the agent. If the start
 	// response is lost to a disconnect the workload is still addressable: we
 	// can ask about the ID we chose, and a repeated start for a known ID is a

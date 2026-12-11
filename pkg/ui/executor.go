@@ -664,6 +664,14 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 		lease.Close()
 		return nil, executor.Handle{}, err
 	}
+	// The credentials the project binds for the egress proxy to present
+	// (Task 20541), against what the lease, the git proxy and the relay just
+	// arranged: no bound host may be one of theirs.
+	if spec, err = applyEgressCoexistence(spec, egress, ex, clear.relayProviderFor(ex, workDir),
+		relaySession != ""); err != nil {
+		lease.Close()
+		return nil, executor.Handle{}, err
+	}
 	// Which of the hub's CAs the run was handed, on its spec, so a rotation
 	// of the CA can tell whether activating would break it (Task 20438) —
 	// after the git proxy's trust, the relay's and the lease's kubeconfig.
@@ -1212,10 +1220,17 @@ func runWorkloadEnvFor(ctx context.Context, workDir string, argv []string, envFo
 	spec = applyGitProxyTrust(spec)
 	// The subcommand's Claude credential stays on the hub too (Task 20435):
 	// its relay session stands on the lease this call closes.
-	spec, _, err = applyModelRelay(spec, ex, workDir, lease, relayDispatch{
+	var relayed string
+	spec, relayed, err = applyModelRelay(spec, ex, workDir, lease, relayDispatch{
 		runID: runID, payer: clear.relayPayerFor(), provider: clear.relayProviderFor(ex, workDir),
 	})
 	if err != nil {
+		return nil, err
+	}
+	// The project's bound credentials against the lease's, the git proxy's
+	// and the relay's hosts (Task 20541).
+	if spec, err = applyEgressCoexistence(spec, egress, ex, clear.relayProviderFor(ex, workDir),
+		relayed != ""); err != nil {
 		return nil, err
 	}
 	spec = labelHubCATrust(spec, ex)

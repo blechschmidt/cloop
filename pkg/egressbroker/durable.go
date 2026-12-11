@@ -67,6 +67,15 @@ type SessionRecord struct {
 	// token the workload presents, so a restored session relays them as the
 	// one redeemed did.
 	SSHHosts []string
+	// InterceptCA is the certificate of the session's interception CA, PEM,
+	// when it terminates TLS (Task 20541). Its key is derived from the token
+	// the workload presents, so a restored session opens the CA again on its
+	// first CONNECT and goes on presenting what the project bound. Public.
+	InterceptCA []byte
+	// Bound are the destinations the session reaches under its project's
+	// credential bindings (RedeemRequest.Reach, Task 20541). A record with
+	// no GrantID is a session for the bindings alone.
+	Bound []secretbroker.Destination
 }
 
 // SessionCounters is what a session has moved.
@@ -141,6 +150,8 @@ func (s *Session) record(hash [sha256.Size]byte) SessionRecord {
 		ExpiresAt:   s.ExpiresAt(),
 		Counters:    s.Counters(),
 		SSHHosts:    SSHHostList(s.sshHosts),
+		InterceptCA: append([]byte(nil), s.interceptPEM...),
+		Bound:       append([]secretbroker.Destination(nil), s.boundReach...),
 	}
 }
 
@@ -245,6 +256,12 @@ func (b *Broker) RestoreSession(ctx context.Context, req RestoreRequest) (*Sessi
 			ErrInvalidGrant, id, rec.Grant.ID, rec.GrantID))
 	}
 
+	bound, err := normalizeReach(rec.Bound)
+	if err != nil {
+		return nil, b.deny(ev, fmt.Errorf("%w: session %s recorded an unusable bound destination: %v",
+			ErrInvalidGrant, id, err))
+	}
+
 	// The executor as the session recorded it when it was redeemed — or
 	// relabeled since — which is what its grant is re-judged against (Task
 	// 20432).
@@ -252,6 +269,30 @@ func (b *Broker) RestoreSession(ctx context.Context, req RestoreRequest) (*Sessi
 		secretbroker.RecordedExecutor{ID: rec.ExecutorID, Labels: rec.Labels},
 		secretbroker.RequestScope{ProjectID: rec.ProjectID})
 	now := b.now()
+	if rec.GrantID == "" {
+		// A session for the project's credential bindings alone (Task
+		// 20541): no grant to re-read, and nothing to restore without the
+		// bindings it was for.
+		if len(bound) == 0 || rec.ProjectID == "" {
+			return nil, b.deny(ev, fmt.Errorf("%w: session %s names no grant and no bound destination",
+				ErrInvalidGrant, id))
+		}
+		snapshot := Grant{
+			MaxBytesUp:   tighterQuota(rec.Grant.MaxBytesUp, b.defaultUp),
+			MaxBytesDown: tighterQuota(rec.Grant.MaxBytesDown, b.defaultDown),
+		}
+		ev.Subject = string(secretbroker.SubjectProject) + ":" + rec.ProjectID
+		ev.Constraints = sessionConstraints(snapshot, bound)
+		deadline := rec.ExpiresAt
+		if limit := snapshot.SessionDeadline(now, b.maxSessionTTL); limit.Before(deadline) {
+			deadline = limit
+		}
+		if !now.Before(deadline) {
+			return nil, b.deny(ev, fmt.Errorf("%w: session %s lapsed at %s while no hub process held it",
+				ErrSessionExpired, id, deadline.UTC().Format(time.RFC3339)))
+		}
+		return b.restoreLive(ev, req, rec, hash, requester, snapshot, bound, deadline)
+	}
 	// recheckGrant reports a grant it could not read as missing, which would
 	// end the session for good on a read error.
 	if _, err := b.store.GetGrant(rec.GrantID); err != nil && !errors.Is(err, ErrGrantNotFound) {
@@ -278,7 +319,6 @@ func (b *Broker) RestoreSession(ctx context.Context, req RestoreRequest) (*Sessi
 	if snapshot.MaxBytesDown == 0 {
 		snapshot.MaxBytesDown = tighterQuota(rec.Grant.MaxBytesDown, b.defaultDown)
 	}
-	ev.Constraints = snapshot.Summary()
 
 	// The deadline is the recorded one, never later than a renewal would set
 	// it now: the grant's own expiry, and this broker's session ceiling from
@@ -292,6 +332,16 @@ func (b *Broker) RestoreSession(ctx context.Context, req RestoreRequest) (*Sessi
 			ErrSessionExpired, id, deadline.UTC().Format(time.RFC3339)))
 	}
 
+	ev.Constraints = sessionConstraints(snapshot, bound)
+	return b.restoreLive(ev, req, rec, hash, requester, snapshot, bound, deadline)
+}
+
+// restoreLive makes a restored session live under the policy snapshot and
+// deadline RestoreSession settled on, and writes its row.
+func (b *Broker) restoreLive(ev secretbroker.Event, req RestoreRequest, rec SessionRecord, hash []byte,
+	requester secretbroker.Requester, snapshot Grant, bound []secretbroker.Destination,
+	deadline time.Time) (*Session, error) {
+	id := strings.TrimSpace(rec.ID)
 	sess := &Session{
 		ID:         id,
 		GrantID:    rec.GrantID,
@@ -305,6 +355,10 @@ func (b *Broker) RestoreSession(ctx context.Context, req RestoreRequest) (*Sessi
 		doneCh:     make(chan struct{}),
 		requester:  requester,
 		sshHosts:   parseSSHHostList(rec.SSHHosts),
+		boundReach: bound,
+		// The interception CA's certificate; its key is derived again from
+		// the token the session's first CONNECT presents (bindreach.go).
+		interceptPEM: append([]byte(nil), rec.InterceptCA...),
 	}
 	copy(sess.tokenHash[:], hash)
 	sess.setExpiry(deadline)
@@ -323,18 +377,20 @@ func (b *Broker) RestoreSession(ctx context.Context, req RestoreRequest) (*Sessi
 	b.mu.Unlock()
 	hubmetrics.EgressSessionsLive.Inc()
 
-	// The same race Redeem closes: a revocation that landed between the
-	// re-read above and the insert is caught here, or by Revoke's snapshot of
-	// the map, which now holds the session.
-	fresh, ferr := b.store.GetGrant(rec.GrantID)
-	if ferr != nil && !errors.Is(ferr, ErrGrantNotFound) {
-		// Unknown either way: not served, not ended, tried again.
-		b.SuspendSession(id, "its grant could not be re-read")
-		return nil, fmt.Errorf("%w: grant %s: %v", ErrStoreUnavailable, rec.GrantID, ferr)
-	}
-	if ferr != nil || !fresh.Active(b.now()) {
-		b.CloseSession(id, "grant became inactive during restore")
-		return nil, b.deny(ev, fmt.Errorf("%w: grant was revoked or expired during the restore", ErrNoGrant))
+	if rec.GrantID != "" {
+		// The same race Redeem closes: a revocation that landed between the
+		// re-read above and the insert is caught here, or by Revoke's
+		// snapshot of the map, which now holds the session.
+		fresh, ferr := b.store.GetGrant(rec.GrantID)
+		if ferr != nil && !errors.Is(ferr, ErrGrantNotFound) {
+			// Unknown either way: not served, not ended, tried again.
+			b.SuspendSession(id, "its grant could not be re-read")
+			return nil, fmt.Errorf("%w: grant %s: %v", ErrStoreUnavailable, rec.GrantID, ferr)
+		}
+		if ferr != nil || !fresh.Active(b.now()) {
+			b.CloseSession(id, "grant became inactive during restore")
+			return nil, b.deny(ev, fmt.Errorf("%w: grant was revoked or expired during the restore", ErrNoGrant))
+		}
 	}
 
 	ev.ExpiresAt = deadline

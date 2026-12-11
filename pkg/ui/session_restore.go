@@ -976,7 +976,8 @@ func restoreOneEgress(db *statedb.DB, workDir string, ex executor.Executor, hand
 		}
 		return r
 	}
-	egr := &runEgress{svc: svc, sess: sess, grantID: rec.GrantID, workDir: workDir, executorID: ex.ID()}
+	egr := &runEgress{svc: svc, sess: sess, grantID: rec.GrantID, workDir: workDir, executorID: ex.ID(),
+		bound: sess.BoundReach(), bindingsOnly: sess.BindingsOnly()}
 	liveEgress.add(egr)
 	egr.bindHandle(ex, handleID)
 	egr.startKeepalive()

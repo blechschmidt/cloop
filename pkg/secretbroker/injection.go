@@ -79,6 +79,11 @@ var (
 	// is another project's, it no longer stands, its secret is gone, or what
 	// the secret holds does not fit the destination.
 	ErrInjectionRefused = errors.New("secretbroker: injection refused")
+	// ErrBindingUnreadable: whether a binding stands could not be read — the
+	// store failed, which says nothing about the binding. InjectionStands
+	// answers it so a caller checking on a timer asks again rather than end
+	// what the binding serves over one failed read (Task 20541).
+	ErrBindingUnreadable = errors.New("secretbroker: the binding could not be read")
 )
 
 // Limits on a binding.
@@ -1654,6 +1659,9 @@ func (b *Broker) InjectionStands(ctx context.Context, projectID, bindingID strin
 	project := NormalizeProjectID(projectID)
 	ib, err := store.GetInjectionBinding(strings.TrimSpace(bindingID))
 	if err != nil {
+		if !errors.Is(err, ErrBindingNotFound) {
+			return fmt.Errorf("%w: binding %s: %v", ErrBindingUnreadable, clip(bindingID, 64), err)
+		}
 		return fmt.Errorf("%w: binding %s does not exist", ErrInjectionRefused, clip(bindingID, 64))
 	}
 	if ib.ProjectID != project {
@@ -1664,6 +1672,9 @@ func (b *Broker) InjectionStands(ctx context.Context, projectID, bindingID strin
 	}
 	s, err := b.store.GetSecret(ib.SecretID)
 	if err != nil {
+		if !errors.Is(err, ErrSecretNotFound) {
+			return fmt.Errorf("%w: binding %s: its secret %s: %v", ErrBindingUnreadable, ib.ID, ib.SecretID, err)
+		}
 		return fmt.Errorf("%w: binding %s: its secret %s no longer exists", ErrInjectionRefused, ib.ID, ib.SecretID)
 	}
 	if !s.Kind.ProxyOnly() {
