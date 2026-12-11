@@ -1191,3 +1191,52 @@ requirements:
       - name: who pays for a run, and the routes that change it
         command: go test ./pkg/ui -run '^(TestABudgetShareCarriesARunPastItsPersonsOwnBudget|TestABudgetShareNeverPaysPastItsOwnersBudget|TestNoBudgetShareCountsWhenSharingIsOff|TestABudgetShareOfADeniedOwnerPaysNothing|TestNoBudgetShareIsDrawnOnAnUnknownLimit|TestTheModelRelayChargesThroughBudgetShares|TestBudgetShareRoutes|TestBudgetShareRoutesWhenSharingIsOff|TestBudgetSharesAdmitARunOverHTTP|TestAnInflatedReportTakesNoMoreThanTheShareAllows|TestASpendSpillsFromOneShareToTheNext|TestAZeroLimitIsNotLiftedByAShare|TestADenyOnAnySpellingOfTheOwnerStopsTheShare|TestGivingBackEndsEveryShareFromThatOwner|TestAnAPITokenCannotShareABudget|TestBudgetSharesStayInsideTheCustomer|TestBudgetShareNoticeReachesOnlyItsPeople|TestAnIdPGroupCustomerIsReadFromTheSignIn)$'
         timeout: 20m
+  - id: R-51
+    title: A proxy-only secret shall never reach a workload, while the workload's requests to the destinations it is bound to are made with it.
+    status: approved
+    priority: must
+    tags: [security, secrets, egress]
+    details: |-
+      An egress_credential secret is presented by the hub's egress proxy on
+      the requests a project's runs make to the destinations the project
+      binds it to, and is never delivered: no sandbox, Pod, device or host
+      process receives it in its environment, its files, a Kubernetes object
+      or its memory. The end-to-end suite stores a credential of each HTTP
+      scheme the proxy presents (basic, bearer, header, query, cookie,
+      digest, both OAuth 2.0 grants, AWS SigV4 and a client certificate), a
+      git server's password and an SSH key through the hub, binds them to
+      local services, and runs a stand-in harness on a container executor
+      that calls each service with curl and clones and pushes over HTTPS and
+      SSH, then attacks: its own Authorization, key, cookie and parameter
+      sent to a path that echoes them back, a redirect to a host of its own,
+      the SSH relay for a host no binding names and as another user, and the
+      first run's proxy session tried again by a later run. Every call
+      succeeds, each service sees its credential and never the run's own
+      values, and no value of any credential, nor a token, Digest response
+      or SigV4 signature the proxy worked out from one, is in the live
+      sandbox's files, environments or memory, the container's configuration
+      and log, the hub's log, the run's transcript and artifacts, the task's
+      attachments, the project's journal and the trail, or the commits pushed
+      to either forge. The suite needs Docker and git and skips without
+      them; the package tests below carry the guarantee there. What a run
+      can still do with a credential through the proxy while it lives, and
+      where the proxy reads a run's traffic, are listed as limits. Promised
+      in docs/guides/proxy-only-credentials.md and docs/security/model.md,
+      "The network the sandbox sits on".
+    tests:
+      - name: end to end, every scheme and the attacks, on a container executor
+        command: make test-egressinject
+        timeout: 20m
+      - name: the leak search finds every form a value is written in
+        command: go test ./tests/egressinject -run '^TestTheLeakScannerFindsEveryForm$'
+      - name: no path but the proxy's opens a proxy-only secret
+        command: go test ./tests/arch -run '^(TestSecretPayloadsOpenOnlyThroughTheChokePoint|TestOnlyTheProxyAccessorOpensForTheProxy|TestNoDeliveryPathReachesTheProxyAccessor|TestProxyCredentialConsumersAreClassified)$'
+      - name: a proxy-only secret is never granted, leased or delivered, and is presented for its project alone
+        command: go test ./pkg/secretbroker -run '^(TestEgressCredentialIsNeverDelivered|TestProxyCredentialIsTheProjectsAlone)$'
+      - name: the proxy presents, strips and masks every scheme, and logs in over SSH for the bound user alone
+        command: go test ./pkg/egressbroker -run '^(TestEachStaticSchemeIsPresentedOnceStrippedAndScrubbed|TestAnswersAreScrubbedOfEveryFormOfThePresentedValue|TestRedirectsAreRelayedAndPresentNothingOnTheNextHost|TestOAuthClientCredentialsAreObtainedOnceCachedAndNeverReachTheRun|TestDigestAuthenticationInfoNeverReachesTheRunAsATrailer|TestSSHRelayRefusesAnotherUser|TestSSHRelayKnownHostsNameOnlyTheBoundHosts|TestSessionJSONCarriesNoCredential)$'
+      - name: every executor kind places the trust and no credential
+        command: go test ./pkg/executor/container ./pkg/executor/kubernetes ./pkg/executor/localprocess ./pkg/executor/remote ./pkg/executor/agent -run '^(TestContainerGetsTheEgressTrustAndNoCredential|TestStart_PodGetsTheEgressTrustAndNoCredential|TestHostProcessGetsTheEgressTrustAndNoCredential|TestACurrentAgentIsSentTheEgressTrustAndNoCredential|TestADeviceRunGetsTheEgressTrustAndNoCredential)$'
+      - name: the hub gives a binding project's run a session and nothing more, or refuses it
+        command: go test ./pkg/ui -run '^(TestARunOfABindingProjectGetsOnlyWhatItNeedsToUseTheProxy|TestABindingRunIsRefusedWhereItCannotBeGivenThem)$'
+        timeout: 20m

@@ -1804,6 +1804,41 @@ jobs:
             exit 1
           }
 
+      - name: Proxy-only credentials never reach a sandbox
+        timeout-minutes: 12 # observed locally: 14s once the image layer is cached
+        env:
+          CLOOP_EGRESSINJECT_BIN: /tmp/cloop-flagship-bin
+        # Task 20543: tests/egressinject. A real `cloop ui` hosts the egress
+        # proxy; a project binds a proxy-only credential of every scheme the
+        # proxy presents, a git password and an SSH key to local services on
+        # the docker bridge's address; a run on the container executor (an
+        # --internal network) calls each with curl, clones and pushes over
+        # HTTPS and SSH, and then attacks: its own Authorization beside the
+        # proxy's to an echoing path, a redirect to a host of its own, the SSH
+        # relay for an unbound host and as another user, and its session's
+        # credential reused by a later run. Every value of every credential
+        # is then looked for in the live sandbox (files, environments,
+        # memory), the run's logs and artifacts, its attachments, the event
+        # history and trail, and the pushed commits. Its image adds curl, git
+        # and ssh to the pinned base: that layer is built first, with
+        # retries, so an Alpine mirror failure stops here, named. The same
+        # PASS-line assertion as the others: the suite skips without docker.
+        run: |
+          set -euo pipefail
+          digest=$(grep -oE 'alpine@sha256:[0-9a-f]{64}' tests/egressinject/main_test.go | head -1)
+          [ -n "$digest" ] || { echo "::error::no pinned base image found in tests/egressinject"; exit 1; }
+          for attempt in 1 2 3; do
+            printf 'FROM %s\nRUN apk add --no-cache git curl openssh-client\n' "$digest" | docker build -q - && break
+            [ "$attempt" = 3 ] && { echo "::error::could not add git, curl and ssh to $digest after 3 attempts"; exit 1; }
+            sleep $((attempt * 10))
+          done
+          make test-egressinject 2>&1 | tee /tmp/egressinject.log
+          grep -qE '^--- PASS: TestAProxyOnlySecretNeverReachesAWorkload \(' /tmp/egressinject.log || {
+            echo "::error::make test-egressinject succeeded but TestAProxyOnlySecretNeverReachesAWorkload did" \
+                 "not pass — it was skipped (docker unavailable, or CLOOP_EGRESSINJECT_E2E lost); see the log."
+            exit 1
+          }
+
       - name: Refresh a GitHub App token in a container
         timeout-minutes: 5 # observed locally: 2s once the image layer is cached
         env:

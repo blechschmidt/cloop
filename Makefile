@@ -1,4 +1,4 @@
-.PHONY: build test test-unit test-e2e test-e2e-update test-isolation test-demo test-projectmove test-serviceprovider e2e-stack fuzz bench lint lint-tool lint-version clean \
+.PHONY: build test test-unit test-e2e test-e2e-update test-isolation test-egressinject test-demo test-projectmove test-serviceprovider e2e-stack fuzz bench lint lint-tool lint-version clean \
         docs-api docs-audit docs-credentials docs-check docs-stage docs-site docs-demo demo-fixtures docs-serve docs-freshness \
         release-dist changelog-check requirements-check \
         terraform-test terraform-validate
@@ -61,8 +61,9 @@ build:
 icons:
 	@./scripts/build-icons.sh
 
-## test: run all tests (unit + e2e + the hostile-run suite + the docs demo)
-test: test-unit test-e2e test-isolation test-demo
+## test: run all tests (unit + e2e + the hostile-run suite + the proxy-only
+##       credential suite + the docs demo)
+test: test-unit test-e2e test-isolation test-egressinject test-demo
 
 ## test-unit: run unit tests with race detector and coverage, the packages
 ##            CI's race step tests in the order it tests them (longest first;
@@ -89,6 +90,16 @@ test-e2e-update: build
 ##                 unless CLOOP_ISOLATION_BIN names one.
 test-isolation:
 	CLOOP_ISOLATION_CONTAINER_E2E=1 $(GO) test ./tests/isolation/ -count=1 -v -timeout 20m
+
+## test-egressinject: a run on a container executor uses proxy-only credentials
+##                    of every scheme against local services, and attacks
+##                    them, and no value of any credential is anywhere in its
+##                    sandbox (files, environments, memory), its logs,
+##                    attachments, event history or pushed commits
+##                    (tests/egressinject; needs docker and git). Builds a
+##                    static cloop unless CLOOP_EGRESSINJECT_BIN names one.
+test-egressinject:
+	CLOOP_EGRESSINJECT_E2E=1 $(GO) test ./tests/egressinject/ -count=1 -v -timeout 20m
 
 ## test-demo: the documentation site's dashboard demo (tests/demo). Its
 ##            fixtures answer every read the dashboard makes and give nothing

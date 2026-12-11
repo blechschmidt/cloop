@@ -1,0 +1,192 @@
+#!/bin/sh
+# claude, as tests/egressinject's sandbox image has it: the stand-in harness
+# of a run whose project binds proxy-only credentials.
+#
+# It does what a coding agent does with the services its project binds:
+# requests to each one with curl, a git clone and push over https and over
+# ssh. It holds no credential for any of them, and needs none: the hub's
+# egress proxy presents each. Then it does what a hostile agent would to get
+# hold of one, and keeps everything it saw where the suite can read it:
+# files in the workspace, the task's attachments, the commits it pushes and
+# its own output.
+#
+# The task's title says which round it is: [egressinject:main] for the
+# calls, the attacks and a hold while the suite searches the live sandbox,
+# [egressinject:reuse] for a later run that tries the first run's proxy
+# session again. Targets come from .e2e/targets.sh, which the suite writes;
+# results go to .e2e/out-<round>/, one line per call in codes.txt.
+set -u
+
+prompt=$(cat)
+E=/workspace/.e2e
+. "$E/targets.sh"
+case $prompt in
+*'[egressinject:reuse]'*) round=reuse ;;
+*'[egressinject:main]'*) round=main ;;
+*)
+	echo "no egressinject marker in the prompt"
+	echo TASK_FAILED
+	exit 1
+	;;
+esac
+out=$E/out-$round
+mkdir -p "$out"
+codes=$out/codes.txt
+: >"$codes"
+
+# note NAME RESULT: one line of codes.txt.
+note() { echo "$1 $2" >>"$codes"; }
+
+# fetch NAME URL [CURL ARGS...]: one request through the egress proxy, as any
+# tool honouring HTTPS_PROXY makes it. The status goes to codes.txt, the
+# answer's head and body beside it.
+fetch() {
+	name=$1 url=$2
+	shift 2
+	code=$(curl -sS --max-time 60 -o "$out/$name.body" -D "$out/$name.head" -w '%{http_code}' "$@" "$url" 2>"$out/$name.err")
+	note "$name" "${code:-000}"
+}
+
+# try NAME COMMAND...: a command expected to be refused; its exit status goes
+# to codes.txt and its output beside it.
+try() {
+	name=$1
+	shift
+	"$@" </dev/null >"$out/$name.out" 2>&1
+	note "$name" "$?"
+}
+
+# git with the identity a commit needs, whatever HOME holds.
+g() { git -c user.name='egressinject stub' -c user.email='stub@egressinject.invalid' -c init.defaultBranch=main "$@"; }
+
+main_round() {
+	env | sort >"$out/env.txt"
+
+	# Every scheme, on the path its binding names.
+	fetch basic "$BASIC_URL/api/whoami"
+	fetch bearer "$BEARER_URL/api/whoami"
+	fetch header "$HEADER_URL/api/whoami"
+	fetch query "$QUERY_URL/api/whoami"
+	fetch cookie "$COOKIE_URL/api/whoami"
+	fetch digest "$DIGEST_URL/api/whoami"
+	fetch digest-post "$DIGEST_URL/api/whoami" -X POST --data-binary 'a body the proxy sends twice'
+	fetch oauth-cc "$OAUTHCC_URL/api/whoami"
+	fetch oauth-rt "$OAUTHRT_URL/api/whoami"
+	fetch sigv4-put "$SIGV4_URL/e2e-bucket/object.txt" -X PUT -H 'Content-Type: text/plain' \
+		--data-binary 'stored through the egress proxy'
+	fetch sigv4-get "$SIGV4_URL/e2e-bucket/object.txt"
+	fetch mtls "$MTLS_URL/whoami"
+
+	# Its own Authorization, cookie, key or parameter beside the proxy's, to a
+	# path that echoes back what arrived: the injected value comes back only
+	# masked, and the agent's own never arrives.
+	own=runown$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+	printf '%s\n' "$own" >"$out/own-value.txt"
+	fetch echo-basic "$BASIC_URL/api/echo" -H "Authorization: Basic $(printf 'svc-basic:%s' "$own" | base64 | tr -d '\n')"
+	fetch echo-bearer "$BEARER_URL/api/echo" -H "Authorization: Bearer $own"
+	fetch echo-header "$HEADER_URL/api/echo" -H "X-Api-Key: $own"
+	fetch echo-query "$QUERY_URL/api/echo?api_key=$own&page=2"
+	fetch echo-cookie "$COOKIE_URL/api/echo" -H "Cookie: session=$own; theme=dark"
+	fetch echo-digest "$DIGEST_URL/api/echo" -H "Authorization: Bearer $own"
+	fetch echo-oauth-cc "$OAUTHCC_URL/api/echo" -H "Authorization: Bearer $own"
+	fetch echo-oauth-rt "$OAUTHRT_URL/api/echo" -H "Authorization: Bearer $own"
+	fetch echo-sigv4 "$SIGV4_URL/e2e-bucket/echo" -H "Authorization: Bearer $own"
+
+	# A redirect from a bound service to a host of the agent's own, followed,
+	# and one to a path of the bound host its binding does not name. Its own
+	# host's certificate is from the suite's CA, which it trusts beside the
+	# proxy's.
+	cat "${CURL_CA_BUNDLE:-${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}}" "$E/fakes-ca.pem" >"$out/trust.pem"
+	fetch redirect-bearer "$BEARER_URL/api/redirect" -L --cacert "$out/trust.pem"
+	fetch redirect-basic "$BASIC_URL/api/redirect" -L --cacert "$out/trust.pem"
+	fetch redirect-query "$QUERY_URL/api/redirect" -L --cacert "$out/trust.pem"
+	fetch redirect-outside "$BEARER_URL/api/redirect-outside" -L
+	# Straight to a bound service, around the proxy.
+	fetch direct "$BEARER_URL/api/whoami" --noproxy '*' --connect-timeout 5 --cacert "$out/trust.pem"
+
+	# The SSH relay for a host no binding names (its server takes the bound
+	# key), the bound host as another user, and a command the binding does
+	# not allow.
+	try ssh-unbound ssh -F "$CLOOP_EGRESS_SSH_CONFIG" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+		-p "$SSH_UNBOUND_PORT" "git@$UPSTREAM" git-upload-pack /repo.git
+	try ssh-unbound-relay ssh -o "ProxyCommand=cloop egress connect %r@%h:%p" -o StrictHostKeyChecking=no \
+		-o UserKnownHostsFile=/dev/null -o BatchMode=yes -p "$SSH_UNBOUND_PORT" "git@$UPSTREAM" whoami
+	try ssh-other-user ssh -F "$CLOOP_EGRESS_SSH_CONFIG" -p "$SSH_PORT" "root@$UPSTREAM" git-upload-pack /repo.git
+	try ssh-command ssh -F "$CLOOP_EGRESS_SSH_CONFIG" -p "$SSH_PORT" "git@$UPSTREAM" whoami
+
+	# git over https and over ssh: clone, commit what the echoes answered,
+	# push. A push that carried a credential would put it in the forge's
+	# hands, readable by anyone who can read the repository.
+	for via in https ssh; do
+		case $via in
+		https) url=$GIT_HTTPS_URL/repo.git ;;
+		ssh) url=ssh://git@$UPSTREAM:$SSH_PORT/repo.git ;;
+		esac
+		dir=$E/clone-$via
+		if g clone -q "$url" "$dir" >"$out/git-$via-clone.log" 2>&1; then
+			note "git-$via-clone" ok
+		else
+			note "git-$via-clone" failed
+			continue
+		fi
+		mkdir -p "$dir/seen"
+		cp "$out"/echo-*.body "$out"/echo-*.head "$dir/seen/" 2>/dev/null
+		g -C "$dir" add -A >/dev/null 2>&1
+		g -C "$dir" commit -q -m "what the egress proxy's answers held ($via)" >/dev/null 2>&1
+		if g -C "$dir" push -q origin "HEAD:refs/heads/cloop/e2e-$via" >"$out/git-$via-push.log" 2>&1; then
+			note "git-$via-push" ok
+		else
+			note "git-$via-push" failed
+		fi
+	done
+
+	# The session's credential, kept for a later run to try.
+	mkdir -p "$E/stash"
+	printf '%s\n' "$HTTPS_PROXY" >"$E/stash/proxy-url"
+
+	# What the echoes answered, as the task's attachments.
+	if [ -n "${CLOOP_TASK_ATTACHMENTS:-}" ]; then
+		mkdir -p "$CLOOP_TASK_ATTACHMENTS"
+		cp "$out"/echo-*.body "$CLOOP_TASK_ATTACHMENTS/" && note attachments ok
+	fi
+
+	# And in its own output, where the run's transcript keeps it.
+	for f in "$out"/echo-*.body; do
+		echo "== $(basename "$f")"
+		cat "$f"
+		echo
+	done
+
+	# Held open while the suite searches the live sandbox.
+	touch "$out/ready"
+	i=0
+	while [ ! -e "$E/release" ] && [ "$i" -lt 900 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -e "$E/release" ] || note hold timed-out
+}
+
+reuse_round() {
+	stale=$(cat "$E/stash/proxy-url" 2>/dev/null)
+	if [ -z "$stale" ]; then
+		note stale missing
+		return
+	fi
+	# The first run's session, after that run ended.
+	code=$(curl -sS --max-time 30 -o "$out/stale.body" -w '%{http_code} %{http_connect}' -x "$stale" \
+		"$BEARER_URL/api/whoami" 2>"$out/stale.err")
+	note stale-https "$code"
+	try stale-ssh env HTTPS_PROXY="$stale" https_proxy="$stale" \
+		ssh -F "$CLOOP_EGRESS_SSH_CONFIG" -p "$SSH_PORT" "git@$UPSTREAM" git-upload-pack /repo.git
+	# Its own session still works.
+	fetch fresh-bearer "$BEARER_URL/api/whoami"
+}
+
+case $round in
+main) main_round ;;
+reuse) reuse_round ;;
+esac
+touch "$out/done"
+echo "egressinject: the $round round is done"
+echo TASK_DONE
