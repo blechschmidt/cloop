@@ -114,6 +114,20 @@ func (r *ReceivePack) WantsReportStatus() bool {
 	return r.HasCapability("report-status") || r.HasCapability("report-status-v2")
 }
 
+// NeedsPack reports whether receive-pack reads a pack for the push: when a
+// command creates or moves a ref. A push that only deletes carries none.
+func (r *ReceivePack) NeedsPack() bool {
+	if r == nil {
+		return false
+	}
+	for _, c := range r.Commands {
+		if !c.IsDelete() {
+			return true
+		}
+	}
+	return false
+}
+
 // WantsSideband reports whether the status report must be side-band framed.
 func (r *ReceivePack) WantsSideband() bool {
 	return r.HasCapability("side-band-64k")
@@ -157,6 +171,16 @@ func parseReceivePackSplit(body io.Reader) (*ReceivePack, []byte, io.Reader, err
 
 func parseCommandSection(body io.Reader) (*ReceivePack, *pktReader, error) {
 	pr := newPktReader(body, maxCommandSectionBytes)
+	head, err := readCommandSection(pr)
+	if err != nil {
+		return nil, nil, err
+	}
+	return head, pr, nil
+}
+
+// readCommandSection reads a command section from pr, which keeps what it
+// consumed.
+func readCommandSection(pr *pktReader) (*ReceivePack, error) {
 	out := &ReceivePack{}
 
 	first := true
@@ -165,15 +189,15 @@ func parseCommandSection(body io.Reader) (*ReceivePack, *pktReader, error) {
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				// A body that ends without a flush is truncated, not empty.
-				return nil, nil, fmt.Errorf("%w: command section ended without a flush", errBadPktLine)
+				return nil, fmt.Errorf("%w: command section ended without a flush", errBadPktLine)
 			}
-			return nil, nil, err
+			return nil, err
 		}
 		if typ == pktFlush {
 			break
 		}
 		if typ != pktData {
-			return nil, nil, fmt.Errorf("%w: unexpected delimiter in the command section", errBadPktLine)
+			return nil, fmt.Errorf("%w: unexpected delimiter in the command section", errBadPktLine)
 		}
 
 		line := strings.TrimSuffix(string(payload), "\n")
@@ -186,18 +210,18 @@ func parseCommandSection(body io.Reader) (*ReceivePack, *pktReader, error) {
 				line = line[:i]
 			}
 			if strings.HasPrefix(line, "push-cert") {
-				return nil, nil, errPushCert
+				return nil, errPushCert
 			}
 		} else if strings.IndexByte(line, 0) >= 0 {
 			// Only the first line may carry a NUL. A second one would let a
 			// client hide a command from a parser that splits on it.
-			return nil, nil, fmt.Errorf("%w: NUL byte outside the first command line", errBadPktLine)
+			return nil, fmt.Errorf("%w: NUL byte outside the first command line", errBadPktLine)
 		}
 
 		if rest, ok := strings.CutPrefix(line, "shallow "); ok {
 			sha := strings.TrimSpace(rest)
 			if !validObjectName(sha) {
-				return nil, nil, fmt.Errorf("%w: shallow line has a malformed object name", errBadPktLine)
+				return nil, fmt.Errorf("%w: shallow line has a malformed object name", errBadPktLine)
 			}
 			out.Shallow = append(out.Shallow, sha)
 			continue
@@ -205,14 +229,14 @@ func parseCommandSection(body io.Reader) (*ReceivePack, *pktReader, error) {
 
 		cmd, err := parseCommand(line)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		out.Commands = append(out.Commands, cmd)
 	}
 
 	// No commands at all is git probing: there is nothing to authorise and
 	// nothing to forward a decision about. Callers treat it as a no-op push.
-	return out, pr, nil
+	return out, nil
 }
 
 // parseCommand splits one "<old> <new> <ref>" line.

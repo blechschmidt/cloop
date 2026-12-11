@@ -111,6 +111,11 @@ func TestInjectionReasonCoversEverySentinel(t *testing.T) {
 		ErrChallenge:          {hubmetrics.InjectionChallenge, "challenge_unanswerable"},
 		ErrSigningRefused:     {hubmetrics.InjectionSigning, "signing_refused"},
 		ErrCredentialRejected: {hubmetrics.InjectionCredentialRejected, "credential_rejected"},
+		// Task 20540: the SSH relay's.
+		ErrSSHHostKey:    {hubmetrics.InjectionHostKey, "ssh_host_key"},
+		ErrSSHUser:       {hubmetrics.InjectionUser, "ssh_user"},
+		ErrSSHForwarding: {hubmetrics.InjectionForwarding, "ssh_forwarding"},
+		ErrSSHCommand:    {hubmetrics.InjectionCommand, "ssh_command"},
 	}
 	seen := map[string]bool{}
 	for err, want := range cases {

@@ -79,7 +79,10 @@ var proxyCredentialConsumers = map[string]string{
 		"what a credential is presented as — a Digest answer, an AWS SigV4 signature, an OAuth 2.0 access " +
 		"token it obtains from the credential's token endpoint and caches in its own memory, a client " +
 		"certificate in its own TLS handshake — and hands a refresh token the endpoint rotated to the secret " +
-		"broker to seal (RotateRefreshToken); the endpoint's answer never reaches the workload. The one " +
+		"broker to seal (RotateRefreshToken); the endpoint's answer never reaches the workload. Since Task " +
+		"20540 its SSH relay logs in to an SSH server with an SSH scheme's key, certificate or password in " +
+		"its own SSH client (SSHClientAuth) and checks the server against the credential's pin; the workload " +
+		"logs in to the relay with nothing, and only the relayed channels reach it. The one " +
 		"hand-off it makes is Options.OnPresent, which is given the values as strings for the hub to add to " +
 		"the run's output redaction and push scan, both held in the hub process's memory and never written " +
 		"into a spec, an environment, a file or a lease",

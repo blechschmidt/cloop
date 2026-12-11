@@ -1147,7 +1147,12 @@ A binding names one project and up to 32 destinations. A destination is a
 scheme (`https` or `ssh`), an exact host or a wildcard over one leftmost label
 (`*.api.example.com`), a port, and for `https` an optional path prefix and a
 list of methods. An `https` destination can also allow WebSocket upgrades
-(`websocket`). The hub refuses a binding that names:
+(`websocket`). An `ssh` destination can allow a shell, any command and sftp
+(`commands`), agent forwarding (`agent_forwarding`), X11 forwarding
+(`x11_forwarding`) and port forwarding (`port_forwarding`), and can narrow
+where git pushes go (`branches`); see
+[SSH through the relay](#ssh-through-the-relay). The hub refuses a binding
+that names:
 
 - `*`, or a wildcard over a public suffix such as `*.com`, `*.co.uk` or
   `*.github.io`, where anybody can register a name;
@@ -1364,6 +1369,152 @@ Each failure is written as a denied `egress.request` row and counted in
 When a destination answers a presented credential with 401, its answer is
 passed back to the run unchanged apart from the masking. The failure is
 recorded and counted as `credential_rejected`.
+
+### SSH through the relay
+
+For an `ssh` destination, the proxy's SSH relay logs in to the server with the
+stored key, password or certificate, and the run's own SSH client logs in to
+the relay. The run reaches the relay the way it reaches everything else
+through the proxy: with a CONNECT that carries its session credential. OpenSSH
+sends one through a `ProxyCommand`:
+
+```
+Host git.example.com
+    ProxyCommand cloop egress connect %r@%h:%p
+    UserKnownHostsFile /path/to/relay_known_hosts
+    StrictHostKeyChecking yes
+    PubkeyAuthentication no
+    PasswordAuthentication no
+```
+
+`cloop egress connect` reads the proxy's address and the session credential
+from `HTTPS_PROXY`, which the run's environment already sets. No other
+credential is created for SSH. The command writes nothing to standard output
+but the connection, and says on standard error why the proxy refused one.
+
+A session issued for the relay comes with a `known_hosts` line that trusts a
+certificate authority of its own, for the project's SSH-bound hosts and no
+others:
+
+```
+@cert-authority git.example.com,[deploy.example.com]:2222 ssh-ed25519 AAAA... cloop-egress-relay:sess_...
+```
+
+The CA's key is derived from the session's token, so the hub stores nothing
+for it. A hub process that takes the session over after a restart answers with
+the same CA. The run can derive the key too, since it holds the token, but the
+only client that trusts the CA is the run's own, and the relay never checks
+anything against it.
+
+When a CONNECT names a host and port that an active `ssh` binding of the
+project names, the relay:
+
+1. Answers the run's SSH client as that host, with a host certificate from the
+   session's CA, and lets it log in without a key or password. The CONNECT has
+   already proved the session.
+2. Checks that the run asked to log in as the user the credential is for. Any
+   other user is refused, and the refusal does not say which user that is.
+3. Connects to the server, at the address the CONNECT resolved to, and checks
+   the server's host key against the credential's pin. Plain keys, hashed host
+   names, negated patterns, `@cert-authority` lines and `@revoked` lines work
+   as they do in OpenSSH, except that a host certificate must name the host
+   among its principals. The relay asks the server only for the key types the
+   pin names. A server whose key the pin does not accept is never logged in
+   to, and the run's ssh prints why, including the key the server presented.
+4. Logs in with the stored key, with the certificate and its key, or with the
+   password. A password also answers a keyboard-interactive prompt for one.
+
+The run never receives the credential. From then on the relay carries the
+run's channels to the server:
+
+- git's own services: `git-upload-pack`, `git-receive-pack` and
+  `git-upload-archive`, which is all a forge needs. With nothing else allowed,
+  the relay passes on only `GIT_PROTOCOL` and the locale variables, and
+  refuses a terminal, a shell, every other command and sftp. That keeps out of
+  the run's reach the other commands a forge's SSH server answers for the
+  account, such as GitLab's `personal_access_token` and `2fa_recovery_codes`.
+- A shell, any command, or the `sftp` subsystem, one per channel, with its
+  terminal, environment, window size and signals, when the destination allows
+  `commands`. Other subsystems are refused.
+- Agent forwarding, X11 forwarding and port forwarding (local, remote and
+  Unix-socket forwards), each only when the destination allows it. A
+  forwarded agent is the run's own; the hub lends the server no agent. The
+  server's channels back to the run, such as an X11 connection or a remote
+  forward's connections, pass only when the run asked for them.
+- Nothing of the server's `hostkeys-00@openssh.com` message, which would hand
+  the run the server's own host keys for a host it trusts the relay's CA for.
+
+A CONNECT to a host that no `ssh` binding names, to a host bound after the
+session was issued, or from a session that was not issued for the relay is a
+plain tunnel, as before. A relayed connection must still pass the run's egress
+grant (its hosts and ports) and the hub's address checks, like any CONNECT.
+
+#### Git over SSH
+
+A push through the relay is held to the git proxy's rules, whether or not the
+hub runs a git proxy: the branch policy (`executors.git_proxy.allowed_refs`,
+by default `refs/heads/cloop/**`, and `allow_delete`) and the push scan
+(`push_scan` and its limits, which a project can only tighten). A
+destination's `branches` narrows the branches further, in the syntax of a
+GitHub grant's [branch list](#limiting-pushes-to-particular-branches): a ref
+must match both. The relay
+reads the push's commands before the server gets any part of it and refuses a
+ref the policy does not allow. It scans the pack for the credentials the run
+holds, the SSH credential and the session token included, and holds back the
+pack's last checksum until the scan is done, so a refused push leaves the
+server an incomplete pack and moves no ref. git reports a refusal the usual
+way:
+
+```
+remote: cloop git proxy refused this push: refs/heads/main (not in this session's branch allowlist (refs/heads/cloop/**))
+ ! [remote rejected] HEAD -> main (not in this session's branch allowlist (refs/heads/cloop/**))
+```
+
+Each push and fetch is written as a [`gitproxy.*`](../reference/audit-events.md#gitproxy)
+row, with the repository given as `ssh://host:port/path`, and a refused push
+is filed in the run's history, as through the git proxy.
+
+The relay recognises `git-receive-pack`, `git-upload-pack` and
+`git-upload-archive` as git sends them. It runs them without a terminal and
+with no environment beyond `GIT_PROTOCOL` and the locale: a terminal's line
+editing would let the server read different commands than the relay checked.
+It refuses any other command that mentions `receive-pack`, because it could
+not hold such a push to the policy. It also refuses `git-lfs-authenticate`,
+which answers with a token for the forge's LFS API, and `git-lfs-transfer`,
+which uploads objects that no scan reads. A destination that allows
+`commands` on a server where the account has a shell is a different matter:
+with a shell there, the run can change the server's repositories in any way
+the account may. Allow `commands` only where you mean to lend that.
+
+#### Limits and the trail
+
+- A session can have 8 relayed connections at once; another CONNECT to an
+  SSH-bound host gets 429 until one closes. A connection can have 8 channels
+  open, and a session channel that starts no program within 30 seconds is
+  closed. These bound what a run can make the hub hold for it.
+- A login opens the stored credential, which for an encrypted key takes a
+  deliberately slow key derivation, so a session's connections log in two at
+  a time and the hub as many at once as it has cores.
+- Revoking the egress grant or the session ending closes the connection at
+  once. The relay also checks that the binding still stands every 30 seconds
+  and when the run opens a session channel (at most once a second), without
+  opening the credential, so unbinding it, deleting the secret or deactivating
+  its owner ends the connection too; its close row says why.
+- Everything a relayed connection moves counts against the session's byte
+  quotas, and a spent quota ends the connection.
+- Each connection is written as an [`egress.connect`](../reference/audit-events.md#egress)
+  row, naming the server's host key and the binding, and an
+  [`egress.close`](../reference/audit-events.md#egress) row that lists what
+  ran, what was refused and the bytes moved. The credential's first use in a
+  session is an [`egress_credential.use`](../reference/audit-events.md#egress_credential)
+  row. The credential's values go to the run's output redaction and push scan,
+  as for HTTP. Refusals are counted in
+  [`cloop_egress_injection_refusals_total`](../operations/metrics.md#egress-broker)
+  as `host_key`, `user`, `forwarding` and `command`.
+
+In this build no executor kind writes the relay's `known_hosts` line and SSH
+configuration into a run yet, so runs on a hub reach SSH destinations without
+the relay for now.
 
 ---
 

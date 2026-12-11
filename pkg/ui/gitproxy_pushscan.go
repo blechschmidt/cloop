@@ -119,12 +119,16 @@ func specScanSecrets(env []string) []gitproxy.ScanSecret {
 	return out
 }
 
+// pushScansServed reports whether this process scans pushes: through its git
+// proxy, or over its egress proxy's SSH relay (Task 20540).
+func pushScansServed() bool { return activeGitProxy() != nil || activeEgressProxy() != nil }
+
 // registerRunPushScan records what runID's pushes are scanned for, and returns
-// the function that marks the run over. A hub with no git proxy records
-// nothing: nothing it serves is scanned.
+// the function that marks the run over. A hub with neither a git proxy nor an
+// egress proxy records nothing: nothing it serves is scanned.
 func registerRunPushScan(runID, workDir string, lease *secretLease, spec executor.Spec) func() {
 	runID = strings.TrimSpace(runID)
-	if runID == "" || activeGitProxy() == nil {
+	if runID == "" || !pushScansServed() {
 		return func() {}
 	}
 	var secrets []gitproxy.ScanSecret
@@ -146,7 +150,7 @@ func registerRunPushScan(runID, workDir string, lease *secretLease, spec executo
 // process already holds rather than replacing it.
 func adoptRunPushScan(runID, workDir, leaseID string, creds []secretbroker.CredentialValue) {
 	runID = strings.TrimSpace(runID)
-	if runID == "" || activeGitProxy() == nil {
+	if runID == "" || !pushScansServed() {
 		return
 	}
 	pushScans.Lock()
@@ -169,7 +173,7 @@ func adoptRunPushScan(runID, workDir, leaseID string, creds []secretbroker.Crede
 // session finds it by its lease. The entry ends with the workload.
 func adoptRunPushScanTokens(runID, workDir string, ex executor.Executor, handleID string, leaseIDs []string,
 	tokens []gitproxy.ScanToken) {
-	if len(tokens) == 0 || activeGitProxy() == nil {
+	if len(tokens) == 0 || !pushScansServed() {
 		return
 	}
 	key := strings.TrimSpace(runID)
@@ -201,7 +205,7 @@ func adoptRunPushScanTokens(runID, workDir string, ex executor.Executor, handleI
 // 20538), which no lease delivered and the dispatch therefore never named.
 func addRunPushScanSecrets(runID, workDir string, secrets []gitproxy.ScanSecret) {
 	runID = strings.TrimSpace(runID)
-	if runID == "" || len(secrets) == 0 || activeGitProxy() == nil {
+	if runID == "" || len(secrets) == 0 || !pushScansServed() {
 		return
 	}
 	pushScans.Lock()
@@ -287,6 +291,18 @@ func runPushScanFor(sess *gitproxy.Session) (workDir string, secrets []gitproxy.
 		tokens = append(tokens, e.tokens...)
 	}
 	return workDir, secrets, tokens
+}
+
+// runPushScanByRun gathers what runID's pushes are scanned for: its entry
+// alone, which is what a push over the egress proxy's SSH relay knows the run
+// by (Task 20540).
+func runPushScanByRun(runID string) (workDir string, secrets []gitproxy.ScanSecret, tokens []gitproxy.ScanToken) {
+	pushScans.Lock()
+	defer pushScans.Unlock()
+	if e := pushScans.runs[strings.TrimSpace(runID)]; e != nil {
+		return e.workDir, append([]gitproxy.ScanSecret(nil), e.secrets...), append([]gitproxy.ScanToken(nil), e.tokens...)
+	}
+	return "", nil, nil
 }
 
 // pushScanFor is the proxy's PushScan hook.

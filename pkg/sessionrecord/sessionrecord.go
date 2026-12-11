@@ -236,6 +236,9 @@ func KubeScopeOf(row statedb.ProxySessionRow) (KubeScope, error) {
 type EgressScope struct {
 	Grant  egressbroker.Grant `json:"grant"`
 	Labels map[string]string  `json:"labels,omitempty"`
+	// SSHHosts are the hosts the session's SSH relay vouches for (Task
+	// 20540), so the process restoring it relays them too.
+	SSHHosts []string `json:"ssh_hosts,omitempty"`
 }
 
 // EgressStore is an egressbroker.SessionStore over the control plane's
@@ -253,7 +256,7 @@ func (e EgressStore) SaveSession(rec egressbroker.SessionRecord) error {
 	if err != nil {
 		return err
 	}
-	scope, err := json.Marshal(EgressScope{Grant: rec.Grant, Labels: rec.Labels})
+	scope, err := json.Marshal(EgressScope{Grant: rec.Grant, Labels: rec.Labels, SSHHosts: rec.SSHHosts})
 	if err != nil {
 		return err
 	}
@@ -360,7 +363,7 @@ func EgressRecord(row statedb.ProxySessionRow) (egressbroker.SessionRecord, erro
 		ID: row.SessionID, TokenSHA256: row.TokenSHA256, GrantID: row.GrantID, Grant: scope.Grant,
 		ExecutorID: row.ExecutorID, ProjectID: row.ProjectID, TaskID: row.TaskID, RunID: row.RunID,
 		Actor: row.Actor, Labels: scope.Labels, IssuedAt: row.IssuedAt, ExpiresAt: row.ExpiresAt,
-		Counters: counters,
+		Counters: counters, SSHHosts: scope.SSHHosts,
 	}, nil
 }
 

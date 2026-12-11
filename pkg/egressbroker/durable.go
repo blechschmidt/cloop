@@ -62,6 +62,11 @@ type SessionRecord struct {
 	IssuedAt  time.Time
 	ExpiresAt time.Time
 	Counters  SessionCounters
+	// SSHHosts are the hosts the session's SSH relay CA vouches for, as
+	// known_hosts patterns (Task 20540). The CA itself is derived from the
+	// token the workload presents, so a restored session relays them as the
+	// one redeemed did.
+	SSHHosts []string
 }
 
 // SessionCounters is what a session has moved.
@@ -135,6 +140,7 @@ func (s *Session) record(hash [sha256.Size]byte) SessionRecord {
 		IssuedAt:    s.IssuedAt,
 		ExpiresAt:   s.ExpiresAt(),
 		Counters:    s.Counters(),
+		SSHHosts:    SSHHostList(s.sshHosts),
 	}
 }
 
@@ -298,6 +304,7 @@ func (b *Broker) RestoreSession(ctx context.Context, req RestoreRequest) (*Sessi
 		IssuedAt:   rec.IssuedAt,
 		doneCh:     make(chan struct{}),
 		requester:  requester,
+		sshHosts:   parseSSHHostList(rec.SSHHosts),
 	}
 	copy(sess.tokenHash[:], hash)
 	sess.setExpiry(deadline)

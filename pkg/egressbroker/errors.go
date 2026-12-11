@@ -155,4 +155,25 @@ var (
 	// refused the client certificate in the TLS handshake, which is answered
 	// 502. Either way the failure is recorded and counted.
 	ErrCredentialRejected = errors.New("egressbroker: the destination rejected the credential the proxy presented")
+
+	// ErrSSHHostKey: the SSH server a relayed connection reached presented a
+	// host key the binding's credential does not pin (Task 20540). The relay
+	// does not log in to it, and the workload's login is refused.
+	ErrSSHHostKey = errors.New("egressbroker: the SSH server's host key does not match the credential's pin")
+
+	// ErrSSHUser: the workload asked to log in as another user than the one
+	// the binding's credential is for.
+	ErrSSHUser = errors.New("egressbroker: the SSH login names another user than the credential's")
+
+	// ErrSSHForwarding: the workload asked a relayed connection for agent,
+	// X11 or port forwarding its binding does not allow, or for a channel
+	// the relay does not carry.
+	ErrSSHForwarding = errors.New("egressbroker: SSH forwarding refused")
+
+	// ErrSSHCommand: the workload asked a relayed connection to run a program
+	// the relay does not run there: a subsystem other than sftp, a git
+	// service the git proxy's policy does not allow the run, a command that
+	// reaches git-receive-pack other than as git asks for it, or git-lfs's
+	// commands.
+	ErrSSHCommand = errors.New("egressbroker: SSH program refused")
 )

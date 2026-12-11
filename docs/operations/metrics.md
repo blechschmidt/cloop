@@ -1008,9 +1008,10 @@ rate(cloop_egress_denials_total{reason="destination_blocked"}[5m]) > 0
 [proxy-only credential](../guides/secrets.md#credentials-only-the-egress-proxy-holds)
 on, by the credential's `scheme` (`basic`, `bearer`, `header`, `query`,
 `cookie`, `digest`, `oauth2_client_credentials`, `oauth2_refresh_token`,
-`aws_sigv4`, `mtls_client_cert`). A Digest credential is counted for each
-answer it sends, so a request whose first answer was refused as stale counts
-twice. `cloop_egress_requests_total` counts the CONNECT that opened a
+`aws_sigv4`, `mtls_client_cert`), and each SSH connection the proxy's relay
+logged in to with one (`ssh_private_key`, `ssh_password`, `ssh_certificate`).
+A Digest credential is counted for each answer it sends, so a request whose
+first answer was refused as stale counts twice. `cloop_egress_requests_total` counts the CONNECT that opened a
 connection the proxy terminates TLS on. A request inside that connection is
 counted here when a credential is presented on it, or in the refusals below.
 It reaches `cloop_egress_requests_total` and `cloop_egress_denials_total` only
@@ -1036,10 +1037,16 @@ destination refused the credential it presented.
 | `token_endpoint` | no access token could be obtained for an OAuth 2.0 credential: its token endpoint was outside the run's egress grant, unreachable, refused the client, or answered with no usable token. Also counted when a renewal in the background fails while the current token still serves |
 | `challenge` | the destination answered 401 without a Digest challenge the proxy can answer |
 | `signing` | a request a SigV4 credential cannot sign, such as an upload whose payload the workload signs chunk by chunk |
-| `credential_rejected` | the destination answered the credential the proxy presented with 401, and the answer is relayed to the run; or it refused the client certificate in the TLS handshake |
+| `credential_rejected` | the destination answered the credential the proxy presented with 401, and the answer is relayed to the run; or it refused the client certificate in the TLS handshake; or an SSH server refused the credential the relay logged in with |
+| `host_key` | an SSH server presented a host key the credential's pin does not accept, and the relay did not log in |
+| `user` | the run asked the SSH relay to log in as another user than the one the credential is for |
+| `forwarding` | the run asked a relayed SSH connection for agent, X11 or port forwarding its binding does not allow, or for a channel the relay does not carry |
+| `command` | the run asked a relayed SSH connection to run something the relay does not run: a subsystem other than `sftp`, a git service the git proxy's policy refuses the run, a command that reaches `git-receive-pack` some other way than git asks for it, or git-lfs's commands |
 
 A sustained `misdirected` or `binding_refused` rate is a workload probing for
-the credential; `upstream_tls` is a destination whose certificate changed.
+the credential; `upstream_tls` is a destination whose certificate changed, and
+`host_key` an SSH server whose host key changed or a connection that is not
+reaching the server the credential was pinned to.
 `token_endpoint` and `credential_rejected` usually mean a credential that was
 revoked or rotated at its provider; the audit row says which.
 

@@ -679,14 +679,14 @@ var (
 	// to. Per process, like the families above.
 	EgressInjections = Default.MustRegister(Definition{
 		Name:   "cloop_egress_injections_total",
-		Help:   "Requests the egress proxy presented a proxy-only credential on, by the credential's scheme (basic, bearer, header, query, cookie, digest, oauth2_client_credentials, oauth2_refresh_token, aws_sigv4, mtls_client_cert).",
+		Help:   "Requests the egress proxy presented a proxy-only credential on, by the credential's scheme (basic, bearer, header, query, cookie, digest, oauth2_client_credentials, oauth2_refresh_token, aws_sigv4, mtls_client_cert), and SSH connections its relay logged in to with one (ssh_private_key, ssh_password, ssh_certificate).",
 		Type:   TypeCounter,
 		Labels: []string{"scheme"},
 	})
 
 	EgressInjectionRefusals = Default.MustRegister(Definition{
 		Name:   "cloop_egress_injection_refusals_total",
-		Help:   "Requests and connections on a destination the egress proxy presents credentials to that failed, by reason: what the proxy refused (binding_refused, cleartext, websocket, misdirected, protocol, upstream_tls, unscrubbable, connection_limit, body_too_large, busy, token_endpoint, challenge, signing) and answers in which the destination rejected the credential presented (credential_rejected).",
+		Help:   "Requests and connections on a destination the egress proxy presents credentials to that failed, by reason: what the proxy refused (binding_refused, cleartext, websocket, misdirected, protocol, upstream_tls, unscrubbable, connection_limit, body_too_large, busy, token_endpoint, challenge, signing; for SSH host_key, user, forwarding, command) and answers in which the destination rejected the credential presented (credential_rejected).",
 		Type:   TypeCounter,
 		Labels: []string{"reason"},
 	})
@@ -1523,6 +1523,18 @@ const (
 	InjectionChallenge          = "challenge"
 	InjectionSigning            = "signing"
 	InjectionCredentialRejected = "credential_rejected"
+	// The SSH relay's (Task 20540). host_key: the server presented a host
+	// key the credential's pin does not name, and the relay did not log in.
+	// user: the workload asked to log in as another user than the
+	// credential's. forwarding: agent, X11 or port forwarding the binding
+	// does not allow, or a channel the relay does not carry. command: a
+	// program the relay does not run — a subsystem other than sftp, a git
+	// service the git proxy's policy refuses the run, a disguised
+	// git-receive-pack, git-lfs's commands.
+	InjectionHostKey    = "host_key"
+	InjectionUser       = "user"
+	InjectionForwarding = "forwarding"
+	InjectionCommand    = "command"
 
 	// Generic binary results.
 	ResultSuccess = "success"

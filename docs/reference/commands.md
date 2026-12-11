@@ -2357,8 +2357,11 @@ hold. See
 
 `cloop egress grant / list / test / revoke` issue and inspect the leases that
 let an isolated sandbox reach the outside world through the control plane's
-proxy; see [the secrets guide](../guides/secrets.md#egress-leases). The
-subcommand below covers the other enforcement point, the packet filter.
+proxy; see [the secrets guide](../guides/secrets.md#egress-leases). Inside a
+run, `cloop egress connect` is the `ProxyCommand` its OpenSSH uses to reach a
+host through the proxy, which relays SSH to a host the project bound an SSH
+credential to; see [SSH through the relay](../guides/secrets.md#ssh-through-the-relay).
+The subcommand below covers the other enforcement point, the packet filter.
 
 ### `cloop egress firewall`
 

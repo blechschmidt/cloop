@@ -210,7 +210,7 @@ func (b upstreamBody) Close() error { return b.pipe.CloseWithError(errPushScanRe
 // records its outcome on g and closes g.done. maxBytes bounds what it reads
 // from the sandbox.
 func runPushScan(g *pushGate, rest io.Reader, head *ReceivePack, m *matcher, mode ScanMode,
-	limits ScanLimits, maxBytes int64, idle func()) {
+	limits ScanLimits, maxBytes int64, idle func(), stream bool) {
 
 	defer close(g.done)
 	// Everything below runs on a goroutine of its own, where a panic would
@@ -228,6 +228,7 @@ func runPushScan(g *pushGate, rest io.Reader, head *ReceivePack, m *matcher, mod
 	src.limit = maxBytes
 	sc := newPackScanner(src, head.hashLen(), m, mode == ScanShapes, limits)
 	sc.onRefuse = g.refuse
+	sc.stream = stream
 
 	err := func() (err error) {
 		// The pack is the sandbox's to write, and this parser reads it on a
@@ -262,8 +263,12 @@ func runPushScan(g *pushGate, rest io.Reader, head *ReceivePack, m *matcher, mod
 	case out.refused():
 		g.refuse()
 		// The sandbox's git is still sending; let it finish, so it reads
-		// the refusal rather than a reset connection.
-		src.drain()
+		// the refusal rather than a reset connection. Over a stream the
+		// caller drains instead, once it has written the refusal: such a
+		// client need not end its side, so draining here could wait for ever.
+		if !stream {
+			src.drain()
+		}
 		g.finish(false)
 	default:
 		// The sandbox's body failed or the forge stopped reading: neither
@@ -303,7 +308,7 @@ func (p *Proxy) scanPushAndForward(w http.ResponseWriter, r *http.Request, sess 
 	g := newPushGate()
 	rc := http.NewResponseController(w)
 	idle := func() { _ = rc.SetReadDeadline(time.Now().Add(pushScanIdleReadDeadline)) }
-	go runPushScan(g, rest, head, m, scan.Mode, scan.Limits, sess.Policy.MaxPackBytes, idle)
+	go runPushScan(g, rest, head, m, scan.Mode, scan.Limits, sess.Policy.MaxPackBytes, idle, false)
 
 	up, err := p.upstreamRequest(r, sess, "/"+receivePackService,
 		upstreamBody{Reader: io.MultiReader(bytes.NewReader(raw), g.pr), pipe: g.pr})
@@ -368,13 +373,41 @@ func (p *Proxy) scanPushAndForward(w http.ResponseWriter, r *http.Request, sess 
 func (p *Proxy) refuseScanned(w http.ResponseWriter, r *http.Request, sess *Session, head *ReceivePack,
 	out scanOutcome, m *matcher) {
 
-	refs := m.redactAll(refNames(head.Commands))
-	var (
-		lines  []string
-		reason string
-	)
+	sr := describeScanRefusal(out)
+	ev := sr.event
+	ev.SessionID, ev.RepoPath, ev.ProjectID, ev.TaskID = sess.ID, requestRepo(r, sess), sess.ProjectID, sess.TaskID
+	ev.Actor, ev.RunID, ev.Refs, ev.At = sess.Actor, sess.RunID, m.redactAll(refNames(head.Commands)), p.reg.now()
+	p.reg.emit(ev)
+	hubmetrics.GitProxyDenials.Inc(string(sr.denial))
+
+	if !head.WantsReportStatus() {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, strings.Join(sr.lines, "\n")+"\n")
+		return
+	}
+	w.Header().Set("Content-Type", receiveResultMediaType)
+	w.Header().Set("Cache-Control", "no-cache, max-age=0, must-revalidate")
+	w.WriteHeader(http.StatusOK)
+	_, _ = newFlushWriter(w).Write(refusalBody(head, sr.lines, ngLines(head, sr.reason)))
+}
+
+// scanRefusal is what a refused scan tells the client and the trail: the
+// lines a person reads, the one-line reason each ref is refused with, the
+// event (without who and where, which the transport fills in) and the
+// denial's class.
+type scanRefusal struct {
+	lines  []string
+	reason string
+	event  Event
+	denial DenyReason
+}
+
+// describeScanRefusal words a refused scan's outcome. It names objects and
+// provenance, never a value.
+func describeScanRefusal(out scanOutcome) scanRefusal {
 	if len(out.findings) > 0 {
-		lines = append(lines, "cloop git proxy refused this push: it carries a credential this run was given.")
+		lines := []string{"cloop git proxy refused this push: it carries a credential this run was given."}
 		for _, f := range out.findings {
 			lines = append(lines, "- "+f.summary())
 		}
@@ -384,63 +417,34 @@ func (p *Proxy) refuseScanned(w http.ResponseWriter, r *http.Request, sess *Sess
 			"No ref was updated, and the forge never received a complete pack. The value itself "+
 				"is never shown, logged or recorded.")
 		first := out.findings[0]
-		reason = "carries a credential this run was given: " +
-			ScanSecret{Grant: first.Grant, Secret: first.Secret, Field: first.Field}.describe()
-		p.reg.emit(Event{
-			Kind: EventPushSecretRefused, SessionID: sess.ID, RepoPath: requestRepo(r, sess),
-			ProjectID: sess.ProjectID, TaskID: sess.TaskID, Actor: sess.Actor, RunID: sess.RunID,
-			Refs: refs, Detail: findingsDetail(out.findings), Findings: out.findings,
-			Scan: ScanResultSecret, At: p.reg.now(),
-		})
-		hubmetrics.GitProxyDenials.Inc(string(DenySecretInPush))
+		return scanRefusal{
+			lines: lines,
+			reason: "carries a credential this run was given: " +
+				ScanSecret{Grant: first.Grant, Secret: first.Secret, Field: first.Field}.describe(),
+			event: Event{Kind: EventPushSecretRefused, Detail: findingsDetail(out.findings), Findings: out.findings,
+				Scan: ScanResultSecret},
+			denial: DenySecretInPush,
+		}
+	}
+	var how string
+	denial := DenyUnreadablePack
+	if out.err.stop == stopLimit {
+		denial = DenyScanLimit
+		how = "its objects could not be scanned within the proxy's limits: " + out.err.msg +
+			", so it cannot say the push carries no credential."
+		if out.err.setting != "" {
+			how += " Split the push, or have an operator raise " + out.err.setting + "."
+		}
 	} else {
-		var how string
-		denial := DenyUnreadablePack
-		if out.err.stop == stopLimit {
-			denial = DenyScanLimit
-			how = "its objects could not be scanned within the proxy's limits: " + out.err.msg +
-				", so it cannot say the push carries no credential."
-			if out.err.setting != "" {
-				how += " Split the push, or have an operator raise " + out.err.setting + "."
-			}
-		} else {
-			how = "the proxy could not read its pack: " + out.err.msg +
-				", so it cannot say the push carries no credential."
-		}
-		lines = append(lines, "cloop git proxy refused this push: "+how, "No ref was updated.")
-		reason = "not scanned: " + out.err.msg
-		p.reg.emit(Event{
-			Kind: EventPushDenied, SessionID: sess.ID, RepoPath: requestRepo(r, sess),
-			ProjectID: sess.ProjectID, TaskID: sess.TaskID, Actor: sess.Actor, RunID: sess.RunID,
-			Refs: refs, Detail: "push scan: " + how, Scan: out.result(), At: p.reg.now(),
-		})
-		hubmetrics.GitProxyDenials.Inc(string(denial))
+		how = "the proxy could not read its pack: " + out.err.msg +
+			", so it cannot say the push carries no credential."
 	}
-
-	if !head.WantsReportStatus() {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = io.WriteString(w, strings.Join(lines, "\n")+"\n")
-		return
+	return scanRefusal{
+		lines:  []string{"cloop git proxy refused this push: " + how, "No ref was updated."},
+		reason: "not scanned: " + out.err.msg,
+		event:  Event{Kind: EventPushDenied, Detail: "push scan: " + how, Scan: out.result()},
+		denial: denial,
 	}
-	var report strings.Builder
-	report.WriteString("unpack ok\n")
-	for _, c := range head.Commands {
-		fmt.Fprintf(&report, "ng %s %s\n", c.Ref, oneLine(reason))
-	}
-	w.Header().Set("Content-Type", receiveResultMediaType)
-	w.Header().Set("Cache-Control", "no-cache, max-age=0, must-revalidate")
-	w.WriteHeader(http.StatusOK)
-	o := newFlushWriter(w)
-	if head.WantsSideband() {
-		for _, line := range lines {
-			_ = writeSideband(o, sidebandProgress, []byte(line+"\n"))
-		}
-		_ = writeSideband(o, sidebandData, []byte(reportPackets(report.String())))
-		_ = writeFlush(o)
-		return
-	}
-	_, _ = o.Write([]byte(reportPackets(report.String())))
 }
 
 // findingsDetail is the audit row's detail for a refusal: every finding, by

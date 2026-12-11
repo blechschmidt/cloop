@@ -821,41 +821,69 @@ func (p *Proxy) refuse(w http.ResponseWriter, r *http.Request, sess *Session, he
 		return
 	}
 
-	var report strings.Builder
-	report.WriteString("unpack ok\n")
-	if global != "" {
-		for _, c := range head.Commands {
-			fmt.Fprintf(&report, "ng %s %s\n", c.Ref, oneLine(global))
-		}
-	} else {
-		for _, d := range decisions {
-			if d.Allowed() {
-				// Refused as a unit: a command that would have passed on its
-				// own is still not applied, and saying "ok" for it would tell
-				// the client a ref moved when nothing did.
-				fmt.Fprintf(&report, "ng %s %s\n", d.Update.Ref, "push refused as a whole because another ref was denied")
-				continue
-			}
-			fmt.Fprintf(&report, "ng %s %s\n", d.Update.Ref, oneLine(d.Reason()))
-		}
-	}
-
 	w.Header().Set("Content-Type", receiveResultMediaType)
 	w.Header().Set("Cache-Control", "no-cache, max-age=0, must-revalidate")
 	w.WriteHeader(http.StatusOK)
+	// Channel 2 is progress, which git prints prefixed with "remote:" — the
+	// only way to get a full explanation in front of the user, since "ng"
+	// reasons are truncated to one line next to the ref.
+	progress := []string{"cloop git proxy refused this push: " + oneLine(refusalSummary(global, decisions))}
+	_, _ = newFlushWriter(w).Write(refusalBody(head, progress, policyNgLines(head, decisions, global)))
+}
 
-	out := newFlushWriter(w)
-	if head.WantsSideband() {
-		// Channel 2 is progress, which git prints prefixed with "remote:" —
-		// the only way to get a full explanation in front of the user, since
-		// "ng" reasons are truncated to one line next to the ref.
-		_ = writeSideband(out, sidebandProgress,
-			[]byte("cloop git proxy refused this push: "+oneLine(refusalSummary(global, decisions))+"\n"))
-		_ = writeSideband(out, sidebandData, []byte(reportPackets(report.String())))
-		_ = writeFlush(out)
-		return
+// policyNgLines refuses each command of a push the policy refused: with the
+// one reason the whole push is refused for, or each command's own. A command
+// that would have passed on its own is refused too — the push is refused as a
+// unit, and saying "ok" for it would tell the client a ref moved when nothing
+// did.
+func policyNgLines(head *ReceivePack, decisions []Decision, global string) []string {
+	var out []string
+	if global != "" {
+		for _, c := range head.Commands {
+			out = append(out, fmt.Sprintf("ng %s %s", c.Ref, oneLine(global)))
+		}
+		return out
 	}
-	_, _ = out.Write([]byte(reportPackets(report.String())))
+	for _, d := range decisions {
+		if d.Allowed() {
+			out = append(out, fmt.Sprintf("ng %s %s", d.Update.Ref, "push refused as a whole because another ref was denied"))
+			continue
+		}
+		out = append(out, fmt.Sprintf("ng %s %s", d.Update.Ref, oneLine(d.Reason())))
+	}
+	return out
+}
+
+// ngLines refuses every command of a push with one reason.
+func ngLines(head *ReceivePack, reason string) []string {
+	out := make([]string, 0, len(head.Commands))
+	for _, c := range head.Commands {
+		out = append(out, fmt.Sprintf("ng %s %s", c.Ref, oneLine(reason)))
+	}
+	return out
+}
+
+// refusalBody is what a client that asked for a status report reads for a
+// refused push: "unpack ok" and the ng lines, framed as pkt-lines; with
+// side-band, on the data channel after the progress lines, which git prints
+// as "remote:" lines.
+func refusalBody(head *ReceivePack, progress, ng []string) []byte {
+	var report strings.Builder
+	report.WriteString("unpack ok\n")
+	for _, l := range ng {
+		report.WriteString(l + "\n")
+	}
+	var out bytes.Buffer
+	if head.WantsSideband() {
+		for _, line := range progress {
+			_ = writeSideband(&out, sidebandProgress, []byte(line+"\n"))
+		}
+		_ = writeSideband(&out, sidebandData, []byte(reportPackets(report.String())))
+		_ = writeFlush(&out)
+		return out.Bytes()
+	}
+	out.WriteString(reportPackets(report.String()))
+	return out.Bytes()
 }
 
 // reportPackets frames each report line as its own pkt-line and terminates the

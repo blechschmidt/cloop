@@ -118,12 +118,16 @@ func TestPushScanCarriesTheRunsLeaseAndSpecValues(t *testing.T) {
 	}
 }
 
-// TestNothingIsHeldWithoutAProxy: a hub that runs no git proxy scans no push,
-// and keeps no run's values.
+// TestNothingIsHeldWithoutAProxy: a hub that runs neither a git proxy nor an
+// egress proxy scans no push, and keeps no run's values.
 func TestNothingIsHeldWithoutAProxy(t *testing.T) {
-	prev := gitProxySingleton.Load()
+	prev, prevEgress := gitProxySingleton.Load(), egressProxyCurrent.Load()
 	gitProxySingleton.Store(nil)
-	t.Cleanup(func() { gitProxySingleton.Store(prev) })
+	egressProxyCurrent.Store(nil)
+	t.Cleanup(func() {
+		gitProxySingleton.Store(prev)
+		egressProxyCurrent.Store(prevEgress)
+	})
 	end := registerRunPushScan("run_x", t.TempDir(), nil, executor.Spec{Env: []string{"K=v-12345678", redact.EnvKey + "=K"}})
 	pushScans.Lock()
 	_, held := pushScans.runs["run_x"]

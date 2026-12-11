@@ -12,6 +12,39 @@ schema and the hub's HTTP API may change in any release.
 
 ### Security
 
+- **SSH credentials stay on the hub: the egress proxy relays SSH and logs in
+  itself.** When a run's session is issued for the relay, a CONNECT to a host
+  and port that an `ssh` binding of its project names is answered by the
+  proxy's SSH relay. The relay presents a host certificate from a CA derived
+  from the session's token, which the run trusts for the project's SSH-bound
+  hosts only, and lets the run log in with nothing. It checks that the run
+  asked for the user the credential is for, connects to the server, verifies
+  its host key against the credential's pin (plain and hashed `known_hosts`
+  lines, `@cert-authority` and `@revoked` lines, a single key or its
+  fingerprint; a host certificate must name the host) and logs in with the
+  stored key, certificate or password. A server the pin does not accept is
+  never logged in to. git's own services are relayed; a shell, other commands
+  and the `sftp` subsystem only when the binding's new `commands` allows them,
+  which keeps a forge's other SSH commands, such as minting an access token,
+  out of the run's reach; agent, X11 and port forwarding only when the new
+  `agent_forwarding`, `x11_forwarding` or `port_forwarding` allows each; and
+  the server's `hostkeys-00@openssh.com` never reaches the run. A
+  `git-receive-pack` runs without a terminal and is held to the git proxy's
+  branch policy (narrowed further by the binding's new `branches`) and push
+  scan,
+  with the pack's checksum withheld until the scan finds nothing, whether or
+  not the hub runs a git proxy; any other command naming `receive-pack` is
+  refused, and so are `git-lfs-authenticate` and `git-lfs-transfer`. Revoking
+  the grant or the session ending closes the connection at once, unbinding at
+  the next 30-second check, and what it moves counts against the session's
+  quotas. A session gets 8 relayed connections of 8 channels each, idle
+  channels close after 30 seconds, and logins, which open the stored key, run
+  two at a time per session. Each connection writes `egress.connect` and `egress.close` rows,
+  pushes and fetches `gitproxy.*` rows, and refusals are counted in
+  `cloop_egress_injection_refusals_total` as `host_key`, `user`, `forwarding`
+  and `command`. `cloop egress connect` is the run's `ProxyCommand`. No
+  executor kind writes the relay's configuration into runs yet (Task 20540).
+
 - **The egress proxy presents Digest, OAuth 2.0, AWS SigV4 and client
   certificate credentials.** Until now it presented only credentials written
   into a request as stored and refused the other HTTP schemes. A `digest`

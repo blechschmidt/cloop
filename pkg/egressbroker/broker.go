@@ -343,6 +343,13 @@ type RedeemRequest struct {
 	// the project binds nothing, every CONNECT is a tunnel the proxy does not
 	// look into.
 	Intercept bool
+	// SSHRelay says the workload will trust the session's SSH relay CA (Task
+	// 20540). The redemption derives it from the session's token and returns
+	// the known_hosts line naming the project's SSH-bound hosts in
+	// Redemption.SSHKnownHosts; the proxy then relays a CONNECT to one of
+	// them, presenting the credential bound to it. Without it, or when the
+	// project binds no SSH destination, such a CONNECT is a tunnel too.
+	SSHRelay bool
 }
 
 // Redeem mints a single-use proxy credential for the first active grant that
@@ -463,6 +470,10 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 	if req.Intercept {
 		sess.intercept, interceptNote = b.mintInterceptCA(ctx, r.ProjectID)
 	}
+	var relayNote, knownHosts string
+	if req.SSHRelay {
+		knownHosts, relayNote = b.redeemSSHRelay(ctx, sess, token)
+	}
 
 	endpoint := strings.TrimSpace(req.Endpoint)
 	if endpoint == "" {
@@ -521,6 +532,9 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 	if interceptNote != "" {
 		ev.Reason += "; " + interceptNote
 	}
+	if relayNote != "" {
+		ev.Reason += "; " + relayNote
+	}
 	if recordErr != nil {
 		ev.Reason += "; not recorded durably, so it will not be restored if this hub process stops: " +
 			recordErr.Error()
@@ -531,6 +545,10 @@ func (b *Broker) Redeem(ctx context.Context, req RedeemRequest) (*Redemption, er
 		NoProxy: append([]string(nil), req.NoProxy...)}
 	if sess.intercept != nil {
 		red.InterceptCA = sess.intercept.CertPEM()
+	}
+	if knownHosts != "" {
+		red.SSHKnownHosts = knownHosts
+		red.SSHHosts = SSHHostList(sess.sshHosts)
 	}
 	return red, nil
 }

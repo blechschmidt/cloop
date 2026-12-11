@@ -514,6 +514,35 @@ provider until it expires, since the proxy stops presenting it but does not
 revoke it; and two hub members refreshing a rotating refresh token at the same
 moment can trip the provider's reuse detection.
 
+**SSH credentials are used by the proxy's relay, never handed over.** A CONNECT
+to a host and port an `ssh` binding names, from a session issued for the relay,
+is answered by an SSH server of the proxy's own (`pkg/egressbroker/sshrelay.go`):
+a host certificate from a CA derived from the session's token, and a login that
+asks the run for nothing. The relay logs in to the destination itself, with the
+stored key, certificate or password, after checking that the run asked for the
+user the credential is for and that the server's host key matches the
+credential's pin; a server it does not match is never logged in to
+(`TestSSHRelayLogsInWithAStoredKey`,
+`TestSSHRelayRefusesAServerWhoseKeyIsNotPinned`,
+`TestSSHRelayChecksHostCertificates`). Unless the binding allows `commands`,
+the relay runs git's own services and nothing else, so a forge's other SSH
+commands stay out of reach (`TestSSHRelayRunsGitAloneWithoutCommands`). Agent,
+X11 and port forwarding pass only when the binding allows each
+(`TestSSHRelayRefusesForwardingTheBindingDoesNotAllow`). A `git-receive-pack`
+runs without a terminal, whose line editing would change what the server reads
+(`TestSSHRelayRefusesGitOnATerminal`), and is held to the git proxy's branch
+policy and push scan, with the pack's checksum withheld until the scan finds
+nothing; any other command naming `receive-pack` is refused
+(`TestSSHRelayHoldsGitToTheGitProxysPolicy`). Revoking the grant ends the
+connection at once, and unbinding the credential at the relay's next check
+(`TestSSHRelayClosesWhenTheGrantIsRevoked`,
+`TestSSHRelayClosesWhenTheBindingEnds`). What this does not cover: a server that
+gives the account a shell, bound with `commands`, lets the run do there
+whatever the account may, including pushing to a repository by other means;
+and the relay does not read
+what a server sends back, so a server that repeats a password it was given
+hands it to the run.
+
 **The IP-layer filter enforces layer 3.** `pkg/netfilter` compiles the same
 authorisation into an ordered, first-match-wins rule list that ends in an
 implicit drop. It renders that policy as an nftables ruleset on the sandbox

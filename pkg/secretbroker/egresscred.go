@@ -323,6 +323,9 @@ type SSHPrivateKeyAuth struct {
 	// is not, it is refused.
 	Passphrase string `json:"passphrase,omitempty"`
 	SSHHostPin
+	// signer is the key validation opened, kept so the relay's login does
+	// not open an encrypted key a second time (Task 20540).
+	signer ssh.Signer
 }
 
 // SSHPasswordAuth is the ssh_password scheme's object.
@@ -341,6 +344,8 @@ type SSHCertificateAuth struct {
 	PrivateKey  string `json:"private_key"`
 	Passphrase  string `json:"passphrase,omitempty"`
 	SSHHostPin
+	// signer is the key validation opened, as SSHPrivateKeyAuth's.
+	signer ssh.Signer
 }
 
 // String names the scheme and nothing else.
@@ -997,9 +1002,11 @@ func (a *SSHPrivateKeyAuth) validate() error {
 	if err := checkSSHUsername("ssh_private_key.username", a.Username); err != nil {
 		return err
 	}
-	if _, err := parseSSHSigner("ssh_private_key", a.PrivateKey, a.Passphrase); err != nil {
+	signer, err := parseSSHSigner("ssh_private_key", a.PrivateKey, a.Passphrase)
+	if err != nil {
 		return err
 	}
+	a.signer = signer
 	return a.SSHHostPin.validate("ssh_private_key")
 }
 
@@ -1054,6 +1061,7 @@ func (a *SSHCertificateAuth) validate(now time.Time) error {
 		return egressCredErr("ssh_certificate.certificate is not valid for ssh_certificate.username (it names %d other principal(s))",
 			len(cert.ValidPrincipals))
 	}
+	a.signer = signer
 	return a.SSHHostPin.validate("ssh_certificate")
 }
 

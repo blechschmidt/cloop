@@ -137,6 +137,19 @@ type Session struct {
 	// heldBytes is how much of the proxy's held-body budget the session's
 	// requests hold now (bodybuf.go).
 	heldBytes atomic.Int64
+
+	// sshHosts are the ssh destinations the session's relay CA vouches for:
+	// its project's SSH-bound hosts when it was redeemed with
+	// RedeemRequest.SSHRelay (Task 20540), empty when it relays no SSH.
+	// Fixed at redemption or restore.
+	sshHosts []secretbroker.Destination
+	// sshRelays counts the session's relayed SSH connections (sshrelay.go).
+	sshRelays atomic.Int32
+	// sshScans bounds the pushes its relayed connections scan at once, and
+	// sshLogins the logins they make at once.
+	sshScanOnce sync.Once
+	sshScans    chan struct{}
+	sshLogins   chan struct{}
 }
 
 // beginIntercept takes a slot for a terminated connection, or reports that
@@ -541,6 +554,52 @@ type Redemption struct {
 	// workload trusts it, for the hosts its name constraints permit and no
 	// others. Public.
 	InterceptCA []byte
+	// SSHKnownHosts is the known_hosts line the workload's OpenSSH trusts the
+	// session's SSH relay with (Task 20540): an @cert-authority line naming
+	// the project's SSH-bound hosts and the relay CA's public key. Empty when
+	// the session relays no SSH (RedeemRequest.SSHRelay). Public.
+	SSHKnownHosts string
+	// SSHHosts are those hosts, as known_hosts patterns ("host",
+	// "[host]:port").
+	SSHHosts []string
+}
+
+// SSHConfig renders the ssh_config(5) block that sends the workload's
+// OpenSSH to the session's SSH-bound hosts through the relay: a ProxyCommand
+// running connect — "cloop egress connect", which opens a CONNECT with the
+// session credential in the environment — known_hosts trusting the relay CA,
+// at knownHostsPath, and no login of the workload's own. Empty when the
+// session relays no SSH.
+func (r Redemption) SSHConfig(knownHostsPath, connect string) string {
+	if r.SSHKnownHosts == "" || len(r.SSHHosts) == 0 {
+		return ""
+	}
+	seen := map[string]bool{}
+	var hosts []string
+	for _, h := range r.SSHHosts {
+		name := h
+		if strings.HasPrefix(h, "[") {
+			if end := strings.Index(h, "]"); end > 0 {
+				name = h[1:end]
+			}
+		}
+		if !seen[name] {
+			seen[name] = true
+			hosts = append(hosts, name)
+		}
+	}
+	return "Host " + strings.Join(hosts, " ") + "\n" +
+		"    ProxyCommand " + connect + " %r@%h:%p\n" +
+		"    UserKnownHostsFile " + knownHostsPath + "\n" +
+		"    GlobalKnownHostsFile /dev/null\n" +
+		"    StrictHostKeyChecking yes\n" +
+		"    UpdateHostKeys no\n" +
+		"    CheckHostIP no\n" +
+		// The relay logs in with the binding's credential, and the workload
+		// with nothing: its own keys and a password prompt have no part.
+		"    PubkeyAuthentication no\n" +
+		"    PasswordAuthentication no\n" +
+		"    BatchMode yes\n"
 }
 
 // ProxyEnvKeys names the variables Env sets that carry the session's

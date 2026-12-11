@@ -232,6 +232,9 @@ func startEgressProxy(cfg *config.Config, dir string, port int) (*egressProxySer
 		// What it presents on a run's behalf is scrubbed from the run's
 		// output and refused in its pushes (Task 20538).
 		OnPresent: recordPresentedCredential,
+		// A push over its SSH relay is held to the git proxy's policy and
+		// push scan (Task 20540).
+		SSHGit: egressSSHGit(cfg, db),
 	})
 	if err != nil {
 		_ = ln.Close()

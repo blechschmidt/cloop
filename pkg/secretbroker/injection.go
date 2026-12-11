@@ -126,6 +126,34 @@ type Destination struct {
 	// the destination's answers on it are scrubbed of the credential only as
 	// raw bytes.
 	WebSocket bool `json:"websocket,omitempty"`
+	// AgentForwarding, X11Forwarding and PortForwarding are an ssh
+	// destination's (Task 20540): whether the egress proxy's SSH relay
+	// carries the run's agent forwarding, its X11 forwarding, and its port
+	// forwarding — local, remote and Unix-socket forwards — between the run
+	// and the server. Each is refused without its flag. An agent forwarded is
+	// the run's own: the relay presents the bound credential itself and
+	// lends the server no agent of the hub's.
+	AgentForwarding bool `json:"agent_forwarding,omitempty"`
+	X11Forwarding   bool `json:"x11_forwarding,omitempty"`
+	PortForwarding  bool `json:"port_forwarding,omitempty"`
+	// Commands is an ssh destination's too (Task 20540): whether the relay
+	// runs anything on the server beyond git's own services — a shell, any
+	// command, the sftp subsystem. Without it the relay runs
+	// git-upload-pack, git-receive-pack and git-upload-archive and nothing
+	// else. That is all a forge needs, and it keeps out of the run's reach
+	// the other commands a forge's SSH server answers for the account, such
+	// as minting an access token or printing its recovery codes.
+	Commands bool `json:"commands,omitempty"`
+	// Branches, an ssh destination's too, narrows where a git push over the
+	// relay may go, within the git proxy's own allowlist, as a GitHub
+	// grant's branches do: a ref must match both. Empty adds nothing.
+	Branches []string `json:"branches,omitempty"`
+}
+
+// forwards reports whether the destination sets anything only an ssh
+// destination may: forwarding, commands, branches.
+func (d Destination) forwards() bool {
+	return d.AgentForwarding || d.X11Forwarding || d.PortForwarding || d.Commands || len(d.Branches) > 0
 }
 
 // ParseDestination reads a destination written as a URL —
@@ -220,7 +248,19 @@ func (d Destination) Normalize() (Destination, error) {
 		if d.WebSocket {
 			return Destination{}, bindingErr("ssh destination %s allows WebSockets, which are an https destination's", host)
 		}
+		out.AgentForwarding, out.X11Forwarding, out.PortForwarding = d.AgentForwarding, d.X11Forwarding, d.PortForwarding
+		out.Commands = d.Commands
+		if len(d.Branches) > 0 {
+			if err := validateBranches(d.Branches); err != nil {
+				return Destination{}, bindingErr("ssh destination %s: %s", host,
+					strings.TrimPrefix(err.Error(), ErrInvalidConstraint.Error()+": "))
+			}
+			out.Branches = append([]string(nil), d.Branches...)
+		}
 		return out, nil
+	}
+	if d.forwards() {
+		return Destination{}, bindingErr("destination %s://%s sets SSH commands, forwarding or branches, which only an ssh destination does", out.Scheme, host)
 	}
 	out.WebSocket = d.WebSocket
 
@@ -375,6 +415,25 @@ func (d Destination) String() string {
 	}
 	if d.WebSocket {
 		s += " [websocket]"
+	}
+	if d.Commands {
+		s += " [commands]"
+	}
+	if len(d.Branches) > 0 {
+		s += " [branches: " + strings.Join(d.Branches, ",") + "]"
+	}
+	var fwd []string
+	if d.AgentForwarding {
+		fwd = append(fwd, "agent")
+	}
+	if d.X11Forwarding {
+		fwd = append(fwd, "x11")
+	}
+	if d.PortForwarding {
+		fwd = append(fwd, "port")
+	}
+	if len(fwd) > 0 {
+		s += " [forwarding: " + strings.Join(fwd, ",") + "]"
 	}
 	return s
 }
@@ -1575,6 +1634,42 @@ func (b *Broker) InjectionDestinations(ctx context.Context, projectID string) ([
 		out = append(out, ib.Destinations...)
 	}
 	return out, nil
+}
+
+// InjectionStands reports whether a binding still presents its credential
+// for a project (Task 20540): it stands, is not suspended, is the project's,
+// and its secret is still there and still proxy-only. It opens nothing and
+// writes no row. The SSH relay asks it of a connection it logged in through
+// the binding, every half minute and when the run opens a session, so that a
+// binding ended meanwhile ends the connection, without the cost of opening
+// the payload each time.
+func (b *Broker) InjectionStands(ctx context.Context, projectID, bindingID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	store, ok := b.bindingStore()
+	if !ok {
+		return ErrBindingsUnsupported
+	}
+	project := NormalizeProjectID(projectID)
+	ib, err := store.GetInjectionBinding(strings.TrimSpace(bindingID))
+	if err != nil {
+		return fmt.Errorf("%w: binding %s does not exist", ErrInjectionRefused, clip(bindingID, 64))
+	}
+	if ib.ProjectID != project {
+		return fmt.Errorf("%w: binding %s is %s's, not %s's", ErrInjectionRefused, ib.ID, ib.ProjectID, project)
+	}
+	if why := ib.DenyReason(); why != "" {
+		return fmt.Errorf("%w: %s", ErrInjectionRefused, why)
+	}
+	s, err := b.store.GetSecret(ib.SecretID)
+	if err != nil {
+		return fmt.Errorf("%w: binding %s: its secret %s no longer exists", ErrInjectionRefused, ib.ID, ib.SecretID)
+	}
+	if !s.Kind.ProxyOnly() {
+		return fmt.Errorf("%w: binding %s points at %s, a %s secret", ErrInjectionRefused, ib.ID, s.Name, s.Kind)
+	}
+	return nil
 }
 
 func nonEmpty(s, fallback string) string {

@@ -123,6 +123,14 @@ func injectionReason(err error) string {
 		return hubmetrics.InjectionSigning
 	case errors.Is(err, ErrCredentialRejected):
 		return hubmetrics.InjectionCredentialRejected
+	case errors.Is(err, ErrSSHHostKey):
+		return hubmetrics.InjectionHostKey
+	case errors.Is(err, ErrSSHUser):
+		return hubmetrics.InjectionUser
+	case errors.Is(err, ErrSSHForwarding):
+		return hubmetrics.InjectionForwarding
+	case errors.Is(err, ErrSSHCommand):
+		return hubmetrics.InjectionCommand
 	}
 	return ""
 }

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -105,6 +106,11 @@ type Options struct {
 	// once; a request that would go past it is refused with 503. Zero means
 	// DefaultHeldBodyBudget, and it is never below MaxHeldBody.
 	HeldBodyBudget int64
+	// SSHGit, when set, says what git over a relayed SSH connection is held
+	// to (Task 20540): the git proxy's policy and push scan for the
+	// session's run, and where each decision is recorded. Asked once per git
+	// command. Nil holds it to DefaultSSHGit.
+	SSHGit func(sess *Session) SSHGit
 }
 
 func (o Options) dialTimeout() time.Duration {
@@ -150,6 +156,9 @@ type Proxy struct {
 	stopLifetime context.CancelFunc
 	// background counts that work, so Close can wait for its rows.
 	background sync.WaitGroup
+	// sshLogins bounds the SSH relay's logins across every session at once
+	// (sshrelay.go).
+	sshLogins chan struct{}
 }
 
 // startBackground registers work the proxy does on its own, or reports that
@@ -188,7 +197,8 @@ func NewProxy(b *Broker, opts Options) (*Proxy, error) {
 	if b == nil {
 		return nil, fmt.Errorf("egressbroker: nil broker")
 	}
-	p := &Proxy{broker: b, opts: opts, done: make(chan struct{}), held: newHeldBudget(opts)}
+	p := &Proxy{broker: b, opts: opts, done: make(chan struct{}), held: newHeldBudget(opts),
+		sshLogins: make(chan struct{}, max(2, runtime.NumCPU()))}
 	p.lifetime, p.stopLifetime = context.WithCancel(context.Background())
 	tokens, err := newTokenSource(p)
 	if err != nil {
@@ -458,13 +468,27 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, sess *Sess
 	}
 
 	// A destination the session's project bound a proxy-only credential to
-	// is terminated here instead of tunnelled (intercept.go); every other
-	// CONNECT goes on below, untouched.
+	// is terminated here instead of tunnelled (intercept.go), and an SSH
+	// destination is relayed (sshrelay.go); every other CONNECT goes on
+	// below, untouched. A host and port bound for https and for ssh both is
+	// terminated as TLS.
 	plan, note := p.planIntercept(ctx, sess, host, port)
 	if plan != nil {
 		cancel()
 		p.intercept(w, sess, dest, plan)
 		return
+	}
+	relay, relayNote := p.planSSHRelay(ctx, sess, host, port)
+	if relay != nil {
+		cancel()
+		p.relaySSH(w, r, sess, dest, relay)
+		return
+	}
+	if relayNote != "" {
+		if note != "" {
+			note += "; "
+		}
+		note += relayNote
 	}
 
 	// Dial the *resolved literal*, never the name. This is the line that
@@ -962,6 +986,14 @@ func verdictOf(err error) string {
 		return "signing_refused"
 	case errors.Is(err, ErrCredentialRejected):
 		return "credential_rejected"
+	case errors.Is(err, ErrSSHHostKey):
+		return "ssh_host_key"
+	case errors.Is(err, ErrSSHUser):
+		return "ssh_user"
+	case errors.Is(err, ErrSSHForwarding):
+		return "ssh_forwarding"
+	case errors.Is(err, ErrSSHCommand):
+		return "ssh_command"
 	default:
 		return "denied"
 	}

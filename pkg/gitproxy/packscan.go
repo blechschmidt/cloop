@@ -407,6 +407,11 @@ type packScanner struct {
 
 	findings     []rawFinding
 	stopMatching bool
+	// stream reads a push carried over a byte stream rather than an HTTP
+	// body (Task 20540): a client there sends no pack for a push that only
+	// deletes, and need not end its side after the pack, so the scan reads a
+	// pack only when a command needs one and stops at its checksum.
+	stream bool
 
 	ids   map[int64]objectID
 	links map[objectID]treeLink
@@ -515,6 +520,11 @@ func (s *packScanner) scan(head *ReceivePack) error {
 			return err
 		}
 	}
+	if s.stream && !head.NeedsPack() {
+		// receive-pack reads no pack for a push that only deletes, and the
+		// client sends none: there is nothing more to wait for.
+		return nil
+	}
 	s.packStart = s.src.off
 	var hdr [packHeaderLen]byte
 	n, err := io.ReadFull(s.src, hdr[:])
@@ -550,6 +560,11 @@ func (s *packScanner) scan(head *ReceivePack) error {
 	trailer := make([]byte, s.hashLen)
 	if _, err := io.ReadFull(s.src, trailer); err != nil {
 		return s.sourceErr(err, "the pack's checksum")
+	}
+	if s.stream {
+		// receive-pack stops reading at the checksum, and a client may keep
+		// its side open for the report: nothing past it is the push's.
+		return nil
 	}
 	if _, err := s.src.ReadByte(); err == nil {
 		return unreadable("bytes follow its pack's checksum")

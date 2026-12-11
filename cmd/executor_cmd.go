@@ -498,7 +498,10 @@ func recoversItsDatabase(cmd *cobra.Command) bool {
 func talksOnlyToAHub(cmd *cobra.Command) bool {
 	for c := cmd; c != nil; c = c.Parent() {
 		switch c {
-		case loginCmd, logoutCmd, whoamiCmd, remoteCmd, knowledgeCmd, executorMoveCmd, projectReadersCmd:
+		case loginCmd, logoutCmd, whoamiCmd, remoteCmd, knowledgeCmd, executorMoveCmd, projectReadersCmd,
+			// A sandbox's ProxyCommand talks to the egress proxy alone, once per
+			// SSH connection, and must not stop to open a database first.
+			egressConnectCmd:
 			return true
 		}
 	}
