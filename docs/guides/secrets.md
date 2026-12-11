@@ -1091,6 +1091,10 @@ destinations where the hub's egress proxy may present the credential when that
 project's runs make a request. The run's request goes out authenticated, and
 the run never holds the token, password or key.
 
+This section is the reference for how the proxy does that. For worked examples
+of each scheme, what the arrangement does and does not protect against, and
+troubleshooting, see the [proxy-only credentials guide](proxy-only-credentials.md).
+
 The payload is a JSON document that names one scheme and carries that scheme's
 fields:
 

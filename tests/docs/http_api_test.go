@@ -132,6 +132,33 @@ beneath it.
 The machine-readable form of the hub's table is served live at
 ` + "`GET /api/openapi.json`" + ` (requires ` + "`project.read`" + `), and ` + "`cloop serve`" + ` publishes its
 own at ` + "`GET /openapi.json`" + `.
+
+## Proxy-only credentials
+
+A credential the egress proxy presents is stored with ` + "`POST /api/secrets`" + `, its
+` + "`kind`" + ` ` + "`egress_credential`" + ` and its ` + "`payload`" + ` the credential's JSON document as a
+string, with ` + "`\"personal\": false`" + ` for a shared one:
+
+` + "```json" + `
+{"name": "vendor-api", "kind": "egress_credential",
+ "payload": "{\"scheme\":\"bearer\",\"bearer\":{\"token\":\"...\"}}"}
+` + "```" + `
+
+` + "`POST /api/projects/{idx}/egress/bindings`" + ` binds it to destinations of the project:
+
+` + "```json" + `
+{"secret": "vendor-api", "path": "/srv/shop",
+ "destinations": [{"url": "https://api.vendor.example.com/v1", "methods": ["GET", "POST"]}]}
+` + "```" + `
+
+A destination also takes ` + "`websocket`" + ` and ` + "`cleartext`" + `, and an ` + "`ssh://`" + ` one ` + "`commands`" + `,
+` + "`agent_forwarding`" + `, ` + "`x11_forwarding`" + `, ` + "`port_forwarding`" + ` and ` + "`branches`" + `. ` + "`path`" + `, when
+given, must be the project's own, so a list that changed since you read it cannot
+put the credential on another project (` + "`409`" + `). ` + "`GET /api/projects/{idx}/egress`" + `
+answers what the dashboard's Egress proxy section shows, ` + "`DELETE`" + ` on a binding's
+path ends it, and ` + "`POST /api/egress/ssh-host-keys`" + ` with ` + "`{\"host\": …, \"port\": …}`" + `
+reads the host keys an SSH server offers. See the
+[proxy-only credentials guide](../guides/proxy-only-credentials.md).
 `
 
 // renderPage builds the reference from both route tables.

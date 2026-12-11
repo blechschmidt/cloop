@@ -607,6 +607,29 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **An end-to-end suite shows that a proxy-only credential never reaches a
+  workload.** `tests/egressinject` (`make test-egressinject`, and a step of
+  CI's flagship job) starts a hub with its own secret key and a container
+  executor, binds a credential of every scheme the egress proxy presents, a git
+  server's password and an SSH key to local services, and runs an agent that
+  uses each of them with curl and with git over HTTPS and SSH. The agent then
+  tries to get hold of them: its own `Authorization` beside the proxy's on a
+  path that echoes the request, a redirect to a host of its own, a request
+  around the proxy, the SSH relay for an unbound host and as another user, and
+  its proxy session tried again by a later run. The suite searches the live
+  sandbox's files, environments and memory, the hub's log, the transcript, the
+  attachments, the journal, the audit trail and the pushed commits for every
+  form of every value, and finds none. Requirement R-51 in
+  `.cloop/requirements.yaml` holds the guarantee to the suite and to the
+  package tests that carry it where Docker is missing. A new guide,
+  `docs/guides/proxy-only-credentials.md`, sets up each scheme and covers what
+  this protects against, what it does not, and troubleshooting. The security
+  model adds four limits: a run can use a credential through the proxy while
+  it lasts, the proxy reads a run's traffic to bound hosts and no other,
+  masking knows a few encodings and values computed per request have no
+  second layer, and an HTTPS push to a bound git server is held to the binding
+  alone. (Task 20543)
+
 - **Proxy-only credentials can be stored, bound and watched from the
   dashboard, the API and a terminal.** The Secrets tab's new kind, "Injected
   by egress proxy", stores an `egress_credential` from a form per scheme

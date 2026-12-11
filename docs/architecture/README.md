@@ -793,7 +793,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | Git proxy | each pushed ref, against the branch allowlist, read-only access and the repository scope; refuses a push that contains a value the run was given | `pkg/gitproxy`, `pkg/executor/gitproxycreds`, `pkg/forgehost` | [git interception proxy](../git-interception-proxy.md), [git proxy architecture](git-proxy.md) |
 | Kubernetes monitor | each API request, parsed into verb, group, resource, subresource, namespace and name before the cluster credential is added; shell-like subresources are refused for every verb | `pkg/kubeguard`, `pkg/kubeshare` | [Kubernetes access monitor](kubernetes-access.md) |
-| Egress proxy | each connection against its egress grant's hosts, addresses, ports and methods, and its byte quotas | `pkg/egressbroker` | [scoped network egress](../reference/configuration.md#scoped-network-egress) |
+| Egress proxy | each connection against its egress grant's hosts, addresses, ports and methods, and its byte quotas; on a host a project bound a proxy-only credential to, each request's path and method before it adds the credential, and every answer, which it masks of the values it presented | `pkg/egressbroker` | [scoped network egress](../reference/configuration.md#scoped-network-egress), [proxy-only credentials](../guides/proxy-only-credentials.md) |
 | Model relay | each model call, against the project's model allowlist and the daily budget of the person who started the run; usage is counted from the API's own figures | `pkg/claudeproxy`, `pkg/ui/model_relay.go` | [the model relay](../guides/secrets.md#with-the-model-relay-on-the-claude-credential-stays-on-the-hub) |
 | Run knowledge search | only the sources bound to the run's project are searched; retrieved text is fenced and cited | `pkg/knowledgerun`, `pkg/knowledge` | [knowledge sources](../security/model.md#knowledge-sources) |
 | CI relay | a federated pipeline's model calls, against the rule that admitted it | `pkg/ciauth`, `pkg/claudeproxy` | [running an agent in CI](../guides/ci-pipelines.md) |
@@ -1274,4 +1274,5 @@ them.
 | how a sandbox reads one namespace of a cluster and nothing else | [Kubernetes access monitor](kubernetes-access.md) |
 | how several hub processes serve one control plane | [hub cluster](hub-cluster.md) |
 | how credentials are minted, granted, leased and revoked | [secrets and egress](../guides/secrets.md) |
+| how a run uses a credential it never holds | [proxy-only credentials](../guides/proxy-only-credentials.md) |
 | how to run, back up, rotate and upgrade all of this | [operator runbook](../operations/runbook.md) |

@@ -2369,7 +2369,8 @@ Store a proxy-only credential on the hub: one the hub's egress proxy presents
 on a run's requests to the destinations a project binds it to, and that no
 sandbox ever receives. The flags make the credential's document for you; see
 [Credentials only the egress proxy holds](../guides/secrets.md#credentials-only-the-egress-proxy-holds)
-for each scheme's fields.
+for each scheme's fields, and the [proxy-only credentials guide](../guides/proxy-only-credentials.md)
+for a worked example of each scheme.
 
 ```bash
 cloop secret add vendor-api --egress-only --scheme bearer --value-file token.txt
@@ -2448,6 +2449,36 @@ it is the credential owner's to do, or needs `secret.revoke` on the project.
 | `--commands`, `--agent-forwarding`, `--x11-forwarding`, `--port-forwarding` | `bind` | What the SSH relay carries for an `ssh://` destination |
 | `--branch` | `bind` | A branch pattern a git push over SSH may update (repeat for several) |
 | `--hub`, `--token`, `--json` | all | As for [`cloop project readers`](#cloop-project-readers) |
+
+### `cloop egress connect`
+
+Join standard input and output to a host through the egress proxy. A run's
+OpenSSH runs it as its `ProxyCommand`: the `ssh_config` a run of a project with
+`ssh` bindings is given names it for the bound hosts, so you rarely type it.
+
+```
+Host git.example.com
+    ProxyCommand cloop egress connect %r@%h:%p
+```
+
+It reads the proxy's address and the run's session credential from
+`HTTPS_PROXY` (or `https_proxy`, `HTTP_PROXY`, `http_proxy`), as the run's
+environment sets them, or from `--proxy`. It sends a CONNECT for the host and
+port, gives up after 30 seconds, and writes nothing to standard output but the
+connection. When the proxy refuses, it says why on standard error and exits
+non-zero, for example with the session of a run that has ended:
+
+```
+Error: egress connect: the egress proxy refused git.example.com:22: 407 Proxy Authentication Required (unauthenticated): proxy authentication required
+```
+
+For a host and port an `ssh` binding names, the proxy's SSH relay answers and
+logs in with the bound credential. Any other host the session may reach is a
+plain tunnel. See [SSH through the relay](../guides/secrets.md#ssh-through-the-relay).
+
+| Flag | Description |
+|------|-------------|
+| `--proxy` | The egress proxy URL with the session credential, `http://session:token@host:port` (default: `HTTPS_PROXY`) |
 
 ### `cloop egress firewall`
 

@@ -193,6 +193,12 @@ Seven pages, best read in order. They are also listed on the
 - **[Secrets and egress](guides/secrets.md)**: giving tasks access to a GitHub
   repository or token, a kubeconfig, a registry login, environment variables
   or the Internet, with expiry times and limits, and real command output.
+- **[Proxy-only credentials](guides/proxy-only-credentials.md)**: tokens,
+  passwords, keys and certificates that the hub's egress proxy adds to a run's
+  requests, so the agent can use a service without ever holding its
+  credential. Setting up each scheme, from bearer tokens to AWS signatures and
+  SSH keys, what this protects against and what it does not, and how to find
+  out why a request failed.
 - **[Letting one project read another](guides/project-readers.md)**: a
   project's readers list, the other projects whose runs get its files
   read-only. Keeping it in the Overview's Readers section, with

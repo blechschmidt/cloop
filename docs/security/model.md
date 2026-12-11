@@ -592,6 +592,32 @@ than this change that adopts a run ends a session for bindings alone, and
 restores a grant's session without its CA, so the bound hosts are reached with
 nothing presented until the run restarts.
 
+**The whole path is checked end to end.** A suite runs it with nothing
+faked on the hub's side (`TestAProxyOnlySecretNeverReachesAWorkload` in
+`tests/egressinject`): a `cloop ui` hub with its own secret key hosts the
+egress proxy, a project binds a credential of every scheme the proxy presents,
+a git server's password and an SSH key to services on a private address, and a
+stand-in harness on a container executor (an `--internal` network) calls each
+service with curl and clones and pushes over HTTPS and SSH. It then attacks:
+its own `Authorization`, key, cookie and parameter sent to a path that echoes
+them back, a redirect from a bound service to a host of its own, a request
+around the proxy, the SSH relay for an unbound host and as another user, and
+its session's credential tried again by a later run. Every call succeeds, each
+service sees its credential and never the harness's own value, and no value of
+any credential, nor a token, Digest response or SigV4 signature the proxy
+worked out from one, is in the live sandbox (every file, every process's
+environment and every region of its memory that can hold what it received,
+read as root), the container's configuration and log, the hub's log, the
+run's transcript and artifacts, the task's attachments, the project's journal
+and the audit trail, or the commits pushed to either forge. A canary the suite
+plants in the sandbox shows the search reaches each of those places, and the
+search itself is held to finding every form of a value
+(`TestTheLeakScannerFindsEveryForm`). With the proxy's masking turned off, the
+suite finds the values in the sandbox's files and the run's memory, the
+transcript, the attachments, the project's journal and the commits pushed over
+HTTPS, and fails; with the run's session left open after the run, the later
+run's attempt gets through and the suite fails.
+
 **The IP-layer filter enforces layer 3.** `pkg/netfilter` compiles the same
 authorisation into an ordered, first-match-wins rule list that ends in an
 implicit drop. It renders that policy as an nftables ruleset on the sandbox
@@ -7741,6 +7767,47 @@ the agent's environment, and an agent running as a local process can write the
 project's database directly. A gate is a stop for review. If you don't trust
 an agent, run it on an isolating executor, where the hub's copy of the plan is
 out of its reach.
+
+**A run can use a proxy-only credential through the egress proxy for as long
+as it lives.** The proxy keeps the value from the run, not its use: every
+request the run makes to a bound destination, within the binding's host,
+port, path prefix and methods, goes out with the credential, whatever the
+agent wants it for, and the binding is all that limits it
+(`TestOnlyARequestMatchingHostPortPathAndMethodIsGivenTheCredential`). A run
+that goes wrong can read, change or delete whatever the credential allows at
+that service until the run ends; then its session is closed and its credential
+refused (`TestAProxyOnlySecretNeverReachesAWorkload`). Bind narrow path
+prefixes and methods, and store credentials with only the rights the runs
+need at the service.
+
+**The egress proxy reads a run's traffic to the hosts its credentials are
+bound to, and no other.** To present a credential on an `https` destination,
+the proxy ends the run's TLS connection with a CA made for the run's session
+and limited to the bound hosts, so the hub process sees those requests and
+answers in plaintext, and so does anyone who controls the hub. A CONNECT to any
+other host, or to a host bound after the session was issued, is a tunnel the
+proxy does not read, where nothing is presented and nothing is masked
+(`TestTheSessionCAIsConstrainedAndLaterBindingsStayTunnels`).
+
+**Masking knows the encodings it was given, and only stored values have a
+second layer.** The proxy masks a presented value in an answer as written,
+base64-encoded, percent-encoded and JSON-escaped
+(`TestAnswersAreScrubbedOfEveryFormOfThePresentedValue`). A destination that
+returns one in another encoding, in pieces more than 100 ms apart, or traded
+for a token of its own, hands it to the run. Behind the masking, the run's
+output redaction and push scan are given each credential's stored values and
+the OAuth access tokens the proxy obtained, but not the values worked out for
+one request, such as a Digest response or a SigV4 signature
+(`pkg/egressbroker/present.go`); for those the masking is the only layer.
+
+**An HTTPS push to a bound git server is held to the binding alone.** The git
+proxy's branch policy and push scan hold a push through the git proxy and a
+push over the SSH relay (`TestSSHRelayHoldsGitToTheGitProxysPolicy`). A push to
+a git server bound as an `https` destination is forwarded like any other
+request on a terminated connection (`pkg/egressbroker/intercept.go`), limited
+only by the binding's path prefix and methods. Bind such a server with
+`GET` alone to keep runs from pushing, or over SSH to hold pushes to a branch
+list.
 
 **The cluster behind an executor pool sees the runs it is handed.** The hub
 holds a compromised controller or cluster to the runs queued for its pool and
