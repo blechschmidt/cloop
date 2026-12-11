@@ -12,6 +12,18 @@ schema and the hub's HTTP API may change in any release.
 
 ### Security
 
+- **cloop is built with Go 1.26.12 and golang.org/x/net v0.64.0**, for five
+  advisories published after the last green run: GO-2026-7052 (CPU in
+  `ReverseProxy` forwarding many trailers), GO-2026-7051 (CPU in IDNA
+  processing), GO-2026-7049 (an HTTPS proxy's HTTP/2 connection pooled under
+  the target's authority), GO-2026-7039 (multipart `Content-Disposition`
+  headers pinned in memory) and GO-2026-7037 (allocations in media type
+  parsing). The hub's reverse proxies, its multipart uploads and its forge host
+  checks reach them, and Go 1.26.11 and x/net v0.60.0 are affected. `go.mod`
+  now pins `toolchain go1.26.12`. The x/net upgrade brings golang.org/x/sys
+  v0.50.0, whose Landlock ruleset struct gained fields; the host sandbox still
+  passes the kernel the same struct as before (Task 20536).
+
 - **A customer's administrators keep its people, teams and invitations.**
   Only hub administrators could change anything about a customer, so an
   organisation on a shared hub had to ask the provider to add a colleague or a

@@ -1542,7 +1542,6 @@
 0.04 TestInitEmptyGoalRejected
 0.04 TestOIDCSave_ConfirmsBeforeLeavingSSOWithoutAPolicy
 0.04 TestAppendChatMessage_ConcurrentSafe
-0.04 TestChatDispatchesWithoutAConfirmationPromptItCannotAnswer
 0.04 TestStaticAssets_ChartLibraryIsNotEager
 0.04 TestStaticAssets_FirstPaintBudget
 0.03 TestChatPassesAMessageStartingWithADashAsText

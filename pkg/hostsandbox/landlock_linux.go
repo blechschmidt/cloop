@@ -165,10 +165,13 @@ func restrict(p Policy) error {
 			ErrUnsupported, v, MinABI)
 	}
 	handled := handledRights(v)
-	attr := unix.LandlockRulesetAttr{Access_fs: handled, Scoped: scopes(v)}
-	size := unsafe.Offsetof(attr.Access_net) // Access_fs alone
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handled, Scoped: scopes(v)}
+	size := unsafe.Offsetof(attr.Handled_access_net) // the filesystem rights alone
 	if attr.Scoped != 0 {
-		size = unsafe.Sizeof(attr)
+		// Through Scoped, the struct of ABI 6. golang.org/x/sys v0.50.0 appends
+		// the Quiet_* fields of a later ABI; they stay out of what is passed,
+		// so the kernel reads exactly what it read before that version.
+		size = unsafe.Offsetof(attr.Quiet_access_fs)
 	}
 	fd, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attr)), size, 0)
 	if errno != 0 {
