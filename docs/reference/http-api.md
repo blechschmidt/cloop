@@ -93,7 +93,7 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-447 endpoints, by the permission each one requires:
+448 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
@@ -114,7 +114,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `secret.request` | 5 |
 | `secret.revoke` | 3 |
 | `session.admin` | 2 |
-| `task.mutate` | 43 |
+| `task.mutate` | 44 |
 | `token.admin` | 6 |
 | `user.manage` | 51 |
 | `view.prefs` | 27 |
@@ -148,6 +148,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | DELETE | `/api/budget/shares/{identity}` | `public` | global |
 | POST | `/api/chat` | `task.mutate` | project |
 | GET | `/api/chat/history` | `project.read` | project |
+| DELETE | `/api/chat/history` | `task.mutate` | project |
 | POST | `/api/chat/plan` | `task.mutate` | project |
 | GET | `/api/ci/anthropic/` *(subtree)* | `public` | global |
 | POST | `/api/ci/anthropic/` *(subtree)* | `public` | global |

@@ -802,6 +802,10 @@ func (s *Server) routeTable() []routeSpec {
 		{Pattern: "/api/suggest/generate", Handler: s.handleSuggestGenerate, Methods: []string{"POST"}, Perm: task, Scope: scopeProject},
 		{Pattern: "/api/suggest/add", Handler: s.handleSuggestAdd, Methods: []string{"POST"}, Perm: task, Scope: scopeProject},
 		{Pattern: "/api/chat", Handler: s.handleChat, Methods: []string{"POST"}, Perm: task, Scope: scopeProject},
+		// Clear starts the conversation again (Task 20536): the earlier
+		// turns are what the next reply is given, so a cleared screen with a
+		// remembered conversation would answer in the light of what is gone.
+		{Pattern: "DELETE /api/chat/history", Handler: s.handleChatHistoryClear, Perm: task, Scope: scopeProject},
 		{Pattern: "POST /api/chat/plan", Handler: s.handlePlanChat, Perm: task, Scope: scopeProject},
 		{Pattern: "/api/voice", Handler: s.handleVoice, Methods: []string{"POST"}, Perm: task, Scope: scopeProject},
 

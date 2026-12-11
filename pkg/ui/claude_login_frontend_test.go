@@ -48,11 +48,9 @@ var knownRawJSONFetches = map[string]int{
 	"assets/js/15-voice.js":     2, // multipart audio upload
 	"assets/js/18-shortcuts.js": 2,
 	"assets/js/26-sessions.js":  1,
-	// Deferred with their tabs by Task 20456, budgets and all. chat.js was
-	// 16-chat.js, which this gate exempted wholesale for the assistant's
-	// stream; it is counted now: the chat POST, its history, and the
-	// multipart voice upload.
-	"assets/js/deferred/chat.js":   3,
+	// Deferred with their tabs by Task 20456, budgets and all. chat.js went
+	// through api() and parseAPIResponse with Task 20536, its multipart
+	// uploads included.
 	"assets/js/deferred/replay.js": 1,
 }
 

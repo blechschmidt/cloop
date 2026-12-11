@@ -70,6 +70,7 @@ func TestHubHelpersReportTheirFailuresFramed(t *testing.T) {
 		{"task", "revise", "1", "--instruction=and the indexes", "--description=Move every table.", "--json"},
 		{"task", "ai-blocker", "1", "--json"},
 		{"plan", "chat", "--message=What is next?", "--json"},
+		{"chat", "reply", "--message=What is next?", "--json"},
 		// Not a model failure: a preview was asked for without --dry-run.
 		{"task", "decompose", "1", "--json"},
 		{"task", "revise", "99", "--instruction=x", "--description=y", "--json"},

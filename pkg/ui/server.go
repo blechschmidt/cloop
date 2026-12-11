@@ -426,7 +426,8 @@ type ChatMessage struct {
 	Action    string    `json:"action,omitempty"` // resolved cloop command, if any
 }
 
-// maxChatHistoryPerWorkDir caps each per-project chat conversation kept in
+// maxChatHistoryPerWorkDir caps each chat conversation — a project's, or on a
+// hub with single sign-on one person's in a project (chatKey) — kept in
 // memory by the long-running UI daemon. Without this, every /api/chat POST
 // appends forever and the in-memory transcript grows unbounded for the
 // lifetime of the process — a slow leak proportional to user activity, not
@@ -6029,126 +6030,6 @@ func (s *Server) handleVoice(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, map[string]interface{}{
 		"ok":     true,
 		"output": output,
-	})
-}
-
-// appendChatMessage adds msg to the workDir's chat history under chatMu and
-// trims to the most recent maxChatHistoryPerWorkDir entries. The trim copies
-// into a fresh slice so the dropped messages' backing array is released to
-// the GC — a plain re-slice would keep the entire prior history pinned in
-// memory for the lifetime of the daemon.
-func (s *Server) appendChatMessage(workDir string, msg ChatMessage) {
-	s.chatMu.Lock()
-	defer s.chatMu.Unlock()
-	hist := append(s.chatHistories[workDir], msg)
-	if len(hist) > maxChatHistoryPerWorkDir {
-		keep := make([]ChatMessage, maxChatHistoryPerWorkDir)
-		copy(keep, hist[len(hist)-maxChatHistoryPerWorkDir:])
-		hist = keep
-	}
-	s.chatHistories[workDir] = hist
-}
-
-// handleChatHistory returns the full chat conversation history as JSON.
-// GET /api/chat/history
-func (s *Server) handleChatHistory(w http.ResponseWriter, r *http.Request) {
-	workDir := s.resolveWorkDir(r)
-	// The history is held by the hub member that served the conversation
-	// (Task 20354).
-	if s.routeToOwner(w, r, ownerChat, workDir) {
-		return
-	}
-	s.chatMu.Lock()
-	hist := s.chatHistories[workDir]
-	h := make([]ChatMessage, len(hist))
-	copy(h, hist)
-	s.chatMu.Unlock()
-	jsonOK(w, h)
-}
-
-// handleChat receives a natural-language message, attempts to execute it as a
-// cloop command (via `cloop do`), and returns the result.
-// POST /api/chat  {"message":"..."}
-func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
-	if !requirePOST(w, r) {
-		return
-	}
-	if s.routeProjectAffinity(w, r, ownerChat, s.resolveWorkDir(r)) {
-		return
-	}
-
-	var req struct {
-		Message string `json:"message"`
-	}
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	if strings.TrimSpace(req.Message) == "" {
-		jsonErr(w, "message required", http.StatusBadRequest)
-		return
-	}
-	msg := strings.TrimSpace(req.Message)
-	chatWorkDir := s.resolveWorkDir(r)
-
-	// `cloop do` calls the provider to read the message, so on an isolating
-	// executor it needs the harness credential a run does (Task 20379). Before
-	// the message is stored: a refused request leaves no half of a
-	// conversation behind.
-	chatClear := s.harnessClearanceFor(r, chatWorkDir)
-	if s.refuseWithoutHarnessCredential(w, chatClear) {
-		return
-	}
-
-	// Store user message.
-	s.appendChatMessage(chatWorkDir, ChatMessage{
-		Role:      "user",
-		Content:   msg,
-		Timestamp: time.Now(),
-	})
-
-	// Run cloop do <message> to parse and execute the intent. The subprocess
-	// is bound by both r.Context() (browser tab close = SIGKILL the child) and
-	// a hard timeout so a wedged provider call can't pin this goroutine.
-	//
-	// --yes is not a convenience here, it is the only way this handler works
-	// at all. `cloop do` otherwise prints "Execute the command above? [y/N]"
-	// and reads stdin — which, for a workload dispatched through an executor,
-	// is never a terminal. The read returned nothing, nothing is not "y", and
-	// every message anyone ever sent to this chat came back as the resolved
-	// command followed by "Cancelled." with ok=true (Task 48). The user's
-	// decision is the message they sent; the prompt is a terminal affordance
-	// that no transport reaches this handler through, and `cloop listen` —
-	// the voice half of the very same panel — has always executed without it.
-	// The reply still quotes the command that ran, so an interpretation that
-	// missed is visible rather than silent.
-	//
-	// "--" ends the flags, so a message that happens to open with a dash is
-	// the instruction to interpret and not an option to this binary.
-	exe := s.selfExe()
-	out, cmdErr := runCloopSubcommandFor(r.Context(), exe, chatWorkDir, chatSubprocessTimeout,
-		s.claudeEnvResolver(r), chatClear, "do", "--yes", "--", msg)
-	output := strings.TrimSpace(string(out))
-
-	ok := cmdErr == nil
-	response := output
-	if response == "" {
-		if ok {
-			response = "Command executed successfully."
-		} else {
-			response = "Failed: " + cmdErr.Error()
-		}
-	}
-
-	// Store assistant message.
-	s.appendChatMessage(chatWorkDir, ChatMessage{
-		Role:      "assistant",
-		Content:   response,
-		Timestamp: time.Now(),
-	})
-
-	jsonOK(w, map[string]interface{}{
-		"ok":       ok,
-		"response": response,
 	})
 }
 

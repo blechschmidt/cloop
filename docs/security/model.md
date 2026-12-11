@@ -690,13 +690,14 @@ bus's half of offboarding, which is the gated step above.
 
 ### Model calls the dashboard makes
 
-Four dashboard features ask the project's model a question: the Split dialog's
+Five dashboard features ask the project's model a question: the Split dialog's
 proposal (`POST /api/tasks/{id}/decompose`), dictation's Revise
 (`POST /api/tasks/{id}/revise`), the blocker analysis
-(`POST /api/tasks/{id}/blocker`) and the plan assistant
-(`POST /api/chat/plan`). Each one is a workload, dispatched like a brainstorm
-or a run. The hub runs a cloop subcommand (`task decompose <id> --dry-run --json`,
-`task revise`, `task ai-blocker <id> --json` or `plan chat --json`) on the
+(`POST /api/tasks/{id}/blocker`), the plan assistant
+(`POST /api/chat/plan`) and the Chat tab (`POST /api/chat`). Each one is a
+workload, dispatched like a brainstorm or a run. The hub runs a cloop
+subcommand (`task decompose <id> --dry-run --json`, `task revise`,
+`task ai-blocker <id> --json`, `plan chat --json` or `chat reply --json`) on the
 executor the project is bound to, after the harness preflight, with the
 caller's Claude account: `CLAUDE_CONFIG_DIR` on the host executor, or a
 granted credential in a sandbox. Without one, the request fails with a 409
@@ -704,6 +705,18 @@ granted credential in a sandbox. Without one, the request fails with a 409
 result back (`pkg/clijson`) and validates it again, since it came from
 whichever cloop build the executor runs. The plan assistant relays the
 answer's chunks as the executor delivers them.
+
+The chat and the plan assistant answer with tools that only read: with
+claudecode, `--tools Read,Grep,Glob` and no MCP servers. The chat makes two
+calls. The first is shown only the message, the conversation and the list of
+commands, and decides whether the message is a question or an instruction. The
+second answers a question from the project's plan, its tasks and its files,
+and nothing it writes is run. For an instruction, `chat reply` reports one
+cloop command, and the hub runs it as a separate workload after checking it
+with `chat.CheckCommand`: a command the chat leaves to the dashboard or the
+host (`run`, `ui`, `hub`, `executor`, `upgrade`, …) or one with `--workspace`
+is not run (`TestChatDoesNotRunWhatTheChatMayNot`). On a hub with sign-in, each
+person's conversation in a project is their own.
 
 With claudecode, the default provider, running these calls in the hub's
 process would mean `claude --print --permission-mode bypassPermissions` in the
@@ -714,7 +727,7 @@ declared in the module to every implementation in the module
 (class-hierarchy analysis), with the executor drivers still the boundary, so a
 handler that reaches claudecode's `Complete` through the `provider.Provider`
 interface fails with the call chain (`TestInterfaceCallsAreResolved`). With
-nowhere isolated to run, a strict hub refuses all four
+nowhere isolated to run, a strict hub refuses all five
 (`TestModelCallsNeverRunOnTheHubUnderStrictMode`). On a hub with sign-in, each
 runs on the Claude account of the person who asked, with no ambient token
 (`TestHubModelCallsRunOnTheCallersClaudeAccount`). Starting the blocker

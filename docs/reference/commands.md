@@ -51,18 +51,28 @@ cloop plan ai-brief                 cloop plan ai-epic         cloop plan ai-roa
 ### Model calls the dashboard dispatches
 
 The dashboard doesn't call a project's model itself. Its Split preview,
-dictation's Revise, the blocker analysis and the plan assistant run these
-commands on the project's executor, with the caller's Claude account, and read
-the result from a framed JSON payload (`pkg/clijson`). `cloop task revise` and
-`cloop plan chat` are hidden, because only the hub builds their arguments. With
-`--json`, `cloop task ai-blocker <id>` frames its report too:
+dictation's Revise, the blocker analysis, the plan assistant and the Chat tab
+run these commands on the project's executor, with the caller's Claude account,
+and read the result from a framed JSON payload (`pkg/clijson`).
+`cloop task revise`, `cloop plan chat` and `cloop chat reply` are hidden,
+because only the hub builds their arguments. With `--json`,
+`cloop task ai-blocker <id>` frames its report too:
 
 ```bash
 cloop task decompose <id> --dry-run --json
 cloop task revise <id> --instruction=… --description=… [--title=…] --json
 cloop task ai-blocker <id> --json
 cloop plan chat --message=… [--history='[{"role":"user","content":"…"}]'] --json
+cloop chat reply --message=… [--history='[{"role":"user","content":"…"}]'] --json
 ```
+
+`cloop chat reply` first works out whether the message is a question or an
+instruction. It answers a question from the project's plan, its tasks and the
+files in the working copy, using tools that can only read. For an instruction
+it reports the one cloop command that carries it out, such as
+`task add "Fix the login" --auto`, and the hub runs that command as a separate
+workload after checking it. The plan assistant's `cloop plan chat` also uses
+only tools that read.
 
 ---
 

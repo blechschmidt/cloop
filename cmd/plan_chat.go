@@ -102,11 +102,17 @@ var planChatCmd = &cobra.Command{
 		defer cancel()
 		// A provider may hand tokens over on a goroutine of its own.
 		var streamed atomic.Bool
+		// The plan goes in the prompt, not in Options.SystemPrompt:
+		// claudecode, the default provider, has no system prompt to put it in,
+		// and the assistant answered "I don't have a plan" with the plan in
+		// hand (Task 20536). ReadOnly, because a question is answered by a
+		// call that cannot act: with claudecode the assistant may still read
+		// the project's files, and nothing else.
 		opts := provider.Options{
-			Model:        model,
-			SystemPrompt: system,
-			WorkDir:      workdir,
-			Timeout:      planChatTimeout,
+			Model:    model,
+			WorkDir:  workdir,
+			Timeout:  planChatTimeout,
+			ReadOnly: true,
 			OnToken: func(token string) {
 				if token == "" {
 					return
@@ -119,7 +125,7 @@ var planChatCmd = &cobra.Command{
 				fmt.Print(token)
 			},
 		}
-		res, err := prov.Complete(ctx, chat.PlanConversation(history, msg), opts)
+		res, err := prov.Complete(ctx, chat.PlanPrompt(system, history, msg), opts)
 		if err != nil {
 			return fail(err)
 		}

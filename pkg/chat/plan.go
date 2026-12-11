@@ -8,6 +8,7 @@ package chat
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/blechschmidt/cloop/pkg/pm"
@@ -23,7 +24,8 @@ type PlanMessage struct {
 
 // PlanSystemPrompt describes the project to the plan assistant: its goal,
 // progress, and every task with its status, priority, dependencies and
-// annotations. A nil state, or one without a plan, says so.
+// annotations — every task that fits in planPromptTaskBytes (planTaskBlocks).
+// A nil state, or one without a plan, says so.
 func PlanSystemPrompt(ps *state.ProjectState) string {
 	var b strings.Builder
 	b.WriteString("You are a plan-aware AI assistant for cloop, a Software Factory.\n")
@@ -53,32 +55,102 @@ func PlanSystemPrompt(ps *state.ProjectState) string {
 	fmt.Fprintf(&b, "**Progress:** %d/%d done, %d in-progress, %d pending, %d failed\n\n",
 		done, total, inProg, pending, failed)
 	b.WriteString("### Tasks\n")
-	for _, t := range ps.Plan.Tasks {
-		fmt.Fprintf(&b, "- [#%d] **%s** — status: `%s`, priority: %d", t.ID, t.Title, t.Status, t.Priority)
-		if t.Assignee != "" {
-			fmt.Fprintf(&b, ", assignee: %s", t.Assignee)
+	b.WriteString(planTaskBlocks(ps.Plan.Tasks))
+	return b.String()
+}
+
+// planPromptTaskBytes bounds the task list of PlanSystemPrompt. The plan
+// travels in the prompt (PlanPrompt), and a project that has run for months
+// has hundreds of tasks with long descriptions.
+const planPromptTaskBytes = 96 << 10
+
+// planTaskBlocks lists tasks, one block each, in plan order. When they do not
+// all fit in planPromptTaskBytes, the open ones are kept first, then the
+// finished ones from the most recent back, and the list says how many it
+// left out.
+func planTaskBlocks(tasks []*pm.Task) string {
+	blocks := make([]string, len(tasks))
+	total := 0
+	for i, t := range tasks {
+		if t == nil {
+			continue
 		}
-		if t.EstimatedMinutes > 0 {
-			fmt.Fprintf(&b, ", est: %dm", t.EstimatedMinutes)
+		blocks[i] = planTaskBlock(t)
+		total += len(blocks[i])
+	}
+	if total <= planPromptTaskBytes {
+		return strings.Join(blocks, "")
+	}
+	keep := make([]bool, len(tasks))
+	used := 0
+	take := func(i int) {
+		if blocks[i] != "" && !keep[i] && used+len(blocks[i]) <= planPromptTaskBytes {
+			keep[i] = true
+			used += len(blocks[i])
 		}
-		if t.ActualMinutes > 0 {
-			fmt.Fprintf(&b, ", actual: %dm", t.ActualMinutes)
+	}
+	finished := func(t *pm.Task) bool {
+		return t.Status == pm.TaskDone || t.Status == pm.TaskSkipped
+	}
+	for i, t := range tasks {
+		if t != nil && !finished(t) {
+			take(i)
 		}
-		if len(t.DependsOn) > 0 {
-			fmt.Fprintf(&b, ", depends on: %v", t.DependsOn)
+	}
+	var rest []int
+	for i, t := range tasks {
+		if t != nil && finished(t) {
+			rest = append(rest, i)
 		}
-		if t.Pinned {
-			b.WriteString(", pinned")
+	}
+	sort.SliceStable(rest, func(a, b int) bool {
+		return finishedAt(tasks[rest[a]]).After(finishedAt(tasks[rest[b]]))
+	})
+	for _, i := range rest {
+		take(i)
+	}
+	var b strings.Builder
+	left := 0
+	for i := range tasks {
+		if keep[i] {
+			b.WriteString(blocks[i])
+		} else if blocks[i] != "" {
+			left++
 		}
-		b.WriteString("\n")
-		if t.Description != "" {
-			fmt.Fprintf(&b, "  %s\n", t.Description)
-		}
-		if len(t.Annotations) > 0 {
-			b.WriteString("  annotations:\n")
-			for _, a := range t.Annotations {
-				fmt.Fprintf(&b, "    • [%s] %s\n", a.Author, a.Text)
-			}
+	}
+	if left > 0 {
+		fmt.Fprintf(&b, "- … and %d earlier finished tasks, not shown here.\n", left)
+	}
+	return b.String()
+}
+
+// planTaskBlock is one task of PlanSystemPrompt's list.
+func planTaskBlock(t *pm.Task) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "- [#%d] **%s** — status: `%s`, priority: %d", t.ID, t.Title, t.Status, t.Priority)
+	if t.Assignee != "" {
+		fmt.Fprintf(&b, ", assignee: %s", t.Assignee)
+	}
+	if t.EstimatedMinutes > 0 {
+		fmt.Fprintf(&b, ", est: %dm", t.EstimatedMinutes)
+	}
+	if t.ActualMinutes > 0 {
+		fmt.Fprintf(&b, ", actual: %dm", t.ActualMinutes)
+	}
+	if len(t.DependsOn) > 0 {
+		fmt.Fprintf(&b, ", depends on: %v", t.DependsOn)
+	}
+	if t.Pinned {
+		b.WriteString(", pinned")
+	}
+	b.WriteString("\n")
+	if t.Description != "" {
+		fmt.Fprintf(&b, "  %s\n", clip(t.Description, 2<<10))
+	}
+	if len(t.Annotations) > 0 {
+		b.WriteString("  annotations:\n")
+		for _, a := range t.Annotations {
+			fmt.Fprintf(&b, "    • [%s] %s\n", a.Author, clip(a.Text, 1<<10))
 		}
 	}
 	return b.String()
@@ -98,6 +170,15 @@ func PlanConversation(history []PlanMessage, msg string) string {
 	}
 	fmt.Fprintf(&b, "Human: %s\n\nAssistant: ", msg)
 	return b.String()
+}
+
+// PlanPrompt is the whole prompt of a plan-assistant question: what
+// PlanSystemPrompt says about the project, then the earlier turns and the
+// question. One text, because claudecode — the default provider — takes no
+// system prompt: an Options.SystemPrompt never reaches the CLI, so the
+// assistant was asked about a plan it had never been shown (Task 20536).
+func PlanPrompt(system string, history []PlanMessage, msg string) string {
+	return strings.TrimRight(system, "\n") + "\n\n---\n\n" + PlanConversation(history, msg)
 }
 
 // RecentPlanHistory keeps the latest turns whose contents together fit in

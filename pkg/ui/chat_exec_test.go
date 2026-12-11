@@ -1,147 +1,304 @@
 package ui
 
-// Regression test for Task 48: the AI Chat panel could not run anything.
+// The dashboard's Chat tab (Task 20536): a question about the project is
+// answered, an instruction is carried out by one cloop command. Driven through
+// the real handler, with modelStub standing in for the cloop binary the hub
+// dispatches (model_calls_test.go). What `cloop chat reply` itself does with a
+// model is tested in cmd (chat_reply_test.go).
 //
-// handleChat dispatches `cloop do <message>`, which interprets the message,
-// prints the command it resolved to, and then — unless --yes was given — asks
-// "Execute the command above? [y/N]" on stdout and reads the answer from
-// stdin. A workload dispatched through pkg/executor has no terminal on either
-// end, so the read returned immediately with nothing, nothing is not "y", and
-// the handler relayed "Cancelled." to the browser with ok=true. Every message
-// anyone ever sent to that panel ended that way.
-//
-// The stub below stands in for the real sub-binary and records the argv it was
-// given, which is the only place the fix is observable from the handler: the
-// prompt is gone because the flag that skips it is now passed.
+// Before, every message went to `cloop do`, which only turns text into a
+// command, so a question came back as the dispatcher's transcript around the
+// output of whatever command it picked. Task 48 had already found that it
+// could not run anything at all without --yes; the fallback for an older cloop
+// keeps that.
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
-	"runtime"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/blechschmidt/cloop/pkg/pm"
 )
 
-// writeArgvStub creates an executable that appends its arguments to a file,
-// one per line, and prints body. Returns the stub path and the record path.
-func writeArgvStub(t *testing.T, body string) (stub, record string) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("stub uses a POSIX shell")
-	}
-	dir := t.TempDir()
-	stub = filepath.Join(dir, "cloop-stub")
-	record = filepath.Join(dir, "argv")
-	script := "#!/bin/sh\n" +
-		"for a in \"$@\"; do printf '%s\\n' \"$a\" >> " + record + "; done\n" +
-		"cat <<'CLOOP_STUB_OUT'\n" + body + "\nCLOOP_STUB_OUT\n" +
-		"exit 0\n"
-	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
-		t.Fatalf("writing stub: %v", err)
-	}
-	return stub, record
+// chatReplyFrame is a `cloop chat reply --json` result as the stand-in prints
+// it, after some noise on the same stream.
+func chatReplyFrame(t *testing.T, v any) string {
+	return "warning: something unrelated on stderr\n" + framed(t, v)
 }
 
-func TestChatDispatchesWithoutAConfirmationPromptItCannotAnswer(t *testing.T) {
-	dir := t.TempDir()
-	stub, record := writeArgvStub(t, "Running: cloop task list\n\n#1 do the thing")
+func chatProjectDir(t *testing.T) string {
+	return setupProjectDir(t, "chat project", []*pm.Task{
+		{ID: 1, Title: "Fetch the forecast", Status: pm.TaskPending, Priority: 1},
+		{ID: 2, Title: "Print it", Status: pm.TaskPending, Priority: 2},
+	})
+}
 
-	srv := New(dir, 0, "")
-	srv.SelfExe = stub
-	srv.RPS, srv.Burst = 1e6, 1e6
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
-
-	resp, err := http.Post(ts.URL+"/api/chat", "application/json",
-		strings.NewReader(`{"message":"show me the task list"}`))
+// chatPost sends a message to the chat and decodes the reply.
+func chatPost(t *testing.T, ts *httptest.Server, msg string) (int, chatReply) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]string{"message": msg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Post(ts.URL+"/api/chat", "application/json", strings.NewReader(string(raw)))
 	if err != nil {
 		t.Fatalf("POST /api/chat: %v", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /api/chat returned HTTP %d", resp.StatusCode)
-	}
-
-	var got struct {
-		OK       bool   `json:"ok"`
-		Response string `json:"response"`
-	}
+	var got chatReply
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatalf("decoding the reply: %v", err)
 	}
+	return resp.StatusCode, got
+}
 
-	raw, err := os.ReadFile(record)
+func chatHistory(t *testing.T, ts *httptest.Server) []ChatMessage {
+	t.Helper()
+	resp, err := http.Get(ts.URL + "/api/chat/history")
 	if err != nil {
-		t.Fatalf("the chat handler never ran the sub-binary: %v", err)
+		t.Fatal(err)
 	}
-	argv := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	defer resp.Body.Close()
+	var hist []ChatMessage
+	if err := json.NewDecoder(resp.Body).Decode(&hist); err != nil {
+		t.Fatal(err)
+	}
+	return hist
+}
 
-	if len(argv) == 0 || argv[0] != "do" {
-		t.Fatalf("argv = %q, want the `do` subcommand first", argv)
-	}
-	var sawYes bool
-	for _, a := range argv {
-		if a == "--yes" || a == "-y" {
-			sawYes = true
+// historyArg is the --history a `chat reply` dispatch carried.
+func historyArg(t *testing.T, args []string) []map[string]string {
+	t.Helper()
+	for _, a := range args {
+		if v, ok := strings.CutPrefix(a, "--history="); ok {
+			var turns []map[string]string
+			if err := json.Unmarshal([]byte(v), &turns); err != nil {
+				t.Fatalf("--history %q: %v", v, err)
+			}
+			return turns
 		}
 	}
-	if !sawYes {
-		t.Errorf("argv = %q, want --yes: without it `cloop do` asks a question down a pipe "+
-			"that nothing can answer, and cancels every message the chat sends", argv)
-	}
-	if argv[len(argv)-1] != "show me the task list" {
-		t.Errorf("argv = %q, want the user's message as the final argument", argv)
-	}
+	t.Fatalf("no --history in %q", args)
+	return nil
+}
 
-	if !got.OK {
-		t.Errorf("ok = false, want the dispatch to have succeeded; response = %q", got.Response)
+func TestChatAnswersAQuestionAboutItsProject(t *testing.T) {
+	dir := chatProjectDir(t)
+	stub := newModelStub(t)
+	stub.answer(t, "chat-reply", chatReplyFrame(t, map[string]any{"kind": "question", "answer": "Two tasks are left: #1 and #2."}), 0)
+	ts := modelCallHub(t, dir, stub)
+
+	code, got := chatPost(t, ts, "What is left to do?")
+	if code != http.StatusOK {
+		t.Fatalf("POST /api/chat = %d %+v", code, got)
 	}
-	if !strings.Contains(got.Response, "do the thing") {
-		t.Errorf("response = %q, want the sub-binary's output relayed to the browser",
-			got.Response)
+	// The answer, and nothing of the stream it came on.
+	want := chatReply{OK: true, Kind: chatKindAnswer, Response: "Two tasks are left: #1 and #2."}
+	if got != want {
+		t.Errorf("reply %+v, want %+v", got, want)
+	}
+	args := stubArgs(t, dir)
+	wantArgs := []string{"chat", "reply", "--message=What is left to do?", "--history=[]", "--timeout", "4m0s", "--json"}
+	if !reflect.DeepEqual(args, wantArgs) {
+		t.Errorf("the executor was asked for %q, want %q", args, wantArgs)
+	}
+	hist := chatHistory(t, ts)
+	if len(hist) != 2 || hist[0].Content != "What is left to do?" || hist[1].Content != want.Response || hist[1].Action != "" {
+		t.Errorf("history %+v", hist)
 	}
 }
 
-// TestChatPassesAMessageStartingWithADashAsText guards the "--" separator: a
-// message that opens with a dash is an instruction to interpret, not an option
-// to this binary, and without the separator cobra would read it as one.
-func TestChatPassesAMessageStartingWithADashAsText(t *testing.T) {
-	dir := t.TempDir()
-	stub, record := writeArgvStub(t, "ok")
+func TestChatCarriesOutAnInstruction(t *testing.T) {
+	dir := chatProjectDir(t)
+	stub := newModelStub(t)
+	// The route's own arguments are kept aside: the command's run is the
+	// stand-in's last.
+	stub.script(t, "chat-reply", "cp model-call.args chat-reply.args\ncat <<'EOF'\n"+
+		chatReplyFrame(t, map[string]any{"kind": "command", "command": "task",
+			"args": []string{"add", "Write the README", "--auto"}, "explanation": "Adds a task."})+"EOF\n")
+	stub.answer(t, "task-add", "Added task 3: Write the README", 0)
+	ts := modelCallHub(t, dir, stub)
 
+	_, got := chatPost(t, ts, "add a task to write the README")
+	want := chatReply{OK: true, Kind: chatKindCommand, Action: `task add "Write the README" --auto`,
+		Response: "Added task 3: Write the README"}
+	if got != want {
+		t.Fatalf("reply %+v, want %+v", got, want)
+	}
+	if args := stubArgs(t, dir); !reflect.DeepEqual(args, []string{"task", "add", "Write the README", "--auto"}) {
+		t.Errorf("the command run was %q", args)
+	}
+	if hist := chatHistory(t, ts); len(hist) != 2 || hist[1].Action != want.Action {
+		t.Errorf("history %+v, want the command recorded with the reply", hist)
+	}
+}
+
+func TestChatDoesNotRunWhatTheChatMayNot(t *testing.T) {
+	for name, route := range map[string]map[string]any{
+		"a run":              {"kind": "command", "command": "run", "args": []string{}},
+		"another project":    {"kind": "command", "command": "task", "args": []string{"add", "x", "--workspace", "/srv/other"}},
+		"not a command":      {"kind": "command", "command": "../../bin/sh", "args": []string{"-c", "id"}},
+		"a server":           {"kind": "command", "command": "ui", "args": []string{"--port", "1"}},
+		"neither of the two": {"kind": "maybe"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := chatProjectDir(t)
+			stub := newModelStub(t)
+			stub.answer(t, "chat-reply", chatReplyFrame(t, route), 0)
+			ts := modelCallHub(t, dir, stub)
+
+			code, got := chatPost(t, ts, "do the thing")
+			if code != http.StatusOK || got.OK {
+				t.Fatalf("reply %d %+v, want it refused", code, got)
+			}
+			if !strings.HasPrefix(got.Response, "Not run: ") && !strings.Contains(got.Response, "neither an answer nor a command") {
+				t.Errorf("reply %q does not say why", got.Response)
+			}
+			if args := stubArgs(t, dir); len(args) < 2 || args[0] != "chat" || args[1] != "reply" {
+				t.Errorf("something ran after the route: %q", args)
+			}
+		})
+	}
+}
+
+func TestChatAsksAnOlderCloopThroughDo(t *testing.T) {
+	dir := chatProjectDir(t)
+	stub := newModelStub(t)
+	// A cloop that predates `chat reply` refuses its flags.
+	stub.answer(t, "chat-reply", "Error: unknown flag: --message\nUsage:\n  cloop chat [flags]", 1)
+	stub.answer(t, "do---yes", "Resolved command:\n  cloop task list\n\n#1 Fetch the forecast", 0)
+	ts := modelCallHub(t, dir, stub)
+
+	_, got := chatPost(t, ts, "--help me start the run")
+	if !got.OK || !strings.Contains(got.Response, "#1 Fetch the forecast") {
+		t.Errorf("reply %+v, want what `cloop do` printed", got)
+	}
+	// --yes, or `cloop do` asks a question nobody can answer and cancels
+	// (Task 48); "--", so a message that opens with a dash is text.
+	if args := stubArgs(t, dir); !reflect.DeepEqual(args, []string{"do", "--yes", "--", "--help me start the run"}) {
+		t.Errorf("the older cloop was asked %q", args)
+	}
+}
+
+func TestChatPassesAMessageStartingWithADashAsText(t *testing.T) {
+	dir := chatProjectDir(t)
+	stub := newModelStub(t)
+	stub.answer(t, "chat-reply", chatReplyFrame(t, map[string]any{"kind": "question", "answer": "ok"}), 0)
+	ts := modelCallHub(t, dir, stub)
+
+	chatPost(t, ts, "--help me start the run")
+	args := stubArgs(t, dir)
+	if len(args) < 3 || args[2] != "--message=--help me start the run" {
+		t.Errorf("argv %q, want the message joined to its flag, where it cannot be read as one", args)
+	}
+}
+
+func TestChatGivesTheConversationToTheNextReply(t *testing.T) {
+	dir := chatProjectDir(t)
+	stub := newModelStub(t)
+	stub.answer(t, "chat-reply", chatReplyFrame(t, map[string]any{"kind": "question", "answer": "Task 1 <first>."}), 0)
+	ts := modelCallHub(t, dir, stub)
+
+	chatPost(t, ts, "What comes first?")
+	chatPost(t, ts, "and after it?")
+	turns := historyArg(t, stubArgs(t, dir))
+	want := []map[string]string{{"role": "user", "content": "What comes first?"}, {"role": "assistant", "content": "Task 1 <first>."}}
+	if !reflect.DeepEqual(turns, want) {
+		t.Errorf("the second reply was given %v, want the first exchange", turns)
+	}
+	// Spelled as it is, not as <: the argument is bounded in bytes.
+	for _, a := range stubArgs(t, dir) {
+		if strings.HasPrefix(a, "--history=") && !strings.Contains(a, "<first>") {
+			t.Errorf("the history was HTML-escaped: %s", a)
+		}
+	}
+
+	// Clear starts again: nothing shown, nothing given to the next reply.
+	code, body := rawJSON(t, ts, http.MethodDelete, "/api/chat/history", nil)
+	if code != http.StatusOK {
+		t.Fatalf("DELETE /api/chat/history = %d %v", code, body)
+	}
+	if hist := chatHistory(t, ts); len(hist) != 0 {
+		t.Errorf("history after Clear: %+v", hist)
+	}
+	chatPost(t, ts, "hello again")
+	if turns := historyArg(t, stubArgs(t, dir)); len(turns) != 0 {
+		t.Errorf("after Clear the reply was given %v", turns)
+	}
+}
+
+func TestChatBoundsWhatTravelsAsArguments(t *testing.T) {
+	dir := chatProjectDir(t)
+	stub := newModelStub(t)
+	stub.answer(t, "chat-reply", chatReplyFrame(t, map[string]any{"kind": "question", "answer": strings.Repeat("a", 30<<10)}), 0)
+	ts := modelCallHub(t, dir, stub)
+
+	for _, msg := range []string{"", "   ", strings.Repeat("x", maxChatMessageBytes+1)} {
+		code, body := rawJSON(t, ts, http.MethodPost, "/api/chat", map[string]string{"message": msg})
+		if code != http.StatusBadRequest {
+			t.Errorf("message of %d bytes = %d %v, want 400", len(msg), code, body)
+		}
+	}
+	if args := stubArgs(t, dir); args != nil {
+		t.Fatalf("a refused message was dispatched: %q", args)
+	}
+	if hist := chatHistory(t, ts); len(hist) != 0 {
+		t.Fatalf("a refused message was kept: %+v", hist)
+	}
+	for i := 0; i < 12; i++ {
+		chatPost(t, ts, fmt.Sprintf("question %d %s", i, strings.Repeat("q", 8<<10)))
+	}
+	for _, a := range stubArgs(t, dir) {
+		if len(a) > maxChatHistoryArgBytes+len("--history=") {
+			t.Errorf("an argument of %d bytes went to the executor", len(a))
+		}
+	}
+	if turns := historyArg(t, stubArgs(t, dir)); len(turns) == 0 || len(turns) >= 22 {
+		t.Errorf("the 12th reply was given %d earlier turns, want the latest few", len(turns))
+	}
+}
+
+func TestChatReportsAModelFailure(t *testing.T) {
+	dir := chatProjectDir(t)
+	stub := newModelStub(t)
+	stub.answer(t, "chat-reply", framed(t, map[string]string{"error": "claude CLI error: 401"}), 1)
+	ts := modelCallHub(t, dir, stub)
+
+	code, got := chatPost(t, ts, "What is left?")
+	if code != http.StatusOK || got.OK || got.Response != "Failed: claude CLI error: 401" {
+		t.Errorf("reply %d %+v, want the provider's reason", code, got)
+	}
+}
+
+func TestChatRunsInItsProject(t *testing.T) {
+	dir := chatProjectDir(t)
+	other := chatProjectDir(t)
+	stub := newModelStub(t)
+	stub.answer(t, "chat-reply", chatReplyFrame(t, map[string]any{"kind": "question", "answer": "ok"}), 0)
 	srv := New(dir, 0, "")
-	srv.SelfExe = stub
+	srv.SelfExe = stub.exe
 	srv.RPS, srv.Burst = 1e6, 1e6
+	srv.Projects = []string{other}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
-	resp, err := http.Post(ts.URL+"/api/chat", "application/json",
-		strings.NewReader(`{"message":"--help me start the run"}`))
+	resp, err := http.Post(ts.URL+"/api/chat?project_idx=1", "application/json", strings.NewReader(`{"message":"what is this?"}`))
 	if err != nil {
-		t.Fatalf("POST /api/chat: %v", err)
+		t.Fatal(err)
 	}
 	resp.Body.Close()
-
-	raw, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatalf("the chat handler never ran the sub-binary: %v", err)
+	if stubArgs(t, other) == nil {
+		t.Fatal("the chat of project 1 did not run in project 1")
 	}
-	argv := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
-
-	dash := -1
-	for i, a := range argv {
-		if a == "--" {
-			dash = i
-			break
-		}
+	if stubArgs(t, dir) != nil {
+		t.Fatal("the chat of project 1 ran in project 0")
 	}
-	if dash < 0 {
-		t.Fatalf("argv = %q, want a -- separator before the message", argv)
-	}
-	if dash != len(argv)-2 || argv[len(argv)-1] != "--help me start the run" {
-		t.Errorf("argv = %q, want the message as the only argument after --", argv)
+	// Each project keeps its own conversation.
+	if hist := chatHistory(t, ts); len(hist) != 0 {
+		t.Errorf("project 0's chat shows project 1's conversation: %+v", hist)
 	}
 }

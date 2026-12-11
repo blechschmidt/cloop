@@ -84,6 +84,13 @@ var historySource string
 //go:embed executor_labels.go
 var executorLabelsSource string
 
+// chatAPISource is pkg/ui/chat_api.go (Task 20536): handleChat and
+// handleChatHistory are registered without a method prefix, so the verbs they
+// accept are discoverable only from their bodies.
+//
+//go:embed chat_api.go
+var chatAPISource string
+
 // auditAPISource is pkg/ui/audit_api.go, for the same reason again: the
 // `audit_append` broadcast (Task 20167) lives there.
 //

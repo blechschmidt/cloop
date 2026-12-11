@@ -1892,6 +1892,31 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **The Chat tab answers questions about its project.** Every message sent to
+  the Chat went to `cloop do`, which can only turn text into a cloop command.
+  A question came back as the dispatcher's own transcript around the output of
+  the command it picked, which was `cloop ask` for some questions and
+  `cloop status` for others. The chat now first works out whether a message is
+  a question or an instruction. It answers a question from the project's goal
+  and plan, the tasks the question names with their results and attached
+  files, and the code in the working copy, using tools that can only read. It
+  carries out an instruction by running one cloop command, which it shows under
+  its reply. Commands that ask for confirmation get the flag that skips it, so
+  "add a task to …" adds the task instead of opening an editor nobody can type
+  into. Follow-up questions are read with the conversation so far, Clear starts
+  a new conversation, and on a hub with sign-in each person's conversation is
+  their own. A spoken message is transcribed and then sent the same way, to the
+  project that is open. Before, it ran whatever it heard in the hub's own
+  directory. An executor whose cloop is older than the hub is still asked
+  through `cloop do` (Task 20536).
+
+- **The Assistant tab sees the plan it is asked about.** With Claude Code, the
+  default provider, the plan was passed as a system prompt, which the provider
+  never gives to the CLI, so the assistant answered "I don't have a plan" with
+  every task in hand. The plan is now part of the prompt, up to 96 KiB of it
+  with open tasks first, and the assistant answers with tools that can only
+  read (Task 20536).
+
 - **A project's completed tasks no longer go missing from the Tasks tab.**
   "Show completed" showed nothing for a project the user had been in and out
   of, while the hub, its API and its database all held every task. Two things

@@ -572,7 +572,8 @@ func registerClaudeCode(t *testing.T) {
 }
 
 // modelCallRequests are the dashboard's model calls, with what each
-// dispatches: the four of Task 20442, and drafting requirements (Task 20462).
+// dispatches: the four of Task 20442, the chat (Task 20536) and drafting
+// requirements (Task 20462).
 var modelCallRequests = []struct {
 	name, method, path string
 	body               any
@@ -583,6 +584,7 @@ var modelCallRequests = []struct {
 		map[string]any{"instruction": "and mention the indexes", "description": "Move every table."}, "task-revise"},
 	{"blocker analysis", http.MethodPost, "/api/tasks/1/blocker", map[string]any{}, "task-ai-blocker"},
 	{"plan chat", http.MethodPost, "/api/chat/plan", map[string]any{"message": "What next?"}, "plan-chat"},
+	{"chat", http.MethodPost, "/api/chat", map[string]any{"message": "What next?"}, "chat-reply"},
 	{"draft requirements", http.MethodPost, "/api/requirements/draft", map[string]any{"source": "goal"}, "requirements-draft"},
 }
 
@@ -593,6 +595,7 @@ func sandboxAnswer(t *testing.T) func([]string) string {
 		"task-revise":     framed(t, map[string]any{"description": "Move every table, and the indexes."}),
 		"task-ai-blocker": framed(t, blockerReport()),
 		"plan-chat":       framed(t, map[string]any{"answer": "Task 1."}),
+		"chat-reply":      framed(t, map[string]any{"kind": "question", "answer": "Task 1."}),
 		"requirements-draft": framed(t, requirements.DraftResult{Drafts: []requirements.Requirement{
 			{Title: "When a run ends, the hub shall record its exit status.", Status: requirements.StatusDraft}}}),
 	}
@@ -682,7 +685,7 @@ func TestModelCallsNeverRunOnTheHubUnderStrictMode(t *testing.T) {
 	for _, argv := range box.argvs() {
 		subs = append(subs, argv[1]+"-"+argv[2])
 	}
-	want := []string{"task-decompose", "task-revise", "task-ai-blocker", "plan-chat", "requirements-draft"}
+	want := []string{"task-decompose", "task-revise", "task-ai-blocker", "plan-chat", "chat-reply", "requirements-draft"}
 	if !reflect.DeepEqual(subs, want) {
 		t.Errorf("the sandbox was asked for %v, want %v", subs, want)
 	}

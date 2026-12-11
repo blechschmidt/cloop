@@ -16,10 +16,10 @@ import (
 // bad request would leak both the handler goroutine and the workload for the
 // lifetime of the UI server.
 const (
-	// chatSubprocessTimeout caps `cloop do <message>` invoked by /api/chat.
-	// `cloop do` parses intent via the configured AI provider; the provider
-	// already self-times-out at 2m, so 3m gives a small safety margin for
-	// process startup + writing chat history.
+	// chatSubprocessTimeout caps the command a chat instruction runs
+	// (/api/chat, Task 20536), and `cloop do <message>` for an executor too
+	// old to answer the chat itself. A command that asks the provider — task
+	// add structures the task with it — has the provider's own 2m inside it.
 	chatSubprocessTimeout = 3 * time.Minute
 
 	// voiceSubprocessTimeout caps `cloop listen --file <wav>` invoked by

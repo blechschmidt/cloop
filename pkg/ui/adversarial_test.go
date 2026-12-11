@@ -306,6 +306,12 @@ func TestReadOnlyRoutesRejectMutatingMethods(t *testing.T) {
 	}
 	for _, path := range readOnly {
 		for _, method := range []string{http.MethodDelete, http.MethodPut} {
+			// The Chat's Clear (Task 20536) is a route of its own on the
+			// history's path, gated by task.mutate rather than by the read
+			// route's permission (TestEnforcementAcrossRoles).
+			if path == "/api/chat/history" && method == http.MethodDelete {
+				continue
+			}
 			t.Run(method+" "+path, func(t *testing.T) {
 				status, _ := rawJSON(t, ts, method, path, nil)
 				if status != http.StatusMethodNotAllowed {

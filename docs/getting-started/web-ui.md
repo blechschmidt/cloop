@@ -119,6 +119,25 @@ directory, and asks you to open a project when none is open.
 When the hub has only one project and no features, that project is always the
 one in view, so both groups are shown as soon as the dashboard has loaded.
 
+### Chat and Assistant
+
+The **Chat** tab talks about the project that is open. Ask it a question, such
+as "what is left to do?", "why did task 12 fail?" or "where is the login
+handled?", and it answers from the project's plan, its tasks and their results,
+the files attached to them and the code in the working copy. Tell it to do
+something, such as "add a task to fix the login bug" or "mark task 3 done",
+and it runs the cloop command that does it and shows the command under its
+reply. It does not start or stop runs: use the Run and Stop buttons. Hold
+<kbd>Space</kbd>, or press the microphone, to speak instead of typing. **Clear**
+starts a new conversation.
+
+The **Assistant** tab answers questions about the plan, and when it proposes
+tasks it lists the requirements each one covers.
+
+Both run on the project's executor with your own Claude account. When they
+answer a question, the model can read the project's files but cannot change
+them. On a hub with sign-in, your chat conversation is visible only to you.
+
 ### Links to a project, a tab or a task
 
 The address bar shows where you are. Bookmark it, reload it or send it to

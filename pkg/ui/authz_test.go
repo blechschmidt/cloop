@@ -432,7 +432,10 @@ func TestMutatingRoutesRequireMutatingPermissions(t *testing.T) {
 		"\n" + historySource +
 		// executor_labels.go holds handleExecutorLabels, prefix-less because
 		// one handler serves the read and the edit (Task 20432).
-		"\n" + executorLabelsSource
+		"\n" + executorLabelsSource +
+		// chat_api.go holds handleChat and handleChatHistory, prefix-less as
+		// they were in server.go (Task 20536).
+		"\n" + chatAPISource
 	handlerNames := handlerNamesByPattern()
 
 	for _, rs := range srv.routeTable() {
@@ -503,6 +506,7 @@ func TestRegisterRoutesUsesTheRouteTable(t *testing.T) {
 		{"firewall_api.go", firewallAPISource},
 		{"history.go", historySource},
 		{"executor_labels.go", executorLabelsSource},
+		{"chat_api.go", chatAPISource},
 		{"suggest_api.go", suggestAPISource},
 		{"provider_calls.go", providerCallsSource},
 	} {
@@ -668,6 +672,10 @@ func TestEnforcementAcrossRoles(t *testing.T) {
 		{http.MethodPost, "/api/options/toggle", `{"flag":"auto_evolve","value":true}`},
 		{http.MethodPost, "/api/reset", `{}`},
 		{http.MethodPost, "/api/executors/enroll", `{}`},
+		// The chat spends the caller's model budget and can change the plan;
+		// clearing it starts a new conversation (Task 20536).
+		{http.MethodPost, "/api/chat", `{"message":"x"}`},
+		{http.MethodDelete, "/api/chat/history", ""},
 	}
 	for _, m := range viewerDenied {
 		t.Run("viewer 403 on "+m.method+" "+m.path, func(t *testing.T) {
@@ -702,6 +710,7 @@ func TestEnforcementAcrossRoles(t *testing.T) {
 	operatorAllowed := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/state", ""},
 		{http.MethodPost, "/api/tasks", `{"title":"from operator"}`},
+		{http.MethodDelete, "/api/chat/history", ""},
 	}
 	for _, a := range operatorAllowed {
 		t.Run("operator allowed "+a.method+" "+a.path, func(t *testing.T) {

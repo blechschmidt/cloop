@@ -2,9 +2,10 @@ package cmd
 
 // The dashboard's model calls, end to end (Task 20442): a hub with single sign-on
 // in this process (internal/ssohubtest) dispatches the Split preview, Revise,
-// the blocker analysis and the plan assistant to this test binary acting as
-// cloop — the real subcommands, with the real claudecode provider — and a
-// stand-in `claude` first on PATH records whose account each call ran on.
+// the blocker analysis, the plan assistant and the chat (Task 20536) to this
+// test binary acting as cloop — the real subcommands, with the real claudecode
+// provider — and a stand-in `claude` first on PATH records whose account each
+// call ran on.
 //
 // The hub's own environment carries a Claude token, as :8888's did through its
 // dotfiles. Before Task 20442 each of these calls ran in the hub, spent that
@@ -212,7 +213,26 @@ func TestHubModelCallsRunOnTheCallersClaudeAccount(t *testing.T) {
 				t.Fatalf("plan chat = %d, answer %q, events %v: %s", code, answer, events, raw)
 			}
 			ranFor(t, who, "the plan assistant")
+
+			// The chat (Task 20536): read, then answered, both on their account.
+			code, raw = hubCall(t, hub, b, http.MethodPost, "/api/chat", map[string]any{"message": "What is next for " + who + "?"})
+			if code != http.StatusOK || !strings.Contains(string(raw), `"kind":"answer"`) || !strings.Contains(string(raw), "Task 1 comes first.") {
+				t.Fatalf("chat = %d %s", code, raw)
+			}
+			ranFor(t, who, "the chat")
 		})
+	}
+
+	// Each person's conversation in the project's chat is their own: it is
+	// neither shown to the other nor given to the other's answers.
+	for who, other := range map[string]string{alice: bob, bob: alice} {
+		hc, hraw := hubCall(t, hub, browsers[who], http.MethodGet, "/api/chat/history", nil)
+		if hc != http.StatusOK || !strings.Contains(string(hraw), "What is next for "+who+"?") {
+			t.Errorf("%s's chat history = %d %s, want their question", who, hc, hraw)
+		}
+		if strings.Contains(string(hraw), "What is next for "+other+"?") {
+			t.Errorf("%s's chat history shows %s's question: %s", who, other, hraw)
+		}
 	}
 
 	// The inline replay calls the provider in the hub's own process, and is
