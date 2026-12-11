@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -138,19 +140,19 @@ func TestChatCarriesOutAnInstruction(t *testing.T) {
 }
 
 func TestChatDoesNotRunWhatTheChatMayNot(t *testing.T) {
+	dir := chatProjectDir(t)
+	stub := newModelStub(t)
+	ts := modelCallHub(t, dir, stub)
+	// The hub's own check of what an executor routed; chat.CheckCommand's
+	// whole list is pkg/chat's TestCheckCommand.
 	for name, route := range map[string]map[string]any{
-		"a run":              {"kind": "command", "command": "run", "args": []string{}},
-		"another project":    {"kind": "command", "command": "task", "args": []string{"add", "x", "--workspace", "/srv/other"}},
 		"not a command":      {"kind": "command", "command": "../../bin/sh", "args": []string{"-c", "id"}},
-		"a server":           {"kind": "command", "command": "ui", "args": []string{"--port", "1"}},
+		"another project":    {"kind": "command", "command": "task", "args": []string{"add", "x", "--workspace", "/srv/other"}},
 		"neither of the two": {"kind": "maybe"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := chatProjectDir(t)
-			stub := newModelStub(t)
 			stub.answer(t, "chat-reply", chatReplyFrame(t, route), 0)
-			ts := modelCallHub(t, dir, stub)
-
+			_ = os.Remove(filepath.Join(dir, "model-call.args"))
 			code, got := chatPost(t, ts, "do the thing")
 			if code != http.StatusOK || got.OK {
 				t.Fatalf("reply %d %+v, want it refused", code, got)
@@ -234,8 +236,12 @@ func TestChatGivesTheConversationToTheNextReply(t *testing.T) {
 func TestChatBoundsWhatTravelsAsArguments(t *testing.T) {
 	dir := chatProjectDir(t)
 	stub := newModelStub(t)
-	stub.answer(t, "chat-reply", chatReplyFrame(t, map[string]any{"kind": "question", "answer": strings.Repeat("a", 30<<10)}), 0)
-	ts := modelCallHub(t, dir, stub)
+	stub.answer(t, "chat-reply", chatReplyFrame(t, map[string]any{"kind": "question", "answer": "ok"}), 0)
+	srv := New(dir, 0, "")
+	srv.SelfExe = stub.exe
+	srv.RPS, srv.Burst = 1e6, 1e6
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
 
 	for _, msg := range []string{"", "   ", strings.Repeat("x", maxChatMessageBytes+1)} {
 		code, body := rawJSON(t, ts, http.MethodPost, "/api/chat", map[string]string{"message": msg})
@@ -249,16 +255,23 @@ func TestChatBoundsWhatTravelsAsArguments(t *testing.T) {
 	if hist := chatHistory(t, ts); len(hist) != 0 {
 		t.Fatalf("a refused message was kept: %+v", hist)
 	}
-	for i := 0; i < 12; i++ {
-		chatPost(t, ts, fmt.Sprintf("question %d %s", i, strings.Repeat("q", 8<<10)))
+
+	// A long conversation, with '<' in it, which JSON would escape to six
+	// bytes: what travels is the latest of it that fits in one argument.
+	for i := 0; i < 40; i++ {
+		role := map[bool]string{true: "user", false: "assistant"}[i%2 == 0]
+		srv.appendChatMessage(dir, ChatMessage{Role: role, Content: fmt.Sprintf("turn %d %s", i, strings.Repeat("<q>", 3<<10))})
 	}
-	for _, a := range stubArgs(t, dir) {
+	chatPost(t, ts, "and now?")
+	args := stubArgs(t, dir)
+	for _, a := range args {
 		if len(a) > maxChatHistoryArgBytes+len("--history=") {
 			t.Errorf("an argument of %d bytes went to the executor", len(a))
 		}
 	}
-	if turns := historyArg(t, stubArgs(t, dir)); len(turns) == 0 || len(turns) >= 22 {
-		t.Errorf("the 12th reply was given %d earlier turns, want the latest few", len(turns))
+	turns := historyArg(t, args)
+	if len(turns) == 0 || len(turns) >= 40 || !strings.HasPrefix(turns[len(turns)-1]["content"], "turn 39 ") {
+		t.Errorf("the reply was given %d earlier turns, want the latest few, ending with the last", len(turns))
 	}
 }
 

@@ -598,11 +598,18 @@ jobs:
     # the 1,080 s budget (1,150 s and 1,141 s) while the others took 708 and
     # 974 s. The duration table was refreshed with it: it no longer named 215
     # tests.
+    #
+    # A sixth since Task 20536: on bffb8407 shard 1 took 1,093 s, over the
+    # budget, with 16 of the 65 tests the table did not name. With those
+    # measured into the table the five shards balance at 694 s each by it,
+    # which shard 1's run puts at about 1,065 s on the usual runners: inside
+    # the budget by 1.5%, the margin the fourth shard's two runs fell either
+    # side of. Six put each at about 580 s by the table, about 890 s there.
     timeout-minutes: 40 # the -timeout below fires first, and says which test
     strategy:
       fail-fast: false # a red shard should not hide the others' verdicts
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       RACE_TIMEOUT: 30m
       # Listing the tests builds the same binary the shard then runs, so the
