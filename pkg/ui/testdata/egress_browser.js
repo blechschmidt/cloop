@@ -313,8 +313,11 @@ async function main() {
     await click(cdp, '#egBindSubmit');
     await waitFor(cdp, `${text('#egressBindings')}.indexOf(${q(FIX.bindName)}) !== -1`, 'the binding in the section',
       text('#egBindError') + ` + ' | ' + ` + text('#toast'));
+    // The project_egress push can draw the binding before the POST's answer
+    // closes the dialog (it did under -race in CI): wait for the close.
+    results.bind_closed = await waitFor(cdp, `!(${visible('#egBindSubmit')})`, 'the bind dialog to close',
+      text('#egBindError')).then(() => true, () => false);
     results.section = await cdp.eval(text('#egressSection'));
-    results.bind_closed = await cdp.eval(`!(${visible('#egBindSubmit')})`);
     await shot(cdp, 'egress-section');
 
     // A 360px phone: the section and the bind dialog fit the screen.
