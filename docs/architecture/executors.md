@@ -871,6 +871,48 @@ first one's way out. An `--internal` bridge with no ruleset needs no opening,
 because its gateway is on-link, so a project's sandboxes on it keep sharing one
 bridge.
 
+### Using the credentials a project binds: `Spec.EgressTrust`
+
+A run whose project binds proxy-only credentials (the egress proxy presents
+them, and the run never holds them) needs to trust the proxy for the bound
+hosts and nothing else. The hub puts that trust in the Spec, beside the route:
+
+```go
+type EgressTrust struct {
+    CA            []byte   // the session's interception CA, name-constrained to HTTPSHosts
+    HTTPSHosts    []string // "host:port" of each bound https destination
+    SSHKnownHosts string   // the SSH relay's @cert-authority line
+    SSHHosts      []string // its known_hosts patterns
+}
+```
+
+All of it is public. Every driver writes the same four files, rendered by
+`EgressTrust.Files`, and sets the same variables, from `EgressTrust.Apply`:
+
+| Executor | Where the files go | How the workload is pointed at them |
+| --- | --- | --- |
+| host process (hub or device) | a private 0700 directory of the run's, removed when it ends; granted read-only by the host sandbox | the variables, with paths into that directory; `ProxyCommand` runs the driver's own cloop binary |
+| container (runc, gVisor, Kata; hub's engine or a device's) | a staging directory bound read-only at `/etc/cloop/egress` | the variables, with `/etc/cloop/egress` paths |
+| Kubernetes | four keys of the run's lease Secret, projected read-only at `/etc/cloop/egress` in the harness | plain environment variables (paths), which supersede any of the Spec's of the same name |
+| remote agent, virtual executor, pool runner | as the device's own driver does, from protocol **v33**; an older agent is refused the run | as the device's own driver does |
+
+`ca.crt` is the CA, which git trusts through `http.https://<host>/.sslCAInfo`
+for each bound host. `node-ca.crt` is the CA for Node's `NODE_EXTRA_CA_CERTS`,
+with the hub's own CA appended when `Spec.GitCA.Node` asked Node to trust it,
+since Node reads only one file. `known_hosts` and `ssh_config` send OpenSSH to
+the bound ssh hosts through `cloop egress connect`, via `GIT_SSH_COMMAND` and
+`CLOOP_EGRESS_SSH_CONFIG`. `CLOOP_EGRESS_CA_FILE` names the CA for the
+workload's own `cloop`, which copies the sandbox's trust store at startup, adds
+the CA, and points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`,
+`PIP_CERT` and `AWS_CA_BUNDLE` at the copy
+(`executor.PrepareEgressTrust`). That step has to run inside the sandbox,
+because only the sandbox can read its own trust store.
+
+`Spec.Validate` refuses a trust whose CA has no critical name constraints, a
+CA bundle that holds anything but one certificate, and a `known_hosts` line
+that is not one `@cert-authority` entry for exactly `SSHHosts`. A driver on a
+device validates what it was sent before it writes anything.
+
 ### Seeing what a policy compiles to
 
 `cloop egress firewall` renders the policy without touching a host, in the same

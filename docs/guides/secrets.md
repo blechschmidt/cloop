@@ -1251,8 +1251,8 @@ scan for the run, so the run's logs and pushes are checked for them too.
 Each refusal is written as a denied `egress.request` row and counted in
 [`cloop_egress_injection_refusals_total`](../operations/metrics.md#egress-broker).
 
-In this build no executor kind gives a run its session's CA yet, so for now
-credentials are presented on cleartext destinations only.
+A run is given the session's CA when it is dispatched; see
+[What a run is given](#what-a-run-is-given).
 
 ### Digest, OAuth 2.0, AWS SigV4 and client certificates
 
@@ -1496,7 +1496,7 @@ the account may. Allow `commands` only where you mean to lend that.
   deliberately slow key derivation, so a session's connections log in two at
   a time and the hub as many at once as it has cores.
 - Revoking the egress grant or the session ending closes the connection at
-  once. The relay also checks that the binding still stands every 30 seconds
+  once. The relay also checks that the binding still stands every two seconds
   and when the run opens a session channel (at most once a second), without
   opening the credential, so unbinding it, deleting the secret or deactivating
   its owner ends the connection too; its close row says why.
@@ -1512,9 +1512,103 @@ the account may. Allow `commands` only where you mean to lend that.
   [`cloop_egress_injection_refusals_total`](../operations/metrics.md#egress-broker)
   as `host_key`, `user`, `forwarding` and `command`.
 
-In this build no executor kind writes the relay's `known_hosts` line and SSH
-configuration into a run yet, so runs on a hub reach SSH destinations without
-the relay for now.
+### What a run is given
+
+When the hub dispatches a run of a project that has active bindings, the run
+gets an egress proxy session and what it needs to use it, and nothing else:
+
+- the session's proxy URL in `HTTPS_PROXY`, `HTTP_PROXY` and their lower-case
+  forms, declared sensitive so they are scrubbed from the run's output and
+  left out of the stored spec. The URL carries the session credential, which
+  is good for this session only;
+- the session's interception CA, constrained to the bound https hosts, in
+  `ca.crt`;
+- `node-ca.crt`, the CA for Node.js (Claude Code), with the hub's own CA
+  beside it when the model relay asked for it, since Node reads one file;
+- the relay's `known_hosts` line, and an `ssh_config` that sends OpenSSH to
+  the bound ssh hosts through `cloop egress connect`.
+
+Each executor writes the files read-only where the run reads them:
+`/etc/cloop/egress` in a container (runc, gVisor or Kata), in a Pod (from the
+run's lease Secret) and in a container on a device; a private directory
+beside a host process, granted read-only under the host sandbox. The run's
+environment names them:
+
+| Variable | What it points at |
+|---|---|
+| `CLOOP_EGRESS_CA_FILE` | `ca.crt` |
+| `NODE_EXTRA_CA_CERTS` | `node-ca.crt` |
+| `GIT_CONFIG_*` | `http.https://<host>/.sslCAInfo` for each bound https host, so git trusts the CA for those hosts alone |
+| `GIT_SSH_COMMAND` | `ssh -F <dir>/ssh_config` |
+| `CLOOP_EGRESS_SSH_CONFIG` | the same `ssh_config`, for a plain `ssh -F` |
+
+When the run's `cloop` starts, it copies the sandbox's own trust store,
+adds the CA, and points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
+`CURL_CA_BUNDLE`, `PIP_CERT` and `AWS_CA_BUNDLE` at the copy, so curl,
+Python, pip and the AWS CLI trust the proxy for the bound hosts. Each of
+those variables replaces its program's store, which is why the copy keeps
+every root the image had (and a bundle the run already named keeps its own
+roots too). Because the CA's name constraints limit it to the bound hosts,
+adding it to a store lets nothing else through.
+
+No credential value is in the run's environment, its files, a Pod or a
+Secret.
+
+The session is issued under the project's egress grant when it holds one,
+and for its bindings alone when it doesn't. Either way the run reaches the
+bound destinations through the proxy, whether or not the grant names them,
+for as long as a binding still names them and only at public addresses. A
+private address is reached only where the egress grant names its CIDR: the
+proxy dials from the hub's network, not the run's. Everything else a session
+for bindings alone is asked for is refused, as a grant's session refuses
+what its grant doesn't name. The harness's own hosts go into `NO_PROXY` for
+such a session when the run's own network reaches them: for Claude,
+`api.anthropic.com`, `platform.claude.com`, `console.anthropic.com` and an
+`ANTHROPIC_BASE_URL` (the model relay's included); for Copilot,
+`.githubcopilot.com` and a `COPILOT_PROVIDER_BASE_URL`; for OpenAI,
+`api.openai.com` and an `OPENAI_BASE_URL`. Claude Code and the extra-usage
+check keep their direct path that way. A host a binding names never goes into
+`NO_PROXY`.
+
+The hub refuses the run, with the reason and what to do about it, rather
+than start it without its credentials:
+
+- the hub runs no egress proxy (`executors.egress.enabled`), or cannot open
+  the secrets;
+- the run has no route to the proxy;
+- the run would land on a device whose agent speaks protocol v32 or older;
+- a bound destination is outside the firewall superset of the executor the
+  run lands on (the executor's configuration, the device's rules and the
+  virtual executor's), and no egress grant of the project names it;
+- a bound https destination is a host another of the hub's proxies already
+  authenticates the run to: for a Claude harness, `api.anthropic.com`, its
+  sign-in hosts and an `ANTHROPIC_BASE_URL`, whether the harness uses its own
+  credential or the model relay; a forge the git proxy serves for the run's
+  repository grants; or one of the hub's own endpoints. One host gets one
+  credential path. SSH bindings to a forge are fine: the relay holds pushes
+  to the git proxy's policy itself.
+- the hub can't read the project's bindings, on a hub that runs the egress
+  proxy. (A hub that doesn't run it logs the failed read and starts the run:
+  it could not present a binding anyway.)
+
+A project that binds only cleartext `http` destinations needs no trust in the
+sandbox, so its runs go to devices of any protocol version.
+
+The refusal is a 409 with code `proxy_credentials_unavailable`, and the
+project's journal says why.
+
+Sessions survive the hub. The CA's key is derived from the session's token
+and the CA's certificate is kept in the session's record, so when a hub
+process stops and another adopts the run, the new process opens the same CA
+at the run's next connection and the run's trust still holds. That works
+across the members of a cluster too.
+
+Ending a binding takes effect within seconds. Every request asks for its
+credential afresh, so the next request carries none. Connections already open
+on the strength of a binding (a terminated TLS connection, a WebSocket, a
+relayed SSH connection, a response still streaming) are closed within two
+seconds of the binding ending, and at once when the hub ends the binding
+itself, deletes the secret or removes the project.
 
 ---
 

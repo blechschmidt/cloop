@@ -534,7 +534,7 @@ runs without a terminal, whose line editing would change what the server reads
 policy and push scan, with the pack's checksum withheld until the scan finds
 nothing; any other command naming `receive-pack` is refused
 (`TestSSHRelayHoldsGitToTheGitProxysPolicy`). Revoking the grant ends the
-connection at once, and unbinding the credential at the relay's next check
+connection at once, and unbinding the credential within two seconds
 (`TestSSHRelayClosesWhenTheGrantIsRevoked`,
 `TestSSHRelayClosesWhenTheBindingEnds`). What this does not cover: a server that
 gives the account a shell, bound with `commands`, lets the run do there
@@ -542,6 +542,55 @@ whatever the account may, including pushing to a repository by other means;
 and the relay does not read
 what a server sends back, so a server that repeats a password it was given
 hands it to the run.
+
+**A run of a project with bindings is given what it needs to use the proxy,
+and no credential.** At dispatch the hub redeems the run a session, under the
+project's egress grant or for its bindings alone, and gives the sandbox the
+session's proxy URL (declared sensitive), the session's interception CA and
+the SSH relay's `known_hosts` line, which every executor kind writes read-only
+where the run reads them (`pkg/ui/egress_bindings.go`,
+`pkg/executor/egresstrust.go`). Tests check each driver's environment and
+files, the Pod and its per-run Secret, and the start frame a device is sent,
+for any form of the bound credentials' values
+(`TestContainerGetsTheEgressTrustAndNoCredential`,
+`TestHostProcessGetsTheEgressTrustAndNoCredential`,
+`TestStart_PodGetsTheEgressTrustAndNoCredential`,
+`TestACurrentAgentIsSentTheEgressTrustAndNoCredential`,
+`TestARunOfABindingProjectGetsOnlyWhatItNeedsToUseTheProxy`). A driver refuses
+a CA without critical name constraints, so even a hub that has gone wrong
+cannot have a sandbox trust a CA for every host
+(`TestEgressTrustValidatesWhatADriverWrites`). The session reaches a bound
+destination beside its grant only while a binding still names it, and only
+at a public address, since the proxy dials from the hub's network
+(`TestABindingsOnlySessionReachesTheBoundDestinationsAlone`). The hub refuses,
+rather than starts without its credentials, a run on a device whose agent
+cannot place the trust, a run whose bound destination is outside its
+executor's firewall superset and no grant names it, and a run whose bound
+https host another of the hub's proxies already authenticates it to: the
+model API its harness or the model relay uses, a forge the git proxy serves,
+the hub's own endpoints (`TestABindingRunIsRefusedWhereItCannotBeGivenThem`,
+`TestABindingThatWouldFightAnotherProxyIsRefused`). The interception CA's key
+is derived from the session's token, so the process adopting a run after a
+restart opens the CA the run already trusts and nothing else can
+(`TestARestoredSessionPresentsWithTheCAItsWorkloadTrusts`,
+`TestASwappedInterceptionCertificateOpensNothing`). Connections that relied on
+a binding close within two seconds of it ending
+(`TestTheWatchEndsAConnectionWithinSecondsOfItsBinding`,
+`TestTheWatchEndsARelayedWebSocket`). What this does not cover: a run with
+the session's token can mint certificates its own TLS clients accept for the
+bound hosts, which gets it nothing it could not do to itself. The token
+travels in the clear on the hop from the sandbox to the proxy, as it always
+has, so whoever can read that hop can use the session and can now also derive
+its interception CA and read the run's requests to the bound hosts; keep that
+hop on a network you trust, as for the session itself. A session for bindings
+alone refuses every other destination through the proxy, so tools that honour
+`HTTPS_PROXY` reach other hosts only where an egress grant names them (the
+harness's own model and sign-in hosts go direct when the run's network reaches
+them). A connection the proxy does not terminate, such as a tunnel to an
+unbound host, is the run's own. During a rolling upgrade, a hub process older
+than this change that adopts a run ends a session for bindings alone, and
+restores a grant's session without its CA, so the bound hosts are reached with
+nothing presented until the run restarts.
 
 **The IP-layer filter enforces layer 3.** `pkg/netfilter` compiles the same
 authorisation into an ordered, first-match-wins rule list that ends in an

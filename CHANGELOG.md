@@ -12,6 +12,49 @@ schema and the hub's HTTP API may change in any release.
 
 ### Security
 
+- **Runs of a project with proxy-only credentials get only what they need
+  to use the egress proxy.** At dispatch, a run whose project has active
+  credential bindings gets an egress proxy session, under the project's egress
+  grant or, when it holds none, for its bindings alone. It gets the session's
+  proxy URL in `HTTPS_PROXY` and the related variables, declared sensitive,
+  the session's interception CA (constrained to the bound https hosts) and the
+  SSH relay's `known_hosts` line for the bound ssh hosts. Every executor kind
+  writes them read-only where the run reads them: `/etc/cloop/egress` in a
+  container (runc, gVisor or Kata), in a Pod (from the run's lease Secret) and
+  in a container on a device, and a private directory beside a host process,
+  granted read-only under the host sandbox. The run's environment names them:
+  `NODE_EXTRA_CA_CERTS` (with the hub's own CA beside it when the model relay
+  asked for it), git's `http.<url>.sslCAInfo` for each bound host,
+  `GIT_SSH_COMMAND` with a generated `ssh_config` whose `ProxyCommand` is
+  `cloop egress connect`, and `CLOOP_EGRESS_CA_FILE`, from which `cloop`
+  makes a copy of the sandbox's own trust store with the CA added at the
+  workload's start and points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
+  `CURL_CA_BUNDLE`, `PIP_CERT` and `AWS_CA_BUNDLE` at it. No credential value
+  is in the environment, a file, a Pod or a Secret. The session reaches the
+  bound destinations whether or not the grant names them, while a binding
+  still names them and only at public addresses. A run is refused with the
+  reason and the remedy, rather than started without its credentials: on a
+  hub without the egress proxy, with no route to it, on a device whose agent
+  speaks a protocol below v33 (bumped here; a project binding only cleartext
+  `http` needs no trust and runs anywhere), for a destination outside the
+  firewall superset of the executor the run lands on that no egress grant
+  names, and for an https destination another of the hub's proxies already
+  authenticates the run to (the model API when the harness uses its own Claude
+  credential or the model relay, a forge the git proxy serves, the hub's own
+  endpoints). A session for bindings alone puts the harness's own model and
+  sign-in hosts, the model relay's included, in `NO_PROXY` when the run's own
+  network reaches them and no binding names them, so the harness and the
+  extra-usage hold keep their direct path. A session's CA key is now derived from its
+  token and its certificate kept in the session's record, so the hub process
+  that adopts a run after a restart, or another member of the cluster, goes on
+  presenting with the CA the run already trusts. Unbinding, deleting the
+  secret or suspending its owner ends terminated connections, WebSockets,
+  relayed SSH connections and streaming answers that relied on the binding
+  within two seconds, and at once when the hub ends the binding itself; a
+  failed read of the binding ends nothing. During a rolling upgrade, an older
+  hub process that adopts such a run ends a session for bindings alone (Task
+  20541).
+
 - **SSH credentials stay on the hub: the egress proxy relays SSH and logs in
   itself.** When a run's session is issued for the relay, a CONNECT to a host
   and port that an `ssh` binding of its project names is answered by the
@@ -35,15 +78,15 @@ schema and the hub's HTTP API may change in any release.
   with the pack's checksum withheld until the scan finds nothing, whether or
   not the hub runs a git proxy; any other command naming `receive-pack` is
   refused, and so are `git-lfs-authenticate` and `git-lfs-transfer`. Revoking
-  the grant or the session ending closes the connection at once, unbinding at
-  the next 30-second check, and what it moves counts against the session's
+  the grant or the session ending closes the connection at once, unbinding
+  within two seconds, and what it moves counts against the session's
   quotas. A session gets 8 relayed connections of 8 channels each, idle
   channels close after 30 seconds, and logins, which open the stored key, run
   two at a time per session. Each connection writes `egress.connect` and `egress.close` rows,
   pushes and fetches `gitproxy.*` rows, and refusals are counted in
   `cloop_egress_injection_refusals_total` as `host_key`, `user`, `forwarding`
-  and `command`. `cloop egress connect` is the run's `ProxyCommand`. No
-  executor kind writes the relay's configuration into runs yet (Task 20540).
+  and `command`. `cloop egress connect` is the run's `ProxyCommand` (Task
+  20540).
 
 - **The egress proxy presents Digest, OAuth 2.0, AWS SigV4 and client
   certificate credentials.** Until now it presented only credentials written
@@ -119,9 +162,8 @@ schema and the hub's HTTP API may change in any release.
   scan, the secret broker writes one `egress_credential.use` row per session
   and binding, and new metrics `cloop_egress_injections_total` and
   `cloop_egress_injection_refusals_total` count presentations and refusals.
-  Quotas, session expiry and revocation hold on terminated connections. Runs
-  are not given their session's CA yet, so on a hub credentials are presented
-  on cleartext destinations only for now (Task 20538).
+  Quotas, session expiry and revocation hold on terminated connections (Task
+  20538).
 
 - **Proxy-only credentials: a secret kind no workload ever holds.** A new
   secret kind, `egress_credential`, holds a credential the hub's egress proxy
