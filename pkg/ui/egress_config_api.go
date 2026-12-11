@@ -312,21 +312,92 @@ type egressViewer struct {
 func (s *Server) egressViewerFor(g *grant, identity string, entry multiui.ProjectEntry) egressViewer {
 	global := g.decide(authz.GlobalScope)
 	proj := g.decide(s.entryScope(entry))
+	v := egressNamesViewer(global, identity)
+	v.firewallDetail = proj.Allows(authz.PermConfigWrite)
+	v.bindOwn = proj.Allows(authz.PermSecretOwn)
+	v.bindShared = proj.Allows(authz.PermSecretGrant) && global.Allows(authz.PermSecretGrant)
+	v.unbindAny = proj.Allows(authz.PermSecretRevoke)
+	v.grantDetail = global.Allows(authz.PermSecretGrant) || proj.Allows(authz.PermConfigWrite)
+	return v
+}
+
+// egressNamesViewer is the hub-wide part of a viewer, which is all that
+// decides whose credentials' names it may see.
+func egressNamesViewer(global authz.Decision, identity string) egressViewer {
 	return egressViewer{
-		identity:       secretbroker.NormalizeOwner(identity),
-		admin:          global.Allows(authz.PermUserManage),
-		sharedNames:    global.Allows(authz.PermSecretGrant) || global.Allows(authz.PermSecretRequest),
-		firewallDetail: proj.Allows(authz.PermConfigWrite),
-		bindOwn:        proj.Allows(authz.PermSecretOwn),
-		bindShared:     proj.Allows(authz.PermSecretGrant) && global.Allows(authz.PermSecretGrant),
-		unbindAny:      proj.Allows(authz.PermSecretRevoke),
-		grantDetail:    global.Allows(authz.PermSecretGrant) || proj.Allows(authz.PermConfigWrite),
+		identity:    secretbroker.NormalizeOwner(identity),
+		admin:       global.Allows(authz.PermUserManage),
+		sharedNames: global.Allows(authz.PermSecretGrant) || global.Allows(authz.PermSecretRequest),
 	}
 }
 
 // egressRequestViewer is egressViewerFor for a request.
 func (s *Server) egressRequestViewer(r *http.Request, entry multiui.ProjectEntry) egressViewer {
 	return s.egressViewerFor(s.grantFor(r), s.secretViewer(r).Identity, entry)
+}
+
+// shownReason is a proxy's reason as v may read it: "" when it quotes the
+// name of a proxy-only credential v may not see. The proxy's refusals name
+// the credential they could not present.
+func (v egressViewer) shownReason(reason string, secrets map[string]secretbroker.Secret) string {
+	if reason == "" || v.admin {
+		return reason
+	}
+	for _, sec := range secrets {
+		if sec.Name != "" && !v.seesOwner(sec.Owner) && strings.Contains(reason, sec.Name) {
+			return ""
+		}
+	}
+	return reason
+}
+
+// egressCredentialsIn is the proxy-only credentials in store, by id.
+func egressCredentialsIn(store *secretstore.Store) (map[string]secretbroker.Secret, error) {
+	all, err := store.ListSecrets()
+	if err != nil {
+		return nil, fmt.Errorf("read the hub's secrets: %w", err)
+	}
+	out := map[string]secretbroker.Secret{}
+	for _, sec := range all {
+		if sec.Kind == secretbroker.KindEgressCredential {
+			out[sec.ID] = sec
+		}
+	}
+	return out, nil
+}
+
+// hideEgressNames clears the reasons of the proxy refusals in rows that
+// quote the name of a proxy-only credential the caller may not see, as the
+// project's Egress proxy section does. When the names cannot be read, no
+// reason is shown.
+func (s *Server) hideEgressNames(r *http.Request, rows []egressView) {
+	quoted := false
+	for _, e := range rows {
+		quoted = quoted || e.Reason != ""
+	}
+	if !quoted {
+		return
+	}
+	v := egressNamesViewer(s.grantFor(r).decide(authz.GlobalScope), s.secretViewer(r).Identity)
+	if v.admin {
+		return
+	}
+	var secrets map[string]secretbroker.Secret
+	db, err := s.controlPlaneDB()
+	if err == nil {
+		var store *secretstore.Store
+		if store, err = secretstore.New(db); err == nil {
+			secrets, err = egressCredentialsIn(store)
+		}
+		db.Close()
+	}
+	for i := range rows {
+		if err != nil {
+			rows[i].Reason = ""
+			continue
+		}
+		rows[i].Reason = v.shownReason(rows[i].Reason, secrets)
+	}
 }
 
 // seesOwner reports whether the viewer may know which credential a binding
@@ -423,14 +494,8 @@ func (s *Server) egressBaseFor(entry multiui.ProjectEntry) (*egressBase, error) 
 			}
 			return b.standing[i].ID < b.standing[j].ID
 		})
-		secrets, err := store.ListSecrets()
-		if err != nil {
-			return nil, fmt.Errorf("read the hub's secrets: %w", err)
-		}
-		for _, sec := range secrets {
-			if sec.Kind == secretbroker.KindEgressCredential {
-				b.secrets[sec.ID] = sec
-			}
+		if b.secrets, err = egressCredentialsIn(store); err != nil {
+			return nil, err
 		}
 		if b.ex != nil {
 			grants, gerr := readEgressGrantsFrom(db)
@@ -787,19 +852,8 @@ func destinationURL(d secretbroker.Destination) string {
 func egressActivityFor(b *egressBase, a statedb.EgressActivity, byID map[string]secretbroker.InjectionBinding,
 	v egressViewer) egressActivityRow {
 	row := egressActivityRow{
-		At: a.At, Host: a.Host, Port: a.Port, BindingID: a.BindingID, Reason: a.Reason,
-		RunID: a.RunID, TaskID: a.TaskID,
-	}
-	// A reason may quote a credential's name — the proxy's refusals name the
-	// credential they could not present — so one that names a credential the
-	// viewer may not see is not shown.
-	if row.Reason != "" && !v.admin {
-		for _, sec := range b.secrets {
-			if !v.seesOwner(sec.Owner) && strings.Contains(row.Reason, sec.Name) {
-				row.Reason = ""
-				break
-			}
-		}
+		At: a.At, Host: a.Host, Port: a.Port, BindingID: a.BindingID,
+		Reason: v.shownReason(a.Reason, b.secrets), RunID: a.RunID, TaskID: a.TaskID,
 	}
 	switch a.Action {
 	case string(secretbroker.ActionEgressCredentialUse):

@@ -325,6 +325,9 @@ async function main() {
       const sec = document.getElementById('egressSection').getBoundingClientRect();
       return {scroll: document.documentElement.scrollWidth, inner: window.innerWidth, right: Math.round(sec.right)};
     })()`);
+    // Below the sticky header, which would cover the section's title.
+    await cdp.eval(`(() => { document.getElementById('egressSection').scrollIntoView({block: 'start'});
+      window.scrollBy(0, -document.querySelector('header').getBoundingClientRect().height - 8); })()`);
     await shot(cdp, 'egress-section-360');
     await click(cdp, '#egressBindBtn');
     await waitFor(cdp, visible('#egBindSubmit'), 'the bind dialog at 360px');

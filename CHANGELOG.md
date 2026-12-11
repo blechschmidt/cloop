@@ -635,6 +635,8 @@ schema and the hub's HTTP API may change in any release.
   `secret.revoke`'s on the project. A credential's name is
   shown only to its owner, to people who may see the organisation's shared
   secrets and to hub administrators, and no answer or push carries a value.
+  A proxy refusal whose reason names a credential the reader may not see is
+  shown without that reason, in the section and in a task's Network section.
   From a terminal, `cloop secret add --egress-only --scheme …` builds the
   document from flags and reads every value from a file, stdin or a prompt
   that does not echo, and `cloop project egress show|bind|unbind` does the

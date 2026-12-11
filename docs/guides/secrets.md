@@ -1200,7 +1200,10 @@ hosts, the live sessions with their CA fingerprints, and the newest credentials
 presented and refused. **Bind a credential** binds one of the credentials you
 may bind. Everyone who can read the project sees the section and it updates as
 things change. The name of a credential is shown only to its owner, to people
-who may see the organisation's shared secrets, and to hub administrators.
+who may see the organisation's shared secrets, and to hub administrators. The
+proxy's refusals often quote the credential's name, so when a refusal names one
+you may not see, this section and a task's **Network** section show it without
+its reason.
 
 From a terminal, [`cloop secret add --egress-only`](../reference/commands.md#cloop-secret-add---egress-only)
 stores one, reading its secret value from a file, stdin or a prompt that does

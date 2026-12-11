@@ -222,7 +222,9 @@ func (s *Server) handleTaskNetwork(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, err.Error(), statedb.HTTPStatus(err))
 		return
 	}
-	jsonOK(w, s.networkFor(workDir, task))
+	n := s.networkFor(workDir, task)
+	s.hideEgressNames(r, n.Egress)
+	jsonOK(w, n)
 }
 
 // blockedView is the firewall card's recently blocked list.

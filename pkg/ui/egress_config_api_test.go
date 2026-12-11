@@ -26,6 +26,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/blechschmidt/cloop/pkg/authz"
+	"github.com/blechschmidt/cloop/pkg/pm"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 	"github.com/blechschmidt/cloop/pkg/secretstore"
 	"github.com/blechschmidt/cloop/pkg/state"
@@ -644,6 +645,75 @@ func TestEgressConfig_ActivityIsPushedAndHidesNames(t *testing.T) {
 	}
 	if strings.Contains(carolFeed.everything(), "alice-api") {
 		t.Errorf("carol's dashboard was pushed the credential's name")
+	}
+}
+
+// TestEgressConfig_TaskNetworkHidesNames: a task's Network section lists its
+// run's proxy refusals to every reader of the project; a refusal that quotes
+// a credential the reader may not see loses its reason there too, while one
+// that names no credential keeps it.
+func TestEgressConfig_TaskNetworkHidesNames(t *testing.T) {
+	f := newEgressFixture(t)
+	f.mint(t, f.alice, "alice-api", true,
+		map[string]any{"scheme": "bearer", "bearer": map[string]any{"token": "zzNETtoken0123456789abcdef"}},
+		"zzNETtoken0123456789abcdef")
+	ps, err := state.Load(f.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().Add(-time.Minute)
+	ps.PMMode = true
+	ps.Plan = &pm.Plan{Goal: "alice's goal", Tasks: []*pm.Task{
+		{ID: 1, Title: "call the vendor", Status: pm.TaskInProgress, RunID: "run-net", StartedAt: &started},
+	}}
+	if err := ps.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := statedb.Open(state.DBPath(f.srv.WorkDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := secretbroker.NormalizeProjectID(f.project)
+	auditor := secretstore.NewAuditor(db)
+	auditor.Audit(secretbroker.Event{Action: secretbroker.ActionEgressRequest, Decision: secretbroker.DecisionDeny,
+		Actor: "egress-proxy", ProjectID: project, RunID: "run-net", Host: "api.example.com", Port: 443,
+		Reason: "credential refused: alice-api holds no digest credential"})
+	auditor.Audit(secretbroker.Event{Action: secretbroker.ActionEgressConnect, Decision: secretbroker.DecisionDeny,
+		Actor: "egress-proxy", ProjectID: project, RunID: "run-net", Host: "elsewhere.example.net", Port: 443,
+		Reason: "no grant names elsewhere.example.net"})
+	db.Close()
+
+	network := func(c *http.Client, who string) (string, map[string]string) {
+		t.Helper()
+		code, body := f.do(t, c, http.MethodGet, "/api/tasks/1/network?project_idx="+itoa(f.idx(t, c, f.project)), nil)
+		if code != http.StatusOK {
+			t.Fatalf("%s's network section: %d %v", who, code, body)
+		}
+		raw, _ := json.Marshal(body)
+		reasons := map[string]string{}
+		rows, _ := body["egress"].([]any)
+		for _, row := range rows {
+			m, _ := row.(map[string]any)
+			host, _ := m["host"].(string)
+			reason, _ := m["reason"].(string)
+			reasons[host] = reason
+		}
+		if len(reasons) != 2 {
+			t.Fatalf("%s's network section lists %d proxy refusals, want 2: %s", who, len(reasons), raw)
+		}
+		return string(raw), reasons
+	}
+	_, alice := network(f.alice, "alice")
+	if !strings.Contains(alice["api.example.com"], "alice-api") {
+		t.Errorf("alice, whose credential it is, lost the reason: %q", alice["api.example.com"])
+	}
+	carolRaw, carol := network(f.carol, "carol")
+	if strings.Contains(carolRaw, "alice-api") || carol["api.example.com"] != "" {
+		t.Errorf("carol was told the name of a credential she may not see: %s", carolRaw)
+	}
+	if carol["elsewhere.example.net"] != "no grant names elsewhere.example.net" {
+		t.Errorf("carol lost a reason that names no credential: %q", carol["elsewhere.example.net"])
 	}
 }
 
