@@ -394,15 +394,19 @@ func (s *relaySession) serve(chReqs, upReqs <-chan *ssh.Request) {
 	defer s.up.Close()
 	defer s.ch.Close()
 	// The server's requests on the channel: its exit status and end of
-	// output go to the workload, anything else is answered here.
+	// output go to the workload once its output has, anything else is
+	// answered here. Sent on as they came, an exit status could reach the
+	// workload ahead of output that a spent quota or a cut connection then
+	// lost, and truncated output would read as a clean exit.
 	serverDone := make(chan struct{})
+	var held []heldRequest
 	go func() {
 		defer close(serverDone)
 		for req := range upReqs {
 			switch req.Type {
 			case sshReqExitStatus, sshReqExitSignal, sshReqEndOfWrite:
-				if !s.refused.Load() {
-					_, _ = s.ch.SendRequest(req.Type, false, req.Payload)
+				if len(held) < 4 {
+					held = append(held, heldRequest{kind: req.Type, payload: req.Payload})
 				}
 			default:
 				_ = req.Reply(false, nil)
@@ -443,12 +447,17 @@ func (s *relaySession) serve(chReqs, upReqs <-chan *ssh.Request) {
 			if s.start(req, &copies) {
 				go func() {
 					// The workload's channel closes once the server's
-					// output, its exit status and anything the relay writes
-					// itself are through.
+					// output and anything the relay writes itself are
+					// through, and then gets the server's exit status.
 					copies.Wait()
 					<-serverDone
 					<-s.gateDone
 					_ = s.ch.CloseWrite()
+					if !s.refused.Load() {
+						for _, h := range held {
+							_, _ = s.ch.SendRequest(h.kind, false, h.payload)
+						}
+					}
 					_ = s.ch.Close()
 				}()
 			}
@@ -502,6 +511,12 @@ func (s *relaySession) setup(req *ssh.Request) {
 	}
 	ok, err := s.up.SendRequest(req.Type, req.WantReply, req.Payload)
 	_ = req.Reply(ok && err == nil, nil)
+}
+
+// heldRequest is a request of the server's held until its output is through.
+type heldRequest struct {
+	kind    string
+	payload []byte
 }
 
 // forwardingRequest carries a request for X11 or agent forwarding when the
