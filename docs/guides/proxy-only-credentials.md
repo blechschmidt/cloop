@@ -30,8 +30,8 @@ Use one for:
 - a client certificate for a service that wants mutual TLS;
 - a deploy key or password for a git server, used over SSH or HTTPS.
 
-Some services keep their own path, and the hub refuses to bind a credential to
-them:
+Some services keep their own path. The hub refuses to start a run whose
+project binds a credential to one of them:
 
 - the model API the run's harness uses (`api.anthropic.com` and its sign-in
   hosts for Claude, or the gateway in `ANTHROPIC_BASE_URL`), which the
