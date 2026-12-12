@@ -1677,6 +1677,10 @@ func (s *Server) Run(ctx context.Context) error {
 	// same reason: it acts on every registered project, so it belongs to
 	// whichever hub holds the instance lease. See autoresume.go.
 	s.runLeaderDuty(watcherCtx, "autoresume", s.watchAutoResume)
+	// Moves the registered projects' recurring tasks into schedules, which
+	// live in the control plane a run cannot reach (Task 20544): what the
+	// orchestrator used to honour itself. See schedules_legacy.go.
+	s.runLeaderDuty(watcherCtx, "legacy-recurrence", s.watchLegacyRecurrence)
 	// Restarts at once a run that stopped because a project it read stopped
 	// listing it (Task 20501), or that finished the plan it was sent while
 	// work was added on the hub (Task 20516) — on every member, not only the

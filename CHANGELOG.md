@@ -607,6 +607,30 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **Projects have schedules: a cron expression in a time zone that creates a
+  new task at every firing.** A schedule lives in the hub's control plane,
+  keyed by the project's path, and records whom it acts for, so a run that can
+  write its project's own database cannot forge one. Its cron engine,
+  `pkg/schedule`, reads five fields with ranges, lists and steps, month and
+  weekday names, and @hourly, @daily, @weekly, @monthly and @yearly, combines
+  the two day fields as Vixie cron does, and reads each schedule in its own
+  IANA zone. A time a daylight-saving change skips fires once, when the clocks
+  jump; a time that happens twice fires once, at its first occurrence. It
+  refuses an expression that can never fire, such as the 31st of February, and
+  one that would fire more often than a floor the caller sets, five minutes by
+  default. Every firing creates a new task from the schedule's template
+  (title, description, priority, tags, linked requirements, which must be the
+  project's, a human review gate instead of work, a time limit), and the task
+  records the schedule and the firing, so each firing keeps its own outcome. A
+  firing is claimed with a compare-and-swap of the schedule's next firing and
+  a ledger row keyed by schedule and firing, and its task is created only if
+  none of that firing exists yet, so hub processes racing to one firing create
+  exactly one task; a claim whose process dies first is finished by the next
+  recovery. An overlap policy (skip, or queue one) decides what a firing does
+  while an earlier task of the schedule is unfinished, and a missed-run policy
+  (skip, or run once) what a firing claimed more than ten minutes late does.
+  (Task 20544)
+
 - **An end-to-end suite shows that a proxy-only credential never reaches a
   workload.** `tests/egressinject` (`make test-egressinject`, and a step of
   CI's flagship job) starts a hub with its own secret key and a container
@@ -2865,6 +2889,22 @@ schema and the hub's HTTP API may change in any release.
   and then refused with the same sentence (Task 20452).
 
 ### Changed
+
+- **Recurring tasks become schedules.** `cloop task recurring` put a cron
+  expression on a task, and a running orchestrator reset that one task to
+  pending when it noticed the expression was due, so nothing fired while the
+  project was idle and every firing wrote over the last outcome. The hub now
+  moves each such task into a schedule of its project, once, shortly after it
+  starts and hourly after that: owned by the project's owner, read in the
+  hub's time zone, skipping a firing while the task is unfinished and running
+  a missed one once, with the task as its first task. An expression the new
+  engine refuses, such as every minute or a step after a single value
+  (`5/10`), is moved into a disabled schedule with a note saying why. The
+  orchestrator no longer resets recurring tasks. `cloop task recurring` still
+  works and says it is deprecated: it makes, changes, shows or deletes the
+  schedule a task belongs to, in the control plane of the project's directory
+  or of `--hub-dir`. Migration 0117 adds two columns to `plan_tasks`, so, as
+  since 0087, a build from before Task 20388 refuses the database. (Task 20544)
 
 - **cloop calls itself a Software Factory wherever it says what it is.** The
   documentation, the help of `cloop chat` and `cloop task`, the run banner, the

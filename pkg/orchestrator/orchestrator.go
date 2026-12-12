@@ -1780,14 +1780,6 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 			})
 			o.queueDone(extID, fmt.Sprintf("merged from disk (status=%s)", t.Status))
 		}
-		// Reactivate recurring tasks whose schedule has fired.
-		for _, t := range s.Plan.Tasks {
-			if pm.ResetIfDue(t, time.Now()) {
-				dimColor.Printf("↺ Task %d recurring: reset to pending (%s)\n", t.ID, t.Recurrence)
-				o.persistBestEffort(s, "a recurring task's reset to pending",
-					"every later write stores it, and if none lands the schedule, still due on disk, fires again at the next start")
-			}
-		}
 		// Mid-run mode switch: if the user enabled parallel mode (or set
 		// max_parallel > 1) via the Web UI while we were sequential, surrender
 		// so runPM can re-dispatch into runPMParallel without a process restart
@@ -4339,14 +4331,6 @@ func (o *Orchestrator) runPMParallel(ctx context.Context) error {
 				Source:      "external",
 			})
 			o.queueDone(extID, fmt.Sprintf("merged from disk (status=%s)", t.Status))
-		}
-		// Reactivate recurring tasks whose schedule has fired.
-		for _, t := range s.Plan.Tasks {
-			if pm.ResetIfDue(t, time.Now()) {
-				dimColor.Printf("↺ Task %d recurring: reset to pending (%s)\n", t.ID, t.Recurrence)
-				o.persistBestEffort(s, "a recurring task's reset to pending",
-					"every later write stores it, and if none lands the schedule, still due on disk, fires again at the next start")
-			}
 		}
 		// Mid-run mode switch: if the user disabled parallel mode (and lowered
 		// max_parallel back to ≤1) via the Web UI, surrender so runPM can

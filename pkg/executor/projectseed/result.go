@@ -754,7 +754,7 @@ func fingerprint(t *pm.Task) string {
 		return &v
 	}
 	c.StartedAt, c.CompletedAt = utc(c.StartedAt), utc(c.CompletedAt)
-	c.Deadline, c.NextRunAt = utc(c.Deadline), utc(c.NextRunAt)
+	c.Deadline, c.NextRunAt, c.FireAt = utc(c.Deadline), utc(c.NextRunAt), utc(c.FireAt)
 	for i := range c.Annotations {
 		c.Annotations[i].Timestamp = c.Annotations[i].Timestamp.UTC()
 	}

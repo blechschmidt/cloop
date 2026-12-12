@@ -921,6 +921,19 @@ const (
 	// readers list, by a person or because one of the two left the hub.
 	ActionProjectReaderRemove Action = "project.reader.remove"
 
+	// ── schedule ───────────────────────────────────────────────────────────
+
+	// ActionScheduleCreate records a schedule added to a project, or migrated
+	// from a recurring task (Task 20544).
+	ActionScheduleCreate Action = "schedule.create"
+	// ActionScheduleUpdate records a schedule's definition changing, or the
+	// schedule being enabled or disabled.
+	ActionScheduleUpdate Action = "schedule.update"
+	// ActionScheduleDelete records a schedule deleted: it fires no more.
+	ActionScheduleDelete Action = "schedule.delete"
+	// ActionScheduleFire records a schedule's firing creating a task.
+	ActionScheduleFire Action = "schedule.fire"
+
 	// ── team ───────────────────────────────────────────────────────────────
 
 	// ActionTeamCreate records an administrator creating a team (Task 20478).

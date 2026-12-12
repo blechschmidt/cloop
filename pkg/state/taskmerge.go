@@ -70,6 +70,13 @@ var definitionFields = []string{
 	// for the same reason: an approval made while a run is going must
 	// survive that run's next save.
 	"Kind",
+
+	// The schedule firing that created the task (Task 20544): set when the
+	// hub creates it, usually while a run holds the plan, and on a recurring
+	// task when the hub moves its recurrence into a schedule — written to
+	// the database directly, which a run's next save must adopt rather than
+	// write its empty copy back over.
+	"ScheduleID", "FireAt",
 }
 
 // definitionIndex holds each definition field's index in pm.Task, resolved

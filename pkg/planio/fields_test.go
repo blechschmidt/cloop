@@ -54,6 +54,9 @@ var notInterchanged = map[string]string{
 	"Citations": "the exporting project's run's record of what it was given and read from that hub's knowledge " +
 		"sources — document ids of its index — which the importing project's own runs cite again from theirs " +
 		"(Task 20472)",
+	"ScheduleID": "a schedule in the exporting hub's control plane, which names nothing on the importing hub; " +
+		"the importing project's schedules are its own (Task 20544)",
+	"FireAt": "a firing of the exporting hub's schedule (Task 20544)",
 	"Requirements": "ids of the exporting project's requirements, which name other requirements or none in the " +
 		"importing project, and a plan file carries no requirements; .cloop/requirements.yaml is how they travel, " +
 		"and a link is made where its ids are checked (Task 20460)",

@@ -1064,6 +1064,8 @@ var taskColumns = []string{
 	"citations",
 	// 0097_task_kind (Task 20477).
 	"kind",
+	// 0117_task_schedule (Task 20544).
+	"schedule_id", "fire_at",
 }
 
 // taskSelect reads every task column, then the task's run id, quarantine,
@@ -1121,6 +1123,7 @@ func taskValues(t *pm.Task) []any {
 		encodeRequirementsCheck(t.RequirementsCheck),
 		encodeCitations(t.Citations),
 		string(t.Kind),
+		t.ScheduleID, timeText(t.FireAt),
 	}
 }
 
@@ -1144,6 +1147,7 @@ type taskScanner struct {
 	reqCheckJSON, quarantineJSON                string
 	citationsJSON, placement                    string
 	startedAt, completedAt, deadline, nextRunAt sql.NullString
+	fireAt                                      sql.NullString
 	reqApproval, approved, pinned               int
 	dest                                        []any
 }
@@ -1170,6 +1174,7 @@ func newTaskScanner() *taskScanner {
 		&sc.reqCheckJSON,
 		&sc.citationsJSON,
 		&sc.kind,
+		&t.ScheduleID, &sc.fireAt,
 		&t.RunID, &sc.quarantineJSON, &t.AttachmentCount, &sc.placement,
 	}
 	return sc
@@ -1206,6 +1211,7 @@ func (sc *taskScanner) scan(rows rowScanner) (*pm.Task, error) {
 	t.CompletedAt = parseTimeText(sc.completedAt)
 	t.Deadline = parseTimeText(sc.deadline)
 	t.NextRunAt = parseTimeText(sc.nextRunAt)
+	t.FireAt = parseTimeText(sc.fireAt)
 	return t, nil
 }
 

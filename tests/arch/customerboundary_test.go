@@ -231,6 +231,7 @@ var customerLookups = map[string]lookupClass{
 	"run_reads.go:readableProjects":                                 {lookupBounded, "drops a project across the boundary (customersApart)"},
 	"run_reads.go:registeredProjectAt":                              {lookupDecides, "the registry entry of a path a run named, for runMayRead"},
 	"run_reads.go:runMayRead":                                       {lookupBounded, "refuses a read across the boundary (customersApart)"},
+	"schedules_legacy.go:migrateLegacyRecurrence":                   {lookupInternal, "moves each project's recurring tasks into schedules its own owner owns; shows nobody anything"},
 	"scim_api.go:Collaborators":                                     {lookupInternal, "SCIM provisioning, answering the identity provider's credential: a machine, not a person"},
 	"secrets_api.go:handleGrantHolders":                             {lookupBounded, "names only the workloads of projects the caller reaches"},
 	"secrets_api.go:handleLeasesList":                               {lookupBounded, "lists only the leases of projects the caller reaches"},

@@ -191,8 +191,8 @@ type Task struct {
 	HealAttempts     int          `json:"heal_attempts,omitempty"`     // number of auto-heal re-attempts made for this task
 	Annotations      []Annotation `json:"annotations,omitempty"`       // timestamped notes from user or AI
 	Condition        string       `json:"condition,omitempty"`         // optional gate: "$cmd" = shell check, else AI yes/no prompt
-	Recurrence       string       `json:"recurrence,omitempty"`        // cron expression (5-field); auto-resets task when due
-	NextRunAt        *time.Time   `json:"next_run_at,omitempty"`       // computed next trigger time for recurring tasks
+	Recurrence       string       `json:"recurrence,omitempty"`        // legacy cron recurrence (Task 86): the hub moves it into a schedule once and clears it (Task 20544)
+	NextRunAt        *time.Time   `json:"next_run_at,omitempty"`       // the legacy recurrence's next trigger, cleared with it
 	RequiresApproval bool         `json:"requires_approval,omitempty"` // task must be interactively approved before execution
 	Approved         bool         `json:"approved,omitempty"`          // pre-approved via 'cloop task approve'; bypasses interactive gate
 	MaxMinutes       int          `json:"max_minutes,omitempty"`       // per-task execution time budget in minutes (0 = no limit)
@@ -235,6 +235,14 @@ type Task struct {
 	// checks the ids against the task's own project, and pruned when a
 	// requirement is deleted.
 	Requirements []int `json:"requirements,omitempty"`
+	// ScheduleID and FireAt name the schedule firing that created the task
+	// (Task 20544): the schedule's id in the hub's control plane, and the
+	// firing, in UTC. Every firing creates a task of its own, so a schedule's
+	// history is its tasks. Set when the task is created and never changed;
+	// empty for a task no firing created. A recurring task moved into a
+	// schedule carries the schedule's id and no firing.
+	ScheduleID string     `json:"schedule_id,omitempty"`
+	FireAt     *time.Time `json:"fire_at,omitempty"`
 	// WriteBackBranch and WriteBackCommit record where an isolated executor
 	// left this task's work (Task 20180). They are set only for a task that
 	// ran somewhere the hub does not share a filesystem with: a local run's

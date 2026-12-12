@@ -14,6 +14,9 @@
 //	ErrDBLocked        → 503 Service Unavailable
 //	ErrSchemaMismatch  → 500 Internal Server Error
 //	ErrCorruptTaskColumn → 500 Internal Server Error
+//	ErrScheduleNotFound  → 404 Not Found
+//	ErrScheduleNameTaken, ErrFiringClaimed, ErrFiringNotDue → 409 Conflict
+//	schedule.ErrInvalid  → 400 Bad Request
 //
 // All these errors are safe targets for errors.Is. Internal helpers wrap
 // driver errors with %w so the sentinel survives across package boundaries.
@@ -23,6 +26,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"github.com/blechschmidt/cloop/pkg/schedule"
 )
 
 // Sentinel errors. Add to this list — do not rename or reuse.
@@ -220,6 +225,25 @@ var (
 	// file would now do something other than what its importer reviewed: the
 	// hub's requirements or the merge base changed in between (Task 20459).
 	ErrRequirementSpecChanged = errors.New("statedb: the requirements changed since the import was reviewed")
+
+	// ErrScheduleNotFound indicates no project_schedules row of the project
+	// has the id asked about, or none that is live where a change needs one
+	// (Task 20544).
+	ErrScheduleNotFound = errors.New("statedb: schedule not found")
+
+	// ErrScheduleNameTaken indicates another live schedule of the project has
+	// the name, ignoring ASCII case.
+	ErrScheduleNameTaken = errors.New("statedb: another schedule of the project has that name")
+
+	// ErrFiringClaimed indicates the firing a claim named is no longer the
+	// schedule's next: another process claimed it, or the schedule was
+	// changed, disabled or deleted since the caller read it. The exactly-once
+	// signal, like ErrExecutorSessionClaimLost: never to be retried as if it
+	// were a transient fault, which is how one firing would create two tasks.
+	ErrFiringClaimed = errors.New("statedb: the schedule's firing was already claimed")
+
+	// ErrFiringNotDue indicates a claim named a firing that is still to come.
+	ErrFiringNotDue = errors.New("statedb: the schedule's firing is not due")
 )
 
 // classifyDriverErr inspects a raw error returned by the modernc.org/sqlite
@@ -297,11 +321,15 @@ func HTTPStatus(err error) int {
 		return http.StatusOK
 	case errors.Is(err, ErrTaskNotFound), errors.Is(err, ErrProjectNotFound),
 		errors.Is(err, ErrExecutorNotFound), errors.Is(err, ErrAPITokenNotFound),
-		errors.Is(err, ErrAttachmentNotFound), errors.Is(err, ErrRequirementNotFound):
+		errors.Is(err, ErrAttachmentNotFound), errors.Is(err, ErrRequirementNotFound),
+		errors.Is(err, ErrScheduleNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, ErrStaleVersion), errors.Is(err, ErrRequirementCheckRunning),
-		errors.Is(err, ErrRequirementSpecChanged), errors.Is(err, ErrAttachmentExists):
+		errors.Is(err, ErrRequirementSpecChanged), errors.Is(err, ErrAttachmentExists),
+		errors.Is(err, ErrScheduleNameTaken), errors.Is(err, ErrFiringClaimed), errors.Is(err, ErrFiringNotDue):
 		return http.StatusConflict
+	case errors.Is(err, schedule.ErrInvalid):
+		return http.StatusBadRequest
 	case errors.Is(err, ErrDBLocked):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, ErrSchemaMismatch), errors.Is(err, ErrCorruptTaskColumn):

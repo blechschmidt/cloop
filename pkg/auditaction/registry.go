@@ -3285,6 +3285,54 @@ var registry = []Entry{
 			"with `reason` saying so.",
 	},
 
+	// ── schedule ───────────────────────────────────────────────────────────
+	// Cron schedules that create a project's tasks (Task 20544). A schedule
+	// lives in the hub's control plane, keyed by project path, and says whom
+	// it acts for: who changed that, and when each firing created its task,
+	// is what these rows answer. A firing's task gets a task.upsert row in
+	// the project's own chain. entity_id is the schedule's id.
+	{
+		Action:    ActionScheduleCreate,
+		Home:      HomeControlPlane,
+		Entity:    "schedule",
+		Trigger:   "A schedule is added to a project, or the hub moves a recurring task's recurrence into one.",
+		Payload:   schedulePayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`legacy_task_id` names the recurring task a migrated schedule came from; `note` is present when cloop " +
+			"left it disabled because its expression no longer passes.",
+	},
+	{
+		Action:    ActionScheduleUpdate,
+		Home:      HomeControlPlane,
+		Entity:    "schedule",
+		Trigger:   "A schedule's definition changes, or it is enabled or disabled — by a person, or by cloop for a schedule whose definition stopped compiling.",
+		Payload:   schedulePayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "`changed` names the fields that differ. The actor `cloop` with a `note` is a schedule cloop disabled itself.",
+	},
+	{
+		Action:    ActionScheduleDelete,
+		Home:      HomeControlPlane,
+		Entity:    "schedule",
+		Trigger:   "A schedule is deleted. Its row is kept, marked deleted, so the tasks it created still name it.",
+		Payload:   schedulePayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+	},
+	{
+		Action:    ActionScheduleFire,
+		Home:      HomeControlPlane,
+		Entity:    "schedule",
+		Trigger:   "A schedule's firing created its task in the project, and the hub recorded it.",
+		Payload:   []string{"id", "project", "name", "owner", "fire_at", "task_id"},
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "One row per firing that created a task. A firing its overlap or missed-run policy skipped writes no " +
+			"row here; the schedule's ledger (schedule_firings) keeps it.",
+	},
+
 	// ── team ───────────────────────────────────────────────────────────────
 	// Named groups of people a project can be shared with (Task 20478). The
 	// hub's administrators keep them, because who is on a team decides who
@@ -3936,6 +3984,11 @@ var (
 	offboardPayload = []string{"identity", "identity_input", "subjects", "emails", "reason", "via"}
 
 	projectMemberPayload = []string{"project", "project_path", "identity", "team", "role", "previous_role", "reason", "via", "left", "customer"}
+
+	// schedulePayload is what the schedule.create, update and delete rows
+	// carry (Task 20544).
+	schedulePayload = []string{"id", "project", "owner", "name", "cron", "tz", "enabled", "overlap", "missed", "title",
+		"priority", "tags", "requirements", "human_gate", "max_minutes", "next_run_at", "changed", "legacy_task_id", "note"}
 
 	// projectReaderPayload is what every project.reader row carries.
 	projectReaderPayload = []string{"id", "project", "project_path", "reader", "reader_path", "reason", "via"}
