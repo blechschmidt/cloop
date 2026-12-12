@@ -168,7 +168,11 @@ e2e-stack:
 ##                executor sent it and an export must write back exactly
 ##                (pkg/requirements); and the model's drafted requirements,
 ##                read strictly and held to a requirement's bounds whatever
-##                the answer (pkg/requirements, Task 20462).
+##                the answer (pkg/requirements, Task 20462); and the cron
+##                engine behind schedules, whose expressions a person types
+##                and whose firings must land on a matching wall-clock time
+##                or the instant the clocks jump past one, in every zone
+##                (pkg/schedule, Task 20544).
 ##
 ## This list is the single source of truth. CI's Parser fuzzing job runs this
 ## same target with a shorter budget rather than repeating the targets in YAML,
@@ -194,7 +198,9 @@ FUZZ_TARGETS := \
 	./pkg/requirements/:FuzzParseSpecFile \
 	./pkg/requirements/:FuzzSpecFileRoundTrip \
 	./pkg/requirements/:FuzzParseDraftAnswer \
-	./pkg/egressbroker/:FuzzParseAuthChallenges
+	./pkg/egressbroker/:FuzzParseAuthChallenges \
+	./pkg/schedule/:FuzzParse \
+	./pkg/schedule/:FuzzNext
 
 ## Through scripts/fuzz-ci.sh rather than a `go test -fuzz` per line, because
 ## two of its distinctions matter locally as much as in CI: Go intermittently

@@ -1058,6 +1058,7 @@ each one is for.
 | `pkg/reviewgate` | the review gate: a second model checks a task's changes before they leave the working copy |
 | `pkg/donecheck` | a task counts as done only once its work is committed |
 | `pkg/requirements` | project requirements and their checks |
+| `pkg/schedule` | the cron engine behind a project's schedules: when an expression next fires in its time zone, across daylight-saving changes, and which expressions it refuses |
 | `pkg/reqproof` | red-green proofs of requirement tests |
 | `pkg/worktree` | a worktree per parallel task |
 | `pkg/mergequeue` | serialising merges of task branches |
