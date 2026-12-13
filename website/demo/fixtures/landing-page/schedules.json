@@ -1,0 +1,161 @@
+[
+ {
+  "request": "GET /api/projects/1/schedules",
+  "body": {
+   "can_manage": true,
+   "can_run": true,
+   "max_schedules": 100,
+   "min_interval_minutes": 5,
+   "path": "/home/demo/projects/landing-page",
+   "presets": [
+    {
+     "key": "security-scan",
+     "label": "Security scan",
+     "summary": "Every week, run the dependency and vulnerability scanners and secret scanning, and file each finding as a task.",
+     "spec": {
+      "name": "Security scan",
+      "cron": "0 3 * * 1",
+      "tz": "",
+      "enabled": true,
+      "template": {
+       "title": "Security scan: dependencies, known vulnerabilities and secrets",
+       "description": "Scan this project for security problems and file each one you find as a task. Change no code in this task.\n\n1. Dependencies and known vulnerabilities: run the scanners the project's ecosystems offer — for example govulncheck for Go, npm audit for Node.js, pip-audit for Python, cargo audit for Rust, or osv-scanner for any lockfile — and note every vulnerable dependency with its advisory, its severity and the version that fixes it.\n2. Secrets: scan the working tree and the git history for committed credentials, for example with gitleaks or trufflehog.\n3. File each finding as its own task in this project, titled for what has to be done, with where the problem is, how severe it is and how to fix it in its description:\n   cloop task add \"\u003cwhat to do\u003e\" --no-ai --desc \"\u003cwhere, severity, fix\u003e\"\n   Do not file a finding that is already a task in the plan.\n4. If a scanner is not installed and cannot be installed, say which one and why.\n\nFinish with what was scanned and how many tasks you filed.",
+       "tags": [
+        "security",
+        "scheduled"
+       ]
+      },
+      "overlap": "skip",
+      "missed": "run_once"
+     }
+    },
+    {
+     "key": "patch-management",
+     "label": "Patch management",
+     "summary": "Every week, update dependencies within their semver ranges, build and test, and open a pull request with the result.",
+     "spec": {
+      "name": "Patch management",
+      "cron": "0 4 * * 2",
+      "tz": "",
+      "enabled": true,
+      "template": {
+       "title": "Patch dependencies within their semver ranges",
+       "description": "Bring this project's dependencies up to date within the versions it already allows, and propose the change as a pull request.\n\n1. Start a new branch from the default branch.\n2. Update each dependency to the newest version its declared semver range allows — for example go get -u ./... with go mod tidy (which stays within each module's major version), npm update, cargo update, or the ecosystem's lockfile refresh. Never cross a major version, and never widen a declared range.\n3. Build the project and run its full test suite. Fix what an update breaks; if a fix is out of reach, revert that update and say why.\n4. Commit, push the branch and open a pull request against the default branch that lists each update (from which version to which) and the test results. Do not merge it.\n\nIf nothing needs updating, say so and open no pull request.",
+       "tags": [
+        "dependencies",
+        "maintenance",
+        "scheduled"
+       ]
+      },
+      "overlap": "skip",
+      "missed": "run_once"
+     }
+    },
+    {
+     "key": "update-deployment",
+     "label": "Automated update deployment",
+     "summary": "Every week, deploy the latest release — behind a human review gate, so nothing deploys until a person approves. Off until you turn it on.",
+     "spec": {
+      "name": "Automated update deployment",
+      "cron": "0 6 * * 4",
+      "tz": "",
+      "enabled": false,
+      "template": {
+       "title": "Deploy the latest update",
+       "description": "Deploy the newest release of this project, the way its documentation or deployment scripts say to. A person approved this firing at the review gate ahead of this task.\n\n1. Find what would be deployed — the newest tagged release, or the default branch's head if the project deploys from it — and what the environment runs now. If they are the same, say so and stop.\n2. Deploy it with the project's own deployment procedure. Do not change the procedure.\n3. Check that the deployment is healthy with the procedure's own verification, health checks or smoke tests, and roll back at once if it is not.\n\nFinish with what was deployed, from which version to which, and how its health was checked.",
+       "tags": [
+        "deployment",
+        "scheduled"
+       ],
+       "human_gate": true,
+       "gate_before": true
+      },
+      "overlap": "skip",
+      "missed": "skip"
+     }
+    }
+   ],
+   "project": "landing-page",
+   "schedules": [
+    {
+     "id": "sch_1a2b3c4d5e6f708192a3b4c5",
+     "name": "Weekly link check",
+     "cron": "0 8 * * 1",
+     "tz": "America/New_York",
+     "enabled": true,
+     "template": {
+      "title": "Check that every in-page link resolves",
+      "description": "Follow every link on the page and fix or report each one that does not resolve.",
+      "tags": [
+       "links",
+       "scheduled"
+      ]
+     },
+     "overlap": "skip",
+     "missed": "run_once",
+     "owner": "dana@demo.example.com",
+     "yours": true,
+     "describe": "every Monday at 08:00 America/New_York",
+     "next_run_at": "2026-11-16T13:00:00Z",
+     "next_run_zone": "Mon 16 Nov 2026, 08:00 EST",
+     "next": [
+      {
+       "at": "2026-11-16T13:00:00Z",
+       "zone": "Mon 16 Nov 2026, 08:00 EST"
+      },
+      {
+       "at": "2026-11-23T13:00:00Z",
+       "zone": "Mon 23 Nov 2026, 08:00 EST"
+      },
+      {
+       "at": "2026-11-30T13:00:00Z",
+       "zone": "Mon 30 Nov 2026, 08:00 EST"
+      },
+      {
+       "at": "2026-12-07T13:00:00Z",
+       "zone": "Mon 7 Dec 2026, 08:00 EST"
+      },
+      {
+       "at": "2026-12-14T13:00:00Z",
+       "zone": "Mon 14 Dec 2026, 08:00 EST"
+      }
+     ],
+     "last": {
+      "fire_at": "2026-11-09T13:00:00Z",
+      "fire_at_zone": "Mon 9 Nov 2026, 08:00 EST",
+      "outcome": "created",
+      "task_id": 3,
+      "run": "started",
+      "acts_for": "dana@demo.example.com",
+      "claimed_at": "2026-11-09T13:00:02Z"
+     },
+     "created_at": "2026-11-02T09:12:41Z",
+     "created_by": "dana@demo.example.com",
+     "updated_at": "2026-11-02T09:12:41Z",
+     "updated_by": "dana@demo.example.com"
+    }
+   ],
+   "you": "dana@demo.example.com"
+  }
+ },
+ {
+  "request": "GET /api/projects/1/schedules/sch_1a2b3c4d5e6f708192a3b4c5/history?limit=20",
+  "body": {
+   "deleted": false,
+   "firings": [
+    {
+     "fire_at": "2026-11-09T13:00:00Z",
+     "fire_at_zone": "Mon 9 Nov 2026, 08:00 EST",
+     "outcome": "created",
+     "task_id": 3,
+     "run": "started",
+     "acts_for": "dana@demo.example.com",
+     "claimed_at": "2026-11-09T13:00:02Z"
+    }
+   ],
+   "id": "sch_1a2b3c4d5e6f708192a3b4c5",
+   "name": "Weekly link check",
+   "tz": "America/New_York"
+  }
+ }
+]

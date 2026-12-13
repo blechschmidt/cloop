@@ -445,6 +445,9 @@ func (s *Server) startClusterBus() {
 	// A firing on the leader created a task (Task 20545): this member's
 	// dashboards that may read the project hear of it.
 	n.Subscribe(busTopicScheduleInstance, s.onBusScheduleInstance)
+	// A schedule changed or fired on another member (Task 20546): this
+	// member's dashboards of the project that may read it hear of it.
+	n.Subscribe(busTopicSchedulesUpdate, s.onBusSchedulesUpdate)
 	// Another process took a hub CA rotation step (Task 20438): re-read the
 	// CAs now rather than at the next minute's tick, and report on them soon
 	// (Task 20446).

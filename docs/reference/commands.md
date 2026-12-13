@@ -11,7 +11,7 @@ configuration keys, see [Configuration](configuration.md).
 | Group | What is in it |
 |-------|---------------|
 | **Core workflow** | `init`, `run`, `status`, `log`, `goal`, `queue`, `watch`, `reset`, `clean` |
-| **Plan and tasks** | `task`, `plan`, `requirements`, `milestone`, `sprint`, `suggest`, `scope`, and the other commands that shape the plan |
+| **Plan and tasks** | `task`, `plan`, `requirements`, `schedule`, `milestone`, `sprint`, `suggest`, `scope`, and the other commands that shape the plan |
 | **Hub, executors and serving** | `ui`, `serve`, `hub`, `executor`, `egress`, `agent`, `daemon`, `workspace`, `session`, and `login`, `remote` and `knowledge` for working with a hub from a terminal |
 | **Secrets, access and spend** | `secret`, `env`, `config`, `budget`, `cost`, `audit`, `audit-log`, `events`, `project` |
 | **Insight and reporting** | `report`, `retro`, `standup`, `insights`, `metrics`, `search`, `trace`, and other read-only views |
@@ -361,6 +361,64 @@ cloop task attachments remove <id> <attachment>  # delete (audited)
 `<attachment>` is an attachment's id, an id prefix of at least six characters,
 or its name. Limits: 32 MiB per file, 100 files and 128 MiB per task, 1 GiB per
 project.
+
+### `cloop schedule`
+
+A schedule adds a task to a project at set times: a security scan every
+Monday, a dependency update every Tuesday. The hub that serves the project
+fires it and starts a run for the task when none is going, acting for the
+schedule's owner.
+
+```bash
+cloop schedule add --preset security-scan --tz Europe/Berlin
+cloop schedule add "Nightly tests" --cron "0 2 * * *" --tz UTC \
+    --title "Run the full test suite" --desc "File each failure as a task."
+cloop schedule list                       # each one's next and last firing
+cloop schedule show "Nightly tests"       # the next five firings and the task it creates
+cloop schedule edit "Nightly tests" --cron "30 1 * * 1-5"
+cloop schedule pause "Nightly tests"
+cloop schedule resume "Nightly tests"
+cloop schedule run "Nightly tests"        # fire it now: its next firing stays where it is
+cloop schedule history "Nightly tests"    # what each firing created, or why it was skipped
+cloop schedule rm "Nightly tests"         # the tasks it created stay
+```
+
+A schedule is named by its name or its id. Without `--project` or `--hub` the
+commands work on the project in the current directory and the control plane of
+the hub that serves it (the project's own directory, or `--hub-dir`). With
+`--project` they work on a project on a hub, as the identity `cloop login`
+signed in as, and the hub decides as it would for the dashboard's Schedules
+section: a viewer may list and look, a maintainer may change, and adding,
+deleting or taking over one asks for a recent sign-in.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--project` | | A project on a hub: its name, index or path |
+| `--hub` | the default hub | The hub's URL; implies a project on a hub |
+| `--hub-dir` | the project's own | For the project in this directory: the hub's directory |
+| `--json` | `false` | Print JSON, the hub API's shapes, on every subcommand |
+| `--preset` | | `add`: start from `security-scan`, `patch-management` or `update-deployment` |
+| `--cron`, `--tz` | `--tz`: this machine's zone | `add`, `edit`: when it fires; the cron is read in the zone |
+| `--title`, `--desc`, `--priority`, `--tag`, `--max-minutes` | | `add`, `edit`: the task each firing creates |
+| `--requirement` | | `add`, `edit`: a requirement the task implements, `R-3` or `3` (repeatable) |
+| `--review` | `none` | `add`, `edit`: `before` puts a human review gate ahead of each firing's task; `only` makes each firing a gate |
+| `--overlap` | `skip` | `add`, `edit`: while an earlier task is unfinished, `skip` or `queue_one` |
+| `--missed` | `run_once` | `add`, `edit`: a firing missed while the hub was down, `run_once` or `skip` |
+| `--disabled` | `false` | `add`: add it paused |
+| `--name` | | `edit`: rename it |
+| `--take-over` | `false` | `edit`, `resume`: make someone else's schedule yours, so its runs act for you |
+| `--limit` | 50 | `history`: how many firings, newest first |
+
+Every definition is checked on this machine first, with the hub's own parser:
+an expression that can never fire, a zone that is not an IANA zone, or one that
+fires more often than every five minutes is refused before anything is sent.
+
+A schedule acts for its owner, so an edit or a resume of someone else's needs
+`--take-over`. Pausing and deleting act for nobody. `run` acts for you on a hub,
+and for the schedule's owner on the project in this directory, where the hub
+that serves it decides the run at its next pass. The update deployment preset
+is added paused, with a review gate ahead of its task, so nothing deploys until
+someone resumes it and approves the gate.
 
 ### `cloop requirements`
 

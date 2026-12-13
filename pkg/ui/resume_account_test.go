@@ -16,6 +16,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,9 @@ type resumeHub struct {
 	dir       string
 	clients   map[string]*http.Client
 	claudeLog string
+	// idp and ts sign a person in again (Task 20546's stale sign-in).
+	idp *uiFakeIdP
+	ts  *httptest.Server
 }
 
 func newResumeHub(t *testing.T) *resumeHub {
@@ -133,7 +137,7 @@ func newResumeHubWith(t *testing.T, durable bool) *resumeHub {
 		login(t, c, ts)
 		return c
 	}
-	h := &resumeHub{srv: srv, base: ts.URL, dir: srv.WorkDir, claudeLog: claudeLog, clients: map[string]*http.Client{
+	h := &resumeHub{srv: srv, base: ts.URL, dir: srv.WorkDir, claudeLog: claudeLog, idp: idp, ts: ts, clients: map[string]*http.Client{
 		"alice": loginAs("sub-alice", resumeAlice, "engineers"),
 		"bob":   loginAs("sub-bob", resumeBob, "engineers"),
 		"root":  loginAs("sub-root", resumeRoot, "owners"),

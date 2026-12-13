@@ -150,8 +150,8 @@ itself reads only these:
 The loop fills in the rest as it goes: `result`, `started_at`, `completed_at`,
 `actual_minutes`, `artifact_path`, `fail_count`, `heal_attempts`,
 `failure_diagnosis`, and `annotations`, a timestamped log of every decision
-cloop made about the task. There are also optional fields for approval,
-recurring tasks, per-task time limits, story points and links.
+cloop made about the task. There are also optional fields for approval, the
+schedule that created the task, per-task time limits, story points and links.
 
 A task has one of **six** statuses: `pending`, `in_progress`, `done`,
 `skipped`, `failed`, and `timed_out` for a task that ran past its time limit.
@@ -185,7 +185,8 @@ instead of being marked `failed`. Resuming starts it again, and the tasks that
 depend on it are not skipped.
 
 Next the loop **reads the plan from disk again**, adding tasks that were added
-elsewhere and resetting recurring tasks whose cron schedule is due. Then it
+elsewhere, among them the ones a schedule created when it fired
+([`cloop schedule`](../reference/commands.md#cloop-schedule)). Then it
 applies **deadlines**: overdue tasks are raised to P1, and with
 `--auto-promote`, tasks that are close to their deadline are raised too.
 

@@ -3359,6 +3359,17 @@ var registry = []Entry{
 			"notifier's webhooks (`schedule.disabled`), and stays disabled until a maintainer takes it over or " +
 			"deletes it.",
 	},
+	{
+		Action:    ActionScheduleRun,
+		Home:      HomeControlPlane,
+		Entity:    "schedule",
+		Trigger:   "A person fires a schedule out of turn (Run now): its task is created now, and its next scheduled firing stays where it was.",
+		Payload:   []string{"id", "project", "name", "owner", "requested_by", "fire_at"},
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "The firing's run acts for `requested_by`, the person who asked, not for the schedule's `owner`. " +
+			"Its task is recorded by the `schedule.fired` row that follows, by whichever hub process creates it.",
+	},
 
 	// ── team ───────────────────────────────────────────────────────────────
 	// Named groups of people a project can be shared with (Task 20478). The
@@ -4015,7 +4026,8 @@ var (
 	// schedulePayload is what the schedule.create, update and delete rows
 	// carry (Task 20544).
 	schedulePayload = []string{"id", "project", "owner", "name", "cron", "tz", "enabled", "overlap", "missed", "title",
-		"priority", "tags", "requirements", "human_gate", "max_minutes", "next_run_at", "changed", "legacy_task_id", "note"}
+		"priority", "tags", "requirements", "human_gate", "gate_before", "max_minutes", "next_run_at", "changed",
+		"legacy_task_id", "note"}
 
 	// projectReaderPayload is what every project.reader row carries.
 	projectReaderPayload = []string{"id", "project", "project_path", "reader", "reader_path", "reason", "via"}

@@ -61,6 +61,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/projectreaders"
 	"github.com/blechschmidt/cloop/pkg/quota"
 	"github.com/blechschmidt/cloop/pkg/requirements"
+	"github.com/blechschmidt/cloop/pkg/schedule"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 	"github.com/blechschmidt/cloop/pkg/state"
 	"github.com/blechschmidt/cloop/pkg/statedb"
@@ -136,6 +137,11 @@ type layoutFixture struct {
 	EgressSecret string `json:"egressSecret"`
 	EgressSpare  string `json:"egressSpare"`
 	EgressHost   string `json:"egressHost"`
+	// ScheduleName is the schedule the Tasks tab's Schedules section lists
+	// with a refused firing and its dialog edits, and ScheduleZone the zone it
+	// reads its expression in (Task 20546).
+	ScheduleName string `json:"scheduleName"`
+	ScheduleZone string `json:"scheduleZone"`
 }
 
 // The fixture's long content. Unbroken on purpose: CSS offers a line break at
@@ -430,6 +436,7 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 	seedLayoutBilling(t, srv, ts, primary, s)
 	seedLayoutEgress(t, srv, ts, primary, s)
 	egressBearer, _, egressSpare := layoutEgressNames(s)
+	scheduleName := seedLayoutSchedules(t, primary, s)
 
 	return ts, srv, layoutFixture{
 		Project: s.Project, HiddenProject: s.HiddenProject, Goal: goal, Instructions: instructions,
@@ -443,11 +450,79 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 		PoolName: layoutPool, ReaderProject: s.OtherProject, CustomerName: orString(s.CustomerName, layoutCustomerName),
 		NodeName:     orString(s.NodeName, layoutNodeName),
 		EgressSecret: egressBearer, EgressSpare: egressSpare, EgressHost: layoutEgressHost,
+		ScheduleName: scheduleName, ScheduleZone: layoutScheduleZone,
 		Assistant: []map[string]string{
 			{"role": "user", "content": layoutLong("what blocks", s.TaskTitle+"?")},
 			{"role": "assistant", "content": layoutLong("Nothing — it finished; the test is at", s.URL)},
 		},
 	}
+}
+
+// layoutScheduleZone is the zone of the fixture's schedule: the longest IANA
+// name there is.
+const layoutScheduleZone = "America/Argentina/ComodRivadavia"
+
+// seedLayoutSchedules gives the selected project two schedules (Task 20546)
+// with the fixture's long content: one whose last firing a gate refused, with
+// a reason naming the fixture's strings, that a review gate holds the task of;
+// and one cloop turned off, with its note. The pending task carries the first
+// one's badge. It returns the first one's name.
+func seedLayoutSchedules(t *testing.T, primary string, s sweepStrings) string {
+	t.Helper()
+	clip := func(v string, n int) string {
+		if len(v) > n {
+			v = v[:n]
+		}
+		return strings.TrimSpace(v)
+	}
+	name := clip(s.Tag+"_weekly_reconcile_backpressure_scan_for_"+s.Device, schedule.MaxNameBytes)
+	cp, err := statedb.Open(state.DBPath(primary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.Close()
+	cp = cp.AsControlPlane()
+	pdb, err := statedb.Open(state.DBPath(primary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pdb.Close()
+	pdb = pdb.AsProject()
+	week := time.Now().Add(-8 * 24 * time.Hour)
+	newSchedule := func(n, cron string, tmpl schedule.Template) statedb.Schedule {
+		sc, err := cp.CreateSchedule(primary, schedule.LocalOwner, schedule.Spec{Name: n, Cron: cron, TZ: layoutScheduleZone,
+			Enabled: true, Overlap: schedule.OverlapQueueOne, Missed: schedule.MissedRunOnce, Template: tmpl},
+			statedb.ScheduleChange{Actor: "layout-sweep", Now: week})
+		if err != nil {
+			t.Fatalf("schedule %q: %v", n, err)
+		}
+		return sc
+	}
+	held := newSchedule(name, "15 9 * * 1-5", schedule.Template{Title: s.TaskTitle, Priority: 3,
+		Tags:        []string{clip(s.Tag, schedule.MaxTagBytes)},
+		Description: layoutLong("Scan", s.RepoPath, "for vulnerable dependencies; see", s.URL),
+		HumanGate:   true, GateBefore: true, MaxMinutes: 90})
+	if _, err := cp.ClaimFiring(primary, held.ID, held.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+		Now: held.NextRunAt.Add(time.Minute), DecideRun: true, ClaimedBy: "layout-sweep",
+		Refusal: layoutLong("the executor", s.Device, "refused the run of", s.TaskTitle, "— see", s.URL)}); err != nil {
+		t.Fatalf("refuse %q's firing: %v", name, err)
+	}
+	off := newSchedule(clip("Patch_"+s.Project, schedule.MaxNameBytes), "0 4 * * 2", schedule.Template{Title: s.RiskTaskTitle})
+	if _, err := cp.ClaimFiring(primary, off.ID, off.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+		Now: off.NextRunAt.Add(time.Minute), ClaimedBy: "layout-sweep",
+		OwnerLost: layoutLong("its owner,", s.Email, "may no longer be acted for on", s.Project)}); err != nil {
+		t.Fatalf("turn %q off: %v", off.Name, err)
+	}
+	task, err := pdb.LoadTask(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fire := held.NextRunAt
+	task.ScheduleID, task.FireAt = held.ID, &fire
+	if err := pdb.UpsertTask(task); err != nil {
+		t.Fatal(err)
+	}
+	return name
 }
 
 // seedLayoutReaders lists other on the selected project's readers list and

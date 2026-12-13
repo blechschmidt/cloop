@@ -138,6 +138,10 @@ var deferredScripts = []struct{ token, path string }{
 	{"members.js", "assets/js/deferred/members.js"},
 	// The Readers section beside it (Task 20503).
 	{"readers.js", "assets/js/deferred/readers.js"},
+	// The Schedules section on a project's Tasks tab and its dialog (Task
+	// 20546), fetched when the section is opened or a task's schedule badge
+	// is pressed.
+	{"schedules.js", "assets/js/deferred/schedules.js"},
 	// The Egress proxy section after it (Task 20542): the project's
 	// proxy-only credential bindings, live sessions and what was presented.
 	{"egress.js", "assets/js/deferred/egress.js"},

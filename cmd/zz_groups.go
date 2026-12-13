@@ -126,6 +126,7 @@ var rootCommandGroups = map[string]string{
 	"alert":      groupPlan,
 	// What the project must keep doing, and whether it still does (Task 20458).
 	"requirements": groupPlan,
+	"schedule":     groupPlan,
 
 	// Hub, executors and serving — the long-running processes and the
 	// isolated backends they dispatch work to.

@@ -56,6 +56,7 @@
 <meta name="cloop-hubhealth-src" content="{{asset:hubhealth.js}}">
 <!-- A pending task's Split dialog, fetched by splitTask (Task 20441). -->
 <meta name="cloop-split-src" content="{{asset:split.js}}">
+<meta name="cloop-schedules-src" content="{{asset:schedules.js}}">
 <meta name="cloop-ledger-src" content="{{asset:ledger.js}}">
 <meta name="cloop-taskreqs-src" content="{{asset:taskreqs.js}}">
 <meta name="cloop-reauth-src" content="{{asset:reauth.js}}">
@@ -662,6 +663,15 @@
           <div id="suggestSummary" class="suggest-summary" style="display:none"></div>
           <div id="suggestList" class="suggest-list"></div>
         </div>
+      </div>
+
+      <!-- Schedules (Task 20546): deferred/schedules.js draws it when it is first opened. -->
+      <div class="section" id="schedSection">
+        <div class="section-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          Schedules <span id="schedCount" style="color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0"></span>
+          <button id="schedToggleBtn" class="btn" style="margin-left:auto;padding:3px 10px;font-size:11px" data-action="toggleSchedules" aria-expanded="false" aria-controls="schedBody">Show schedules</button>
+        </div>
+        <div id="schedBody" hidden></div>
       </div>
 
       <div class="section">

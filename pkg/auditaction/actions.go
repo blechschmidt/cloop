@@ -942,6 +942,9 @@ const (
 	// its owner may no longer be acted for, or its stored definition stopped
 	// compiling (Task 20545).
 	ActionScheduleDisabled Action = "schedule.disabled"
+	// ActionScheduleRun records a person firing a schedule out of turn: "Run
+	// now" (Task 20546).
+	ActionScheduleRun Action = "schedule.run"
 
 	// ── team ───────────────────────────────────────────────────────────────
 

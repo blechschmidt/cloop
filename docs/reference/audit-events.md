@@ -50,7 +50,7 @@ the other.
 
 ## Who may read these
 
-Reading all 324 of the actions below requires the `audit.read` permission, held by `admin`.
+Reading all 325 of the actions below requires the `audit.read` permission, held by `admin`.
 
 The trail is one table behind one pair of admin-only endpoints, so the
 permission does not vary by action today. It is recorded per action anyway,
@@ -76,7 +76,7 @@ whichever one happened to be opened.
 
 | Home | Meaning | Actions |
 | --- | --- | --- |
-| `control-plane` | the hub's own state.db | 290 |
+| `control-plane` | the hub's own state.db | 291 |
 | `project` | the project's .cloop/state.db | 30 |
 | `either` | whichever chain the decision was scoped to | 4 |
 
@@ -88,10 +88,10 @@ Everything else is recorded in the hub's own state.db.
 
 ## Actions by family
 
-324 actions in 59 families. Every action is listed: this section is the whole
+325 actions in 59 families. Every action is listed: this section is the whole
 vocabulary of the `event_type` column.
 
-[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`egress_credential.*`](#egress_credential) (6) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (7) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (18) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`schedule.*`](#schedule) (6) · [`team.*`](#team) (5) · [`customer.*`](#customer) (21) · [`billing.*`](#billing) (12) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
+[`task.*`](#task) (10) · [`run.*`](#run) (8) · [`feature.*`](#feature) (3) · [`requirement.*`](#requirement) (9) · [`knowledge.source.*`](#knowledgesource) (7) · [`knowledge.*`](#knowledge) (5) · [`step.*`](#step) (1) · [`state.*`](#state) (1) · [`config.*`](#config) (1) · [`executor.*`](#executor) (20) · [`forwarder.*`](#forwarder) (12) · [`executor_pool.*`](#executor_pool) (13) · [`workspace.*`](#workspace) (2) · [`sandbox.*`](#sandbox) (1) · [`sandbox.attach.*`](#sandboxattach) (3) · [`secret.*`](#secret) (17) · [`secret.lease.*`](#secretlease) (1) · [`lease.*`](#lease) (4) · [`github_app.*`](#github_app) (1) · [`egress.*`](#egress) (8) · [`egress_credential.*`](#egress_credential) (6) · [`gitproxy.*`](#gitproxy) (9) · [`kubeguard.*`](#kubeguard) (6) · [`ci.*`](#ci) (1) · [`ci.session.*`](#cisession) (5) · [`ci.exchange.*`](#ciexchange) (2) · [`ci.relay.*`](#cirelay) (2) · [`ci.rule.*`](#cirule) (3) · [`ci.config.*`](#ciconfig) (1) · [`model_relay.session.*`](#model_relaysession) (4) · [`model_relay.*`](#model_relay) (5) · [`authz.*`](#authz) (2) · [`api_token.*`](#api_token) (6) · [`static_token.*`](#static_token) (1) · [`session.*`](#session) (10) · [`device.*`](#device) (3) · [`request.*`](#request) (2) · [`role_binding.*`](#role_binding) (3) · [`quota.*`](#quota) (7) · [`resource_ceiling.*`](#resource_ceiling) (2) · [`sealing_key.*`](#sealing_key) (5) · [`hub_ca.*`](#hub_ca) (8) · [`oidc.*`](#oidc) (2) · [`telemetry.*`](#telemetry) (1) · [`notifications.*`](#notifications) (1) · [`disk.*`](#disk) (1) · [`stt.credential.*`](#sttcredential) (2) · [`user.*`](#user) (18) · [`scim.*`](#scim) (16) · [`project.*`](#project) (3) · [`project.move.*`](#projectmove) (6) · [`project.member.*`](#projectmember) (4) · [`project.reader.*`](#projectreader) (2) · [`schedule.*`](#schedule) (7) · [`team.*`](#team) (5) · [`customer.*`](#customer) (21) · [`billing.*`](#billing) (12) · [`audit.*`](#audit) (2) · [`audit.forward.*`](#auditforward) (2)
 
 ### task.*
 
@@ -1209,21 +1209,24 @@ Payload keys, on every action above: `id`, `project`, `project_path`, `reader`, 
 | `schedule.delete` | `schedule` | control-plane | beta | A schedule is deleted. Its row is kept, marked deleted, so the tasks it created still name it. |
 | `schedule.disabled` | `schedule` | control-plane | beta | cloop disables a schedule by itself: its owner was offboarded or denied, or is no longer a maintainer of the project, or its stored definition stopped compiling. |
 | `schedule.fired` | `schedule` | control-plane | beta | A schedule's firing created its task in the project, and the hub recorded it. |
+| `schedule.run` | `schedule` | control-plane | beta | A person fires a schedule out of turn (Run now): its task is created now, and its next scheduled firing stays where it was. |
 | `schedule.skipped` | `schedule` | control-plane | beta | A schedule's firing created no task: its overlap or missed-run policy skipped it, a gate every run passes refused the run it would have started, or its owner may no longer be acted for. |
 | `schedule.update` | `schedule` | control-plane | beta | A schedule's definition changes, or a person enables or disables it. |
 
 Payload keys:
 
-- `schedule.create` — `id`, `project`, `owner`, `name`, `cron`, `tz`, `enabled`, `overlap`, `missed`, `title`, `priority`, `tags`, `requirements`, `human_gate`, `max_minutes`, `next_run_at`, `changed`, `legacy_task_id`, `note`
-- `schedule.delete` — `id`, `project`, `owner`, `name`, `cron`, `tz`, `enabled`, `overlap`, `missed`, `title`, `priority`, `tags`, `requirements`, `human_gate`, `max_minutes`, `next_run_at`, `changed`, `legacy_task_id`, `note`
+- `schedule.create` — `id`, `project`, `owner`, `name`, `cron`, `tz`, `enabled`, `overlap`, `missed`, `title`, `priority`, `tags`, `requirements`, `human_gate`, `gate_before`, `max_minutes`, `next_run_at`, `changed`, `legacy_task_id`, `note`
+- `schedule.delete` — `id`, `project`, `owner`, `name`, `cron`, `tz`, `enabled`, `overlap`, `missed`, `title`, `priority`, `tags`, `requirements`, `human_gate`, `gate_before`, `max_minutes`, `next_run_at`, `changed`, `legacy_task_id`, `note`
 - `schedule.disabled` — `id`, `project`, `name`, `owner`, `cause`, `reason`, `note`
 - `schedule.fired` — `id`, `project`, `name`, `owner`, `fire_at`, `task_id`
+- `schedule.run` — `id`, `project`, `name`, `owner`, `requested_by`, `fire_at`
 - `schedule.skipped` — `id`, `project`, `name`, `owner`, `fire_at`, `outcome`, `reason`, `late`, `coalesced`, `next_run_at`
-- `schedule.update` — `id`, `project`, `owner`, `name`, `cron`, `tz`, `enabled`, `overlap`, `missed`, `title`, `priority`, `tags`, `requirements`, `human_gate`, `max_minutes`, `next_run_at`, `changed`, `legacy_task_id`, `note`
+- `schedule.update` — `id`, `project`, `owner`, `name`, `cron`, `tz`, `enabled`, `overlap`, `missed`, `title`, `priority`, `tags`, `requirements`, `human_gate`, `gate_before`, `max_minutes`, `next_run_at`, `changed`, `legacy_task_id`, `note`
 
 - `schedule.create` — `legacy_task_id` names the recurring task a migrated schedule came from; `note` is present when cloop left it disabled because its expression no longer passes.
 - `schedule.disabled` — `cause` is `owner` or `cannot_fire`. A schedule disabled for its owner is also sent to the approvals notifier's webhooks (`schedule.disabled`), and stays disabled until a maintainer takes it over or deletes it.
 - `schedule.fired` — One row per firing that created a task, by whichever hub process recorded it — the one that claimed the firing, or one that finished a claim whose process stopped. The run the hub then starts for the task, acting for the schedule's owner, is recorded as every run is; what the firing did about a run is on the schedule's ledger (schedule_firings.run).
+- `schedule.run` — The firing's run acts for `requested_by`, the person who asked, not for the schedule's `owner`. Its task is recorded by the `schedule.fired` row that follows, by whichever hub process creates it.
 - `schedule.skipped` — `outcome` is `skipped_overlap`, `skipped_missed`, `skipped_refused` (a budget, a quota, the owner's Claude or Copilot credential, a held customer, the disk floor, an executor's access list — `reason` says which) or `skipped_owner` (the schedule is disabled too: see `schedule.disabled`). A catch-up after downtime is one firing, `coalesced` counting the firings it stands for.
 - `schedule.update` — `changed` names the fields that differ. A schedule cloop disables by itself is `schedule.disabled`.
 

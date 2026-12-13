@@ -63,6 +63,10 @@ var demoNeedsNoFixture = map[string]string{
 		"can see; the recording's App is made up and has no installation to ask",
 	"/api/projects/{idx}/move/{id}": "one move's progress and result; the recording moves no project between " +
 		"executors (its preflight is recorded)",
+	"/api/projects/{idx}/schedules/preview": "what the hub's cron parser makes of an expression a person is typing " +
+		"in the schedule dialog; the demo has no hub to parse it, and the dialog says there is no preview",
+	"/api/projects/{idx}/schedules/{id}": "one schedule, which `cloop schedule` reads; the dashboard reads the list, " +
+		"whose fixtures carry every schedule",
 	"/api/customers/{id}":             noCustomerAccounts,
 	"/api/customers/{id}/members":     noCustomerAccounts,
 	"/api/customers/{id}/teams":       noCustomerAccounts,

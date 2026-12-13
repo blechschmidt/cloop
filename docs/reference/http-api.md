@@ -120,7 +120,7 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-452 endpoints, by the permission each one requires:
+462 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
@@ -129,10 +129,10 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `config.write` | 19 |
 | `executor.manage` | 51 |
 | `executor.read` | 6 |
-| `project.read` | 70 |
+| `project.read` | 74 |
 | `project.readers` | 2 |
 | `project.share` | 3 |
-| `project.write` | 17 |
+| `project.write` | 23 |
 | `run.start` | 7 |
 | `run.stop` | 3 |
 | `sandbox.attach` | 2 |
@@ -431,6 +431,16 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | DELETE | `/api/projects/{idx}/repositories` | `secret.revoke` | project-index |
 | GET | `/api/projects/{idx}/repositories/available` | `secret.grant` | project-index |
 | POST | `/api/projects/{idx}/run` | `run.start` | project-index |
+| GET | `/api/projects/{idx}/schedules` | `project.read` | project-index |
+| POST | `/api/projects/{idx}/schedules` | `project.write` | project-index |
+| GET | `/api/projects/{idx}/schedules/preview` | `project.read` | project-index |
+| GET | `/api/projects/{idx}/schedules/{id}` | `project.read` | project-index |
+| PUT | `/api/projects/{idx}/schedules/{id}` | `project.write` | project-index |
+| DELETE | `/api/projects/{idx}/schedules/{id}` | `project.write` | project-index |
+| POST | `/api/projects/{idx}/schedules/{id}/disable` | `project.write` | project-index |
+| POST | `/api/projects/{idx}/schedules/{id}/enable` | `project.write` | project-index |
+| GET | `/api/projects/{idx}/schedules/{id}/history` | `project.read` | project-index |
+| POST | `/api/projects/{idx}/schedules/{id}/run` | `project.write` | project-index |
 | POST | `/api/projects/{idx}/stop` | `run.stop` | project-index |
 | GET | `/api/provider-calls` | `project.read` | project |
 | GET | `/api/provider-calls/{id}` | `project.read` | project |

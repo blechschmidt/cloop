@@ -107,6 +107,9 @@ func (s *Server) scheduleDispatcher() *scheduler.Dispatcher {
 		OpenProject:      openScheduleProject,
 		Host:             scheduleHost{s: s},
 		Alive:            s.scheduleMemberAlive,
+		// Every firing settled moves its schedule's next and last firing:
+		// the project's dashboards hear of it (Task 20546).
+		Settled: s.scheduleSettled,
 		Logf: func(format string, args ...any) {
 			s.log().Warn(logger.EventStep, 0, fmt.Sprintf(format, args...),
 				map[string]interface{}{"component": "schedules"})
@@ -619,7 +622,21 @@ func (s *Server) projectRunActive(workDir string) bool {
 // while a review gate stops the plan first or a run is in progress, else one
 // started acting for f's owner — here, in an executor pool's queue, or by the
 // member holding the project's device when handOff allows asking it.
+//
+// For a firing a person asked for out of turn (Task 20546) f's owner is that
+// person, and a reason the run was refused names them as such rather than as
+// the schedule's owner, whom the run does not act for.
 func (s *Server) dispatchScheduledRun(f statedb.Firing, handOff bool) scheduler.Decision {
+	dec := s.decideScheduledRun(f, handOff)
+	if f.RequestedBy != "" && dec.Reason != "" {
+		dec.Reason = strings.NewReplacer("the schedule's owner", "the person who fired it now",
+			"its owner, ", "the person who fired it now, ").Replace(dec.Reason)
+	}
+	return dec
+}
+
+// decideScheduledRun is dispatchScheduledRun's decision.
+func (s *Server) decideScheduledRun(f statedb.Firing, handOff bool) scheduler.Decision {
 	workDir := f.Project
 	if !s.isRegisteredProject(workDir) {
 		return scheduler.Decision{Run: schedule.RunRefused, Reason: "the project is no longer registered on this hub"}
@@ -853,7 +870,12 @@ func (s *Server) handleClusterScheduleRun(w http.ResponseWriter, r *http.Request
 		jsonErr(w, "no firing of that schedule at that time created a task", http.StatusConflict)
 		return
 	}
-	f.Owner = sc.Owner
+	// Whom the run acts for is the firing's: the schedule's owner, or for a
+	// firing a person asked for out of turn, that person (Task 20546).
+	// ScheduleFirings set it so; the schedule's owner is never put in its place.
+	if f.Owner == "" {
+		f.Owner = sc.Owner
+	}
 	pdb, err := openScheduleProject(call.Project)
 	if err != nil {
 		jsonErr(w, err.Error(), http.StatusServiceUnavailable)

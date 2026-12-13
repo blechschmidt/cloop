@@ -483,6 +483,15 @@ import (
 // asked that first paint not grow, so it paid by moving the Kanban board's own
 // rules, which only that tab's markup uses, out of app.css into
 // deferred/kanban.js: 112,956 B after. The ceiling stays: 1,844 B of slack.
+//
+// Task 20546 put a project's schedules on its Tasks tab. First paint carries
+// the section's heading and its Show button, the <meta> naming its script, the
+// badge a scheduled task's row wears, the schedules_update case of the realtime
+// handler and the two lines that keep the section on the open project: 242 B on
+// a set that measured 113,253 B. The section, its dialog and their styles are
+// deferred/schedules.js, fetched when the section is first opened or a badge
+// pressed — never by opening the Tasks tab. 113,495 B after. The ceiling stays:
+// 1,305 B of slack.
 const eagerWireBudgetBytes = 114_800
 
 // eagerAsset is one member of the first-paint set.

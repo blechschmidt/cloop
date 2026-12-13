@@ -160,13 +160,31 @@ type Firing struct {
 	// run, and when (ClaimFiringRun).
 	DecidedBy string    `json:"decided_by,omitempty"`
 	DecidedAt time.Time `json:"decided_at,omitzero"`
-	// Owner is the schedule's owner, whom a run the firing starts acts for:
-	// on a claim's result, and on PendingFirings' and UndecidedRuns'.
+	// Owner is whom a run the firing starts acts for: the schedule's owner,
+	// or for a firing a person asked for out of turn, that person
+	// (RequestedBy). On a claim's result, and on PendingFirings',
+	// UndecidedRuns' and ScheduleFirings'.
 	Owner string `json:"owner,omitempty"`
+	// RequestedBy is who asked for the firing out of turn — "Run now"
+	// (FireNow, Task 20546) — and "" for a firing at its scheduled time.
+	RequestedBy string `json:"requested_by,omitempty"`
+	// Overlap is the schedule's overlap policy, on FireNow's and
+	// PendingFirings' results: what creating the task of a firing out of turn
+	// checks again, in the transaction that would create it.
+	Overlap schedule.Overlap `json:"-"`
 	// Recorded reports, on FinishFiring's and RecoverInstances' results, that
 	// this call recorded the task: false when another process finishing the
 	// same claim recorded it first, and announces it.
 	Recorded bool `json:"-"`
+}
+
+// actsFor is whom a run of firing f of schedule s acts for: the person who
+// asked for f out of turn, else the schedule's owner.
+func (f Firing) actsFor(s Schedule) string {
+	if f.RequestedBy != "" {
+		return f.RequestedBy
+	}
+	return s.Owner
 }
 
 // RunDeciding is a firing's run while a process decides it (ClaimFiringRun).
@@ -190,7 +208,67 @@ type ScheduleChange struct {
 	ProjectDB *DB
 	// Now is the time of the change; zero means the clock.
 	Now time.Time
+	// Owner, when set, is whom the change is made by, as a schedule's owner
+	// is named (Task 20546). A schedule acts for its owner, and an edit or an
+	// enabling is what makes it act: one owned by someone else is refused
+	// with ErrScheduleOwned, so nobody's authority runs a definition they did
+	// not write, unless TakeOver makes Owner its owner in the same write.
+	// Disabling and deleting act for nobody and ignore both.
+	Owner    string
+	TakeOver bool
 }
+
+// claimOwnership applies ch's owner to after, a change to before that would
+// make the schedule act: refused for a schedule someone else owns, unless the
+// change takes it over.
+func (c ScheduleChange) claimOwnership(before Schedule, after *Schedule) error {
+	if strings.TrimSpace(c.Owner) == "" {
+		return nil
+	}
+	owner, err := checkScheduleOwner(c.Owner)
+	if err != nil {
+		return err
+	}
+	if SameScheduleOwner(before.Owner, owner) {
+		return nil
+	}
+	if !c.TakeOver {
+		return &ScheduleOwnedError{ID: before.ID, Name: before.Name, Owner: before.Owner}
+	}
+	after.Owner = owner
+	return nil
+}
+
+// SameScheduleOwner reports whether two owner keys name one identity, as
+// secretbroker.NormalizeOwner reads them: an email in any case, a "sub:" key
+// exactly — two subjects that differ only in case are two people.
+func SameScheduleOwner(a, b string) bool {
+	return normalizeScheduleOwner(a) == normalizeScheduleOwner(b)
+}
+
+// normalizeScheduleOwner is secretbroker.NormalizeOwner, which statedb does
+// not import; a test keeps the two in step.
+func normalizeScheduleOwner(key string) string {
+	key = strings.TrimSpace(key)
+	if len(key) >= 4 && strings.EqualFold(key[:4], "sub:") {
+		return "sub:" + key[4:]
+	}
+	return strings.ToLower(key)
+}
+
+// ScheduleOwnedError refuses a change that would make a schedule act for its
+// owner when someone else asked for it. It is ErrScheduleOwned.
+type ScheduleOwnedError struct {
+	ID, Name, Owner string
+}
+
+func (e *ScheduleOwnedError) Error() string {
+	return fmt.Sprintf("schedule %q acts for %s, and a change that makes it fire is made by its owner: take it "+
+		"over to make it yours, and its runs act for you from then on", e.Name, e.Owner)
+}
+
+// Is makes the error ErrScheduleOwned.
+func (e *ScheduleOwnedError) Is(target error) bool { return target == ErrScheduleOwned }
 
 func (c ScheduleChange) now() time.Time {
 	if c.Now.IsZero() {
@@ -394,23 +472,23 @@ func checkTemplateRequirements(pdb *DB, t schedule.Template) error {
 const scheduleColumns = `id, project, owner, name, cron, tz, enabled, task_title, task_description,
 	task_priority, task_tags, task_requirements, task_human_gate, task_max_minutes, overlap_policy,
 	missed_policy, next_run_at, last_fired_at, last_instance_task_id, legacy_task_id, note,
-	created_at, created_by, updated_at, updated_by, deleted_at, deleted_by`
+	created_at, created_by, updated_at, updated_by, deleted_at, deleted_by, task_gate_before`
 
 func scanSchedule(r rowScanner) (Schedule, error) {
 	var (
 		s                                     Schedule
-		enabled, gate                         int
+		enabled, gate, gateBefore             int
 		tags, reqs, overlap, missed           string
 		next, last, created, updated, deleted string
 	)
 	err := r.Scan(&s.ID, &s.Project, &s.Owner, &s.Name, &s.Cron, &s.TZ, &enabled, &s.Template.Title,
 		&s.Template.Description, &s.Template.Priority, &tags, &reqs, &gate, &s.Template.MaxMinutes,
 		&overlap, &missed, &next, &last, &s.LastInstanceTaskID, &s.LegacyTaskID, &s.Note,
-		&created, &s.CreatedBy, &updated, &s.UpdatedBy, &deleted, &s.DeletedBy)
+		&created, &s.CreatedBy, &updated, &s.UpdatedBy, &deleted, &s.DeletedBy, &gateBefore)
 	if err != nil {
 		return Schedule{}, err
 	}
-	s.Enabled, s.Template.HumanGate = enabled == 1, gate == 1
+	s.Enabled, s.Template.HumanGate, s.Template.GateBefore = enabled == 1, gate == 1, gateBefore == 1
 	// Leniently: a damaged list reads as empty, and the template is
 	// compiled again before anything fires from it.
 	_ = json.Unmarshal([]byte(tags), &s.Template.Tags)
@@ -540,7 +618,8 @@ func (d *DB) ScheduleFirings(project, id string, limit int) ([]Firing, error) {
 	}
 	out, err := queryFirings(d.conn, `WHERE schedule_id = ? ORDER BY fire_at DESC LIMIT ?`, id, limit)
 	for i := range out {
-		out[i].Project, out[i].ScheduleName, out[i].TZ, out[i].Owner = s.Project, s.Name, s.TZ, s.Owner
+		out[i].Project, out[i].ScheduleName, out[i].TZ = s.Project, s.Name, s.TZ
+		out[i].Owner = out[i].actsFor(s)
 	}
 	return out, err
 }
@@ -549,7 +628,7 @@ func queryFirings(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, where string, args ...any) ([]Firing, error) {
 	rows, err := q.Query(`SELECT schedule_id, fire_at, outcome, task_id, template, late, coalesced, claimed_at, claimed_by,
-		reason, run, decided_by, decided_at FROM schedule_firings `+where, args...)
+		reason, run, decided_by, decided_at, requested_by FROM schedule_firings `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("statedb: read schedule firings: %w", classifyDriverErr(err))
 	}
@@ -562,7 +641,7 @@ func queryFirings(q interface {
 			late                               int
 		)
 		if err := rows.Scan(&f.ScheduleID, &fireAt, &f.Outcome, &f.TaskID, &tmpl, &late, &f.Coalesced, &claimedAt,
-			&f.ClaimedBy, &f.Reason, &f.Run, &f.DecidedBy, &decidedAt); err != nil {
+			&f.ClaimedBy, &f.Reason, &f.Run, &f.DecidedBy, &decidedAt, &f.RequestedBy); err != nil {
 			return nil, fmt.Errorf("statedb: read schedule firings: %w", classifyDriverErr(err))
 		}
 		f.FireAt, f.ClaimedAt, f.Late = parseScheduleTime(fireAt), parseScheduleTime(claimedAt), late == 1
@@ -650,12 +729,13 @@ func (d *DB) insertSchedule(s Schedule, actor string) (Schedule, error) {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO project_schedules (`+scheduleColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			s.ID, s.Project, s.Owner, s.Name, s.Cron, s.TZ, boolInt(s.Enabled), s.Template.Title,
 			s.Template.Description, s.Template.Priority, string(tags), string(reqs), boolInt(s.Template.HumanGate),
 			s.Template.MaxMinutes, string(s.Overlap), string(s.Missed), formatScheduleTime(s.NextRunAt),
 			formatScheduleTime(s.LastFiredAt), s.LastInstanceTaskID, s.LegacyTaskID, s.Note,
-			formatScheduleTime(s.CreatedAt), s.CreatedBy, formatScheduleTime(s.UpdatedAt), s.UpdatedBy, "", "")
+			formatScheduleTime(s.CreatedAt), s.CreatedBy, formatScheduleTime(s.UpdatedAt), s.UpdatedBy, "", "",
+			boolInt(s.Template.GateBefore))
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 				if strings.Contains(err.Error(), "legacy_task_id") {
@@ -733,6 +813,9 @@ func (d *DB) UpdateSchedule(project, id string, spec schedule.Spec, ch ScheduleC
 		after = before
 		after.Spec, after.Note = c.Spec, ""
 		after.UpdatedAt, after.UpdatedBy = now, actorOrSystem(ch.Actor)
+		if err := ch.claimOwnership(before, &after); err != nil {
+			return err
+		}
 		switch {
 		case !c.Spec.Enabled:
 			after.NextRunAt = time.Time{}
@@ -789,6 +872,9 @@ func (d *DB) SetScheduleEnabled(project, id string, enabled bool, ch ScheduleCha
 		after.UpdatedAt, after.UpdatedBy = now, actorOrSystem(ch.Actor)
 		after.NextRunAt = time.Time{}
 		if enabled {
+			if err := ch.claimOwnership(before, &after); err != nil {
+				return err
+			}
 			spec := before.Spec
 			spec.Enabled = true
 			c, err := spec.Compile(ch.Limits)
@@ -808,7 +894,7 @@ func (d *DB) SetScheduleEnabled(project, id string, enabled bool, ch ScheduleCha
 		return Schedule{}, err
 	}
 	if wrote {
-		auditSchedule(d, auditaction.ActionScheduleUpdate, after, ch.Actor, []string{"enabled"})
+		auditSchedule(d, auditaction.ActionScheduleUpdate, after, ch.Actor, changedScheduleFields(before, after))
 	}
 	return after, nil
 }
@@ -867,11 +953,11 @@ func writeScheduleTx(tx *sql.Tx, s Schedule) error {
 	res, err := tx.Exec(`UPDATE project_schedules SET name = ?, cron = ?, tz = ?, enabled = ?, task_title = ?,
 		task_description = ?, task_priority = ?, task_tags = ?, task_requirements = ?, task_human_gate = ?,
 		task_max_minutes = ?, overlap_policy = ?, missed_policy = ?, next_run_at = ?, note = ?, updated_at = ?,
-		updated_by = ? WHERE id = ? AND project = ? AND deleted_at = ''`,
+		updated_by = ?, owner = ?, task_gate_before = ? WHERE id = ? AND project = ? AND deleted_at = ''`,
 		s.Name, s.Cron, s.TZ, boolInt(s.Enabled), s.Template.Title, s.Template.Description, s.Template.Priority,
 		string(tags), string(reqs), boolInt(s.Template.HumanGate), s.Template.MaxMinutes, string(s.Overlap),
 		string(s.Missed), formatScheduleTime(s.NextRunAt), clipText(s.Note, maxScheduleNoteBytes),
-		formatScheduleTime(s.UpdatedAt), s.UpdatedBy, s.ID, s.Project)
+		formatScheduleTime(s.UpdatedAt), s.UpdatedBy, s.Owner, boolInt(s.Template.GateBefore), s.ID, s.Project)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return fmt.Errorf("schedule %q: %w", s.Name, ErrScheduleNameTaken)
@@ -902,9 +988,11 @@ func changedScheduleFields(a, b Schedule) []string {
 	add("tags", !slices.Equal(a.Template.Tags, b.Template.Tags))
 	add("requirements", !slices.Equal(a.Template.Requirements, b.Template.Requirements))
 	add("human_gate", a.Template.HumanGate != b.Template.HumanGate)
+	add("gate_before", a.Template.GateBefore != b.Template.GateBefore)
 	add("max_minutes", a.Template.MaxMinutes != b.Template.MaxMinutes)
 	add("overlap", a.Overlap != b.Overlap)
 	add("missed", a.Missed != b.Missed)
+	add("owner", a.Owner != b.Owner)
 	return out
 }
 
@@ -930,7 +1018,8 @@ func auditSchedule(d *DB, action auditaction.Action, s Schedule, actor string, c
 		"enabled": s.Enabled, "overlap": s.Overlap, "missed": s.Missed, "title": s.Template.Title,
 		"priority": s.Template.Priority, "tags": nonNil(s.Template.Tags),
 		"requirements": nonNilInts(s.Template.Requirements), "human_gate": s.Template.HumanGate,
-		"max_minutes": s.Template.MaxMinutes, "next_run_at": formatScheduleTime(s.NextRunAt),
+		"gate_before": s.Template.GateBefore, "max_minutes": s.Template.MaxMinutes,
+		"next_run_at": formatScheduleTime(s.NextRunAt),
 	}
 	if changed != nil {
 		payload["changed"] = changed
@@ -980,13 +1069,20 @@ func auditScheduleDisabled(d *DB, s Schedule, cause, reason string) {
 // database d is that have not finished: what its overlap policy decides by.
 // A human review gate is unfinished until it is approved.
 func (d *DB) ScheduleInstances(id string) (schedule.Instances, error) {
-	var inst schedule.Instances
 	if !ValidScheduleID(id) {
-		return inst, nil
+		return schedule.Instances{}, nil
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	rows, err := d.conn.Query(`SELECT status, kind, approved FROM plan_tasks WHERE schedule_id = ? AND schedule_id <> ''`, id)
+	return scheduleInstancesQ(d.conn, id)
+}
+
+// scheduleInstancesQ is ScheduleInstances on a connection or a transaction.
+func scheduleInstancesQ(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, id string) (schedule.Instances, error) {
+	var inst schedule.Instances
+	rows, err := q.Query(`SELECT status, kind, approved FROM plan_tasks WHERE schedule_id = ? AND schedule_id <> ''`, id)
 	if err != nil {
 		return inst, fmt.Errorf("statedb: read schedule %s's tasks: %w", id, classifyDriverErr(err))
 	}
@@ -1212,6 +1308,172 @@ func (d *DB) ClaimFiring(project, id string, slot time.Time, inst schedule.Insta
 	return f, nil
 }
 
+// RunNowOptions are a firing out of turn's (FireNow).
+type RunNowOptions struct {
+	// Now is when it is asked for; zero means the clock.
+	Now time.Time
+	// ClaimedBy names the process making the claim, as ClaimOptions does.
+	ClaimedBy string
+	// RequestedBy is who asks for it: the identity its run acts for, as a
+	// schedule's owner is named. Required.
+	RequestedBy string
+	// Actor is whom the audit rows name; empty is RequestedBy.
+	Actor string
+	// DecideRun marks a claim whose task is to have a run decided for it,
+	// as ClaimOptions.DecideRun does: RunDue until the claimant decides it,
+	// or a later pass of the dispatcher does, acting for RequestedBy.
+	DecideRun bool
+}
+
+// FireNow claims a firing of the project's schedule id now, out of turn —
+// "Run now" (Task 20546): a pending claim to create the task its template
+// makes, which FinishFiring finishes like any other. The schedule's next
+// firing stays where it was, and a disabled schedule may be fired so too.
+//
+// The schedule's overlap policy still holds: a firing it would skip — an
+// earlier task of the schedule unfinished, as inst counts them in the
+// project's database — is refused with ErrScheduleBusy, and nothing is
+// recorded. The missed-run policy has nothing to say about a firing made
+// now.
+//
+// A firing has a key of its own, its time to the microsecond: never a whole
+// minute, where a scheduled firing falls. A second request in the same
+// microsecond gets ErrFiringClaimed.
+func (d *DB) FireNow(project, id string, inst schedule.Instances, opts RunNowOptions) (Firing, error) {
+	if err := checkScheduleProject(project); err != nil {
+		return Firing{}, err
+	}
+	if err := checkScheduleID(id); err != nil {
+		return Firing{}, err
+	}
+	requestedBy, err := checkScheduleOwner(opts.RequestedBy)
+	if err != nil {
+		return Firing{}, err
+	}
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	now = now.UTC()
+	fireAt := now.Truncate(time.Microsecond)
+	if fireAt.Equal(fireAt.Truncate(time.Minute)) {
+		fireAt = fireAt.Add(time.Microsecond)
+	}
+	fireText := formatScheduleTime(fireAt)
+	claimedBy := clipText(strings.TrimSpace(opts.ClaimedBy), maxClaimedByBytes)
+	actor := clipActor(opts.Actor)
+	if actor == "" {
+		actor = requestedBy
+	}
+	var (
+		f Firing
+		s Schedule
+	)
+	d.mu.Lock()
+	tx, err := d.conn.Begin()
+	if err != nil {
+		d.mu.Unlock()
+		return Firing{}, fmt.Errorf("statedb: fire schedule %s now: %w", id, classifyDriverErr(err))
+	}
+	err = func() error {
+		var err error
+		if s, err = scheduleTx(tx, project, id, true); err != nil {
+			return err
+		}
+		c, err := s.compileForFiring()
+		if err != nil {
+			return fmt.Errorf("schedule %q cannot fire: %w", s.Name, err)
+		}
+		if overlapBusy(c.Spec.Overlap, inst) {
+			return fmt.Errorf("%w: %s", ErrScheduleBusy, overlapReason(c.Spec.Overlap, inst))
+		}
+		// A claim of the schedule whose task is not created yet is one more
+		// unfinished task the count above could not see: a request repeated
+		// after its first answer failed, or two at once.
+		var pending int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM schedule_firings WHERE schedule_id = ? AND outcome = ?`,
+			id, FiringPending).Scan(&pending); err != nil {
+			return fmt.Errorf("statedb: fire schedule %s now: %w", id, classifyDriverErr(err))
+		}
+		if pending > 0 {
+			return fmt.Errorf("%w: a firing of this schedule is still creating its task", ErrScheduleBusy)
+		}
+		t := c.Spec.Template
+		b, err := json.Marshal(t)
+		if err != nil {
+			return fmt.Errorf("statedb: fire schedule %s now: %w", id, err)
+		}
+		f = Firing{
+			ScheduleID: id, FireAt: fireAt, Outcome: FiringPending, ClaimedAt: now, ClaimedBy: claimedBy,
+			Project: project, ScheduleName: s.Name, TZ: s.TZ, Template: &t, NextRunAt: s.NextRunAt,
+			Owner: requestedBy, RequestedBy: requestedBy, Overlap: c.Spec.Overlap,
+		}
+		if opts.DecideRun {
+			f.Run = string(schedule.RunDue)
+		}
+		if _, err := tx.Exec(`INSERT INTO schedule_firings
+			(schedule_id, fire_at, outcome, task_id, template, late, coalesced, claimed_at, claimed_by, reason, run,
+			 requested_by)
+			VALUES (?, ?, ?, 0, ?, 0, 0, ?, ?, '', ?, ?)`,
+			id, fireText, FiringPending, string(b), formatScheduleTime(now), claimedBy, f.Run, requestedBy); err != nil {
+			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+				return fmt.Errorf("schedule %s's firing at %s: %w", id, fireText, ErrFiringClaimed)
+			}
+			return fmt.Errorf("statedb: record schedule %s's firing: %w", id, classifyDriverErr(err))
+		}
+		if _, err := tx.Exec(`DELETE FROM schedule_firings WHERE schedule_id = ? AND outcome <> ?
+			AND fire_at < (SELECT fire_at FROM schedule_firings WHERE schedule_id = ?
+				ORDER BY fire_at DESC LIMIT 1 OFFSET ?)`,
+			id, FiringPending, id, scheduleFiringsKept-1); err != nil {
+			return fmt.Errorf("statedb: trim schedule %s's firings: %w", id, classifyDriverErr(err))
+		}
+		return tx.Commit()
+	}()
+	if err != nil {
+		_ = tx.Rollback()
+	}
+	d.mu.Unlock()
+	if err != nil {
+		return Firing{}, err
+	}
+	emit(d, &AuditEvent{
+		Actor: actorOrSystem(actor), EventType: string(auditaction.ActionScheduleRun),
+		EntityType: "schedule", EntityID: id,
+		Payload: MarshalAuditPayload(map[string]any{
+			"id": id, "project": project, "name": s.Name, "owner": s.Owner, "requested_by": requestedBy,
+			"fire_at": fireText,
+		}),
+	})
+	return f, nil
+}
+
+// LastFirings returns the newest firing of each of the project's live
+// schedules that has fired, by schedule id: what a list of them shows as each
+// one's last outcome.
+func (d *DB) LastFirings(project string) (map[string]Firing, error) {
+	if err := checkScheduleProject(project); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	rows, err := queryFirings(d.conn, `WHERE schedule_id IN (SELECT id FROM project_schedules
+			WHERE project = ? AND deleted_at = '')
+		AND fire_at = (SELECT MAX(l.fire_at) FROM schedule_firings l WHERE l.schedule_id = schedule_firings.schedule_id)`,
+		project)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]Firing, len(rows))
+	for _, f := range rows {
+		f.Project = project
+		if f.RequestedBy != "" {
+			f.Owner = f.RequestedBy
+		}
+		out[f.ScheduleID] = f
+	}
+	return out, nil
+}
+
 // skipReason says why the schedule's own policies skip a firing — "" for one
 // they let create its task — in words the project's readers may see.
 func skipReason(c *schedule.Compiled, dec schedule.Decision, inst schedule.Instances, slot, now time.Time,
@@ -1225,18 +1487,33 @@ func skipReason(c *schedule.Compiled, dec schedule.Decision, inst schedule.Insta
 			"later than the %s grace, and the missed-run policy skips a missed firing",
 			now.Sub(slot).Round(time.Second), grace)
 	case schedule.OutcomeSkippedOverlap:
-		if c.Spec.Overlap == schedule.OverlapQueueOne {
-			return fmt.Sprintf("a task of this schedule is still waiting to start (%d unfinished), and the overlap "+
-				"policy queues at most one", inst.Active)
-		}
-		if inst.Active == 1 {
-			return "the schedule's previous task is still pending or running, and the overlap policy skips a firing " +
-				"until it has finished"
-		}
-		return fmt.Sprintf("%d earlier tasks of this schedule are still pending or running, and the overlap policy "+
-			"skips a firing until they have finished", inst.Active)
+		return overlapReason(c.Spec.Overlap, inst)
 	}
 	return ""
+}
+
+// overlapBusy reports whether the overlap policy skips a firing that finds
+// the schedule's unfinished tasks inst.
+func overlapBusy(o schedule.Overlap, inst schedule.Instances) bool {
+	if o == schedule.OverlapQueueOne {
+		return inst.Queued > 0
+	}
+	return inst.Active > 0
+}
+
+// overlapReason says why the overlap policy skips a firing, in words the
+// project's readers may see.
+func overlapReason(o schedule.Overlap, inst schedule.Instances) string {
+	if o == schedule.OverlapQueueOne {
+		return fmt.Sprintf("a task of this schedule is still waiting to start (%d unfinished), and the overlap "+
+			"policy queues at most one", inst.Active)
+	}
+	if inst.Active == 1 {
+		return "the schedule's previous task is still pending or running, and the overlap policy skips a firing " +
+			"until it has finished"
+	}
+	return fmt.Sprintf("%d earlier tasks of this schedule are still pending or running, and the overlap policy "+
+		"skips a firing until they have finished", inst.Active)
 }
 
 // MaterializeInstance creates the task of firing f, a pending claim, in the
@@ -1254,7 +1531,11 @@ func (d *DB) MaterializeInstance(f Firing, actor string) (t *pm.Task, created bo
 	}
 	fireAt := f.FireAt.UTC()
 	fireText := timeText(&fireAt)
-	var dropped []string
+	var (
+		dropped []string
+		// made are the tasks created: the firing's, and the one a gate holds.
+		made []*pm.Task
+	)
 	d.mu.Lock()
 	tx, err := d.conn.Begin()
 	if err != nil {
@@ -1281,6 +1562,18 @@ func (d *DB) MaterializeInstance(f Firing, actor string) (t *pm.Task, created bo
 		case !errors.Is(err, sql.ErrNoRows):
 			return fmt.Errorf("statedb: look for schedule %s's task: %w", f.ScheduleID, classifyDriverErr(err))
 		}
+		// A firing out of turn keeps to the overlap policy as its task is
+		// created, in the transaction that creates it: requests made side by
+		// side are serialized here, and the second finds the first's task.
+		if f.RequestedBy != "" {
+			inst, err := scheduleInstancesQ(tx, f.ScheduleID)
+			if err != nil {
+				return err
+			}
+			if overlapBusy(f.Overlap, inst) {
+				return fmt.Errorf("%w: %s", ErrScheduleBusy, overlapReason(f.Overlap, inst))
+			}
+		}
 		var maxID, maxPriority int
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(id), 0), COALESCE(MAX(priority), 0) FROM plan_tasks`).
 			Scan(&maxID, &maxPriority); err != nil {
@@ -1298,24 +1591,46 @@ func (d *DB) MaterializeInstance(f Firing, actor string) (t *pm.Task, created bo
 		if t.Priority <= 0 {
 			t.Priority = maxPriority + 1
 		}
-		if f.Template.HumanGate {
+		made = []*pm.Task{t}
+		switch {
+		case f.Template.GateOnly():
 			t.Kind = pm.KindHumanGate
+		case f.Template.HumanGate:
+			// The gate first, then the task it holds (Task 20546): one
+			// priority, so the gate's lower id puts it ahead in the queue,
+			// and the task depends on it, so a drag above the gate does not
+			// let it start unreviewed either. The firing's task, the one its
+			// ledger row names, is the gate.
+			work := t
+			gate := &pm.Task{
+				ID: work.ID, Kind: pm.KindHumanGate, Priority: work.Priority, Status: pm.TaskPending,
+				Title:       clipText("Review before it runs: "+work.Title, schedule.MaxTitleBytes),
+				Description: heldTaskNote(f, work.ID+1, work.Title),
+				Tags:        slices.Clone(work.Tags), ScheduleID: f.ScheduleID, FireAt: &fireAt,
+			}
+			work.ID = gate.ID + 1
+			work.DependsOn = []int{gate.ID}
+			t, made = gate, []*pm.Task{gate, work}
 		}
-		pm.AddAnnotation(t, "schedule", instanceNote(f))
-		// A new id may be one a deleted task had: what it left behind is not
-		// this task's (DeleteTask's reasoning). Its audit fingerprint is
-		// written over below.
-		if err := forgetTaskRunTx(tx, t.ID); err != nil {
-			return err
-		}
-		if dropped, err = deleteTaskAttachmentsTx(tx, t.ID); err != nil {
-			return err
-		}
-		if err := upsertTaskTx(tx, t); err != nil {
-			return fmt.Errorf("statedb: create schedule %s's task: %w", f.ScheduleID, classifyDriverErr(err))
-		}
-		if err := recordTaskFingerprintTx(tx, t.ID, MarshalAuditPayload(t)); err != nil {
-			return err
+		for _, m := range made {
+			pm.AddAnnotation(m, "schedule", instanceNote(f))
+			// A new id may be one a deleted task had: what it left behind is
+			// not this task's (DeleteTask's reasoning). Its audit
+			// fingerprint is written over below.
+			if err := forgetTaskRunTx(tx, m.ID); err != nil {
+				return err
+			}
+			gone, err := deleteTaskAttachmentsTx(tx, m.ID)
+			if err != nil {
+				return err
+			}
+			dropped = append(dropped, gone...)
+			if err := upsertTaskTx(tx, m); err != nil {
+				return fmt.Errorf("statedb: create schedule %s's task: %w", f.ScheduleID, classifyDriverErr(err))
+			}
+			if err := recordTaskFingerprintTx(tx, m.ID, MarshalAuditPayload(m)); err != nil {
+				return err
+			}
 		}
 		created = true
 		return tx.Commit()
@@ -1328,10 +1643,24 @@ func (d *DB) MaterializeInstance(f Firing, actor string) (t *pm.Task, created bo
 		return nil, false, err
 	}
 	if created {
-		d.removeAttachmentFiles(dropped, []int{t.ID})
-		auditTaskUpsert(d, t, actorOrSystem(actor))
+		ids := make([]int, len(made))
+		for i, m := range made {
+			ids[i] = m.ID
+		}
+		d.removeAttachmentFiles(dropped, ids)
+		for _, m := range made {
+			auditTaskUpsert(d, m, actorOrSystem(actor))
+		}
 	}
 	return t, created, nil
+}
+
+// heldTaskNote is the description of the gate a firing puts ahead of its task.
+func heldTaskNote(f Firing, taskID int, title string) string {
+	return clipText(fmt.Sprintf("Schedule %q holds task #%d (%s) behind this review gate: nothing of this firing "+
+		"runs until someone approves it. Approve the gate to let the task run. To skip this firing instead, skip "+
+		"or remove task #%d itself — bypassing the gate alone lets the task run.",
+		f.ScheduleName, taskID, title, taskID), schedule.MaxDescriptionBytes)
 }
 
 // instanceNote is the annotation a firing's task opens with.
@@ -1456,7 +1785,9 @@ func (d *DB) PendingFirings(project string, before time.Time) ([]Firing, error) 
 			}
 			names[s.ID] = s
 		}
-		rows[i].Project, rows[i].ScheduleName, rows[i].TZ, rows[i].Owner = project, s.Name, s.TZ, s.Owner
+		rows[i].Project, rows[i].ScheduleName, rows[i].TZ = project, s.Name, s.TZ
+		rows[i].Owner = rows[i].actsFor(s)
+		rows[i].Overlap = s.Overlap
 	}
 	return rows, nil
 }
@@ -1504,6 +1835,16 @@ func FinishFiring(cp, pdb *DB, f Firing, actor string) (Firing, error) {
 // finishFiring runs a pending claim's last two steps.
 func finishFiring(cp, pdb *DB, f Firing, actor string) (Firing, error) {
 	t, _, err := pdb.MaterializeInstance(f, actor)
+	if errors.Is(err, ErrScheduleBusy) {
+		// A firing out of turn its overlap policy refused as its task was to
+		// be created: settled, with nothing created and no run.
+		reason := strings.TrimPrefix(err.Error(), ErrScheduleBusy.Error()+": ")
+		if serr := cp.settleBusyFiring(f, reason, actor); serr != nil {
+			return f, serr
+		}
+		f.Outcome, f.Reason, f.Template, f.Run = string(schedule.OutcomeSkippedOverlap), reason, nil, ""
+		return f, err
+	}
 	if err != nil {
 		return f, fmt.Errorf("statedb: schedule %s claimed its firing at %s but could not create its task, "+
 			"which a later recovery will: %w", f.ScheduleID, formatScheduleTime(f.FireAt), err)
@@ -1516,6 +1857,28 @@ func finishFiring(cp, pdb *DB, f Firing, actor string) (Firing, error) {
 	}
 	f.Outcome, f.Template, f.Recorded = string(schedule.OutcomeCreated), nil, recorded
 	return f, nil
+}
+
+// settleBusyFiring records that the pending firing f created no task because
+// the overlap policy refused it when its task was to be created.
+func (d *DB) settleBusyFiring(f Firing, reason, actor string) error {
+	d.mu.Lock()
+	_, err := d.conn.Exec(`UPDATE schedule_firings SET outcome = ?, template = '', run = '', reason = ?
+		WHERE schedule_id = ? AND fire_at = ? AND outcome = ?`, string(schedule.OutcomeSkippedOverlap),
+		clipText(reason, maxScheduleNoteBytes), f.ScheduleID, formatScheduleTime(f.FireAt), FiringPending)
+	d.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("statedb: settle schedule %s's firing at %s: %w", f.ScheduleID, formatScheduleTime(f.FireAt),
+			classifyDriverErr(err))
+	}
+	settled := f
+	settled.Outcome, settled.Reason = string(schedule.OutcomeSkippedOverlap), reason
+	sc := Schedule{ID: f.ScheduleID, Project: f.Project, Spec: schedule.Spec{Name: f.ScheduleName}}
+	if stored, err := d.Schedule(f.Project, f.ScheduleID); err == nil {
+		sc = stored
+	}
+	auditScheduleSkipped(d, sc, settled, actor)
+	return nil
 }
 
 // RecoverOptions are a recovery's.
@@ -1578,6 +1941,10 @@ func RecoverInstances(cp, pdb *DB, project string, opts RecoverOptions) ([]Firin
 			continue
 		}
 		done, err := finishFiring(cp, pdb, f, actor)
+		if errors.Is(err, ErrScheduleBusy) {
+			out = append(out, done) // settled: it created nothing
+			continue
+		}
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -1746,7 +2113,8 @@ func (d *DB) UndecidedRuns(now time.Time, limit int) ([]Firing, error) {
 			s = ss[0]
 			seen[s.ID] = s
 		}
-		f.Project, f.ScheduleName, f.TZ, f.Owner = s.Project, s.Name, s.TZ, s.Owner
+		f.Project, f.ScheduleName, f.TZ = s.Project, s.Name, s.TZ
+		f.Owner = f.actsFor(s)
 		kept = append(kept, f)
 	}
 	return kept, nil

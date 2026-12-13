@@ -338,6 +338,12 @@ var billingPushSource string
 //go:embed budget_shares.go
 var budgetSharesSource string
 
+// schedulesAPISource is pkg/ui/schedules_api.go (Task 20546): the
+// schedules_update push an open Schedules section reads its list again on.
+//
+//go:embed schedules_api.go
+var schedulesAPISource string
+
 // allUISources concatenates every Go source the architectural tests need
 // to scan for WebSocket broadcast sites. Adding a new file with a
 // `wsMessage{Type: ...}` site should mean adding it both here and as a
@@ -373,7 +379,8 @@ func allUISources() string {
 		"\n" + readersPushSource +
 		"\n" + egressPushSource +
 		"\n" + billingPushSource +
-		"\n" + budgetSharesSource
+		"\n" + budgetSharesSource +
+		"\n" + schedulesAPISource
 }
 
 // dashboardSource is the whole dashboard front end — the rendered index.html

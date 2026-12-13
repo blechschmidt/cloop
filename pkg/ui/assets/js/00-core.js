@@ -248,6 +248,7 @@ function clearProjectScopedPanels() {
 
   const taskList = document.getElementById('taskListFull');
   if (taskList) taskList.innerHTML = loading;
+  panelIf('schedules', 'reset');
   const badge = document.getElementById('taskCountBadge');
   if (badge) badge.textContent = '';
 
@@ -391,6 +392,7 @@ act('switchTab', function(name) {
   // fresh by state_diff events. Re-render the affected panel directly from
   // the cached state.
   if (name === 'tasks' && appState) renderTasks(appState);
+  if (name === 'tasks') panelIf('schedules', 'shown');
   // The Overview's Executor card needs the fleet payload; it is the only
   // per-project field on that page the state diff does not carry, because
   // bindings live in the control plane's database rather than in project

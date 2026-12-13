@@ -170,6 +170,10 @@ type Options struct {
 	MaxPerPass   int
 	// Logf logs what failed and what was disabled; nil discards it.
 	Logf func(format string, args ...any)
+	// Settled, when set, is told of every firing a pass dealt with, as it
+	// is added to the pass's report: the hub tells the dashboards of the
+	// firing's project (Task 20546). It must not block for long.
+	Settled func(Result)
 }
 
 // Dispatcher fires schedules. Its zero value is not usable; use New.
@@ -396,6 +400,9 @@ func (d *Dispatcher) Pass(ctx context.Context) (rep Report) {
 		mu.Lock()
 		rep.Firings = append(rep.Firings, r)
 		mu.Unlock()
+		if d.o.Settled != nil {
+			d.safely("report a settled firing", func() { d.o.Settled(r) })
+		}
 	}
 	d.recoverPending(ctx, cp, rep.At, add)
 	d.decideUndecided(ctx, cp, rep.At, add)
@@ -535,6 +542,12 @@ func (d *Dispatcher) decideUndecided(ctx context.Context, cp *statedb.DB, now ti
 		return
 	}
 	cut := now.Add(-d.o.RecoverAfter)
+	// A decision younger than a poll is never taken over, whoever holds it:
+	// its holder may be in the middle of starting the run — a member taken
+	// for gone that is only slow, or this very process deciding a firing a
+	// person asked for (DecideRun) beside this pass — and a second dispatch
+	// would start another. One that really stopped loses it a poll later.
+	young := now.Add(-d.o.Poll)
 	for _, f := range undecided {
 		if ctx.Err() != nil {
 			return
@@ -544,9 +557,15 @@ func (d *Dispatcher) decideUndecided(ctx context.Context, cp *statedb.DB, now ti
 			if f.ClaimedAt.After(cut) && !d.orphaned(f.ClaimedBy) {
 				continue // its claimant is alive and may be about to decide it
 			}
+			if f.RequestedBy != "" && f.ClaimedAt.After(young) {
+				continue // a person's request, whose own process decides it at once
+			}
 		case statedb.RunDeciding:
 			if f.DecidedAt.After(cut) && !d.orphaned(f.DecidedBy) {
 				continue // a live process is deciding it
+			}
+			if f.DecidedAt.After(young) {
+				continue // taken a moment ago: perhaps being dispatched right now
 			}
 		default:
 			continue
@@ -694,6 +713,17 @@ func (d *Dispatcher) fire(ctx context.Context, cp, pdb *statedb.DB, sc statedb.S
 	dec := d.decideRun(ctx, cp, f)
 	res.Run, res.Reason = dec.Run, dec.Reason
 	return res
+}
+
+// DecideRun decides the run of the task a firing created, as a pass does for
+// the firings it claims: for a firing a person asked for out of turn
+// (statedb.FireNow, Task 20546), whose claimant decides it at once rather
+// than leave it to the next pass. f carries the task it created (f.Task) and
+// whom the run acts for (f.Owner). The decision is taken by a compare-and-swap,
+// recorded on the ledger, and given back when it cannot be reached — for a
+// later pass to decide, acting for the same person.
+func (d *Dispatcher) DecideRun(ctx context.Context, cp *statedb.DB, f statedb.Firing) Decision {
+	return d.decideRun(ctx, cp, f)
 }
 
 // decideRun takes the decision of f's run (statedb.ClaimFiringRun) — or

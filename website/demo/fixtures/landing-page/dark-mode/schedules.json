@@ -1,0 +1,16 @@
+[
+ {
+  "request": "GET /api/projects/3/schedules",
+  "body": {
+   "can_manage": false,
+   "can_run": false,
+   "feature": true,
+   "max_schedules": 100,
+   "min_interval_minutes": 5,
+   "note": "A feature has no schedules of its own: a schedule creates tasks in landing-page, the project it belongs to.",
+   "path": "/home/demo/projects/landing-page/.cloop/features/dark-mode",
+   "project": "landing-page/dark-mode",
+   "schedules": []
+  }
+ }
+]

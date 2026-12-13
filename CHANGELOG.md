@@ -671,6 +671,42 @@ schema and the hub's HTTP API may change in any release.
   only from `cloop ui`. `cloop serve` serves one project with nobody to act
   for, so it fires none. (Task 20545)
 
+- **Schedules have an API, a command and a section on the Tasks tab, with
+  presets for security scans, patching and update deployment.** REST routes
+  under `/api/projects/{idx}/schedules` list, read, create, change, delete,
+  pause, resume and fire one now, and read its firings. Everyone on a project
+  may list its schedules. Every change takes project.write (a maintainer's),
+  creating and deleting one ask for a recent sign-in on a hub with single
+  sign-on, and every change is audited; a person reaches only the schedules of
+  the projects they can read. A schedule acts for its owner, so an edit or a
+  resume of somebody else's is refused until the person taking it over says so,
+  which asks for a recent sign-in too, and from then on its runs act for them.
+  Pausing and deleting act for nobody. Run now creates the schedule's task at
+  once without moving its next firing, keeps to its overlap policy even when
+  two requests race, and starts a run acting for the person who asked, also
+  when another hub member starts it (audit action `schedule.run`). `cloop schedule
+  add|list|show|edit|pause|resume|run|history|rm` works on the project in the
+  current directory or, with `--project`, on a project on a hub through the
+  same routes, prints JSON with `--json`, and checks the expression and the
+  zone with the hub's own parser before anything is sent. The Schedules
+  section, fetched when it is first opened, shows each schedule's next firing
+  in the viewer's time and in its own zone, its last outcome with a link to the
+  task it created or the reason it was skipped, and its history; its dialog
+  says in words what an expression fires ("every Monday at 09:00
+  Europe/Berlin"), lists the next five firings, links requirements, sets the
+  overlap and missed-run policies, and starts from three presets: a weekly
+  security scan that files its findings as tasks, weekly patching within
+  semver that opens a pull request, and an update deployment that is added
+  paused and puts a human review gate ahead of its task. A template can now
+  hold its task behind a review gate rather than be one (`gate_before`;
+  migration 0119 adds it, and who asked for a firing out of turn, additively).
+  A task a schedule created carries a badge that opens its schedule, and
+  changes and firings reach open sections over the WebSocket as
+  `schedules_update`. The dispatcher no longer takes over a run decision
+  younger than its poll interval, whoever holds it: a member taken for gone
+  may only be slow and in the middle of starting that run, and two dispatchers
+  that took each other for gone could start it twice. (Task 20546)
+
 - **An end-to-end suite shows that a proxy-only credential never reaches a
   workload.** `tests/egressinject` (`make test-egressinject`, and a step of
   CI's flagship job) starts a hub with its own secret key and a container

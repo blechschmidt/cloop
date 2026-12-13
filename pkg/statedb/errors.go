@@ -16,7 +16,8 @@
 //	ErrCorruptTaskColumn → 500 Internal Server Error
 //	ErrScheduleNotFound  → 404 Not Found
 //	ErrScheduleNameTaken, ErrFiringClaimed, ErrFiringNotDue,
-//	ErrScheduleCannotFire → 409 Conflict
+//	ErrScheduleCannotFire, ErrScheduleOwned,
+//	ErrScheduleBusy → 409 Conflict
 //	schedule.ErrInvalid  → 400 Bad Request
 //
 // All these errors are safe targets for errors.Is. Internal helpers wrap
@@ -250,6 +251,17 @@ var (
 	// definition no longer compiles — a zone the zone database stopped
 	// knowing — and disabled the schedule, with a note saying why.
 	ErrScheduleCannotFire = errors.New("statedb: the schedule cannot fire, and was disabled")
+
+	// ErrScheduleOwned indicates a change that would make a schedule fire —
+	// an edit, an enabling — asked for by someone other than its owner, whom
+	// it acts for, without taking it over (Task 20546). ScheduleOwnedError
+	// names the owner.
+	ErrScheduleOwned = errors.New("statedb: the schedule acts for someone else")
+
+	// ErrScheduleBusy indicates a firing asked for out of turn that the
+	// schedule's overlap policy refuses: an earlier task of it has not
+	// finished (Task 20546).
+	ErrScheduleBusy = errors.New("statedb: an earlier task of the schedule has not finished")
 )
 
 // classifyDriverErr inspects a raw error returned by the modernc.org/sqlite
@@ -333,7 +345,7 @@ func HTTPStatus(err error) int {
 	case errors.Is(err, ErrStaleVersion), errors.Is(err, ErrRequirementCheckRunning),
 		errors.Is(err, ErrRequirementSpecChanged), errors.Is(err, ErrAttachmentExists),
 		errors.Is(err, ErrScheduleNameTaken), errors.Is(err, ErrFiringClaimed), errors.Is(err, ErrFiringNotDue),
-		errors.Is(err, ErrScheduleCannotFire):
+		errors.Is(err, ErrScheduleCannotFire), errors.Is(err, ErrScheduleOwned), errors.Is(err, ErrScheduleBusy):
 		return http.StatusConflict
 	case errors.Is(err, schedule.ErrInvalid):
 		return http.StatusBadRequest

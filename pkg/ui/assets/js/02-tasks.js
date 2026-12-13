@@ -279,7 +279,7 @@ function renderTasks(s) {
           (t.role?'<span>'+esc(t.role)+'</span>':'')+
           (t.depends_on&&t.depends_on.length?'<span>deps: #'+t.depends_on.join(', #')+'</span>':'')+
           (t.tags&&t.tags.length?'<span class="task-tags">'+t.tags.map(function(tg){return '<span class="task-tag">'+esc(tg)+'</span>';}).join('')+'</span>':'')+
-          fmtReqChips(t)+
+          fmtReqChips(t)+fmtSchedChip(t)+
           fmtTimeEstimate(t)+
           fmtReviewChip(t)+fmtGateChip(t)+
           fmtFilesChip(t)+
@@ -394,6 +394,13 @@ act('openRequirement', function(id) {
   switchTab('requirements');
   panelAct('requirements', 'show', id);
 }, NUM);
+
+// fmtSchedChip marks a task a schedule's firing created (Task 20546); pressed,
+// it opens the Schedules section on that schedule (deferred/schedules.js).
+const fmtSchedChip = t => t && t.schedule_id ? '<span class="task-tag" role="button" tabindex="0" title="Created by a schedule' +
+  '; open it" data-action="openSchedule" data-arg="' + esc(t.schedule_id) + '">⏱ schedule</span>' : '';
+ACTIONS.openSchedule = function() { panelAct('schedules', 'focus', this.dataset.arg); };
+ACTIONS.toggleSchedules = () => panelAct('schedules', 'toggle');
 
 // fmtFilesChip counts the files a task's runs attached (Task 20428); its
 // details list them.

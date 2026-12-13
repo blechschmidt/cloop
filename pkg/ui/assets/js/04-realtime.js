@@ -361,6 +361,10 @@ function handleRealtimeMsg(type, data, scope) {
       // this socket's viewer by the hub.
       panelIf('egress', 'pushed', data);
       break;
+    case 'schedules_update':
+      // A schedule of this project changed or fired (Task 20546).
+      panelIf('schedules', 'pushed', data);
+      break;
     case 'requirements_coverage':
       // The traceability matrix changed (Task 20465): the coverage, and the
       // digest that tells an open Traceability view to read its rows again.
@@ -463,7 +467,7 @@ function handleRealtimeMsg(type, data, scope) {
       // Re-fetch full state so the UI catches up. (See Task 20040.)
       try {
         refreshHubHealth();
-        panelIf('readers', 'refresh'); panelIf('egress', 'refresh');
+        panelIf('readers', 'refresh'); panelIf('egress', 'refresh'); panelIf('schedules', 'refresh');
         // The open project's history — pushes may have been among the dropped
         // frames — and its state. With none open there is neither to catch up
         // on, and both reads would be answered for the hub's own project: its
@@ -578,7 +582,7 @@ function connectWS() {
     // selection, pulling the new project's log on the old project's event.
     if (!_scopeAccepts(scope)) return;
     // A readers list may have changed while no socket was there (Task 20503).
-    panelIf('readers', 'refresh'); panelIf('egress', 'refresh');
+    panelIf('readers', 'refresh'); panelIf('egress', 'refresh'); panelIf('schedules', 'refresh');
     // On reconnect also refresh the live log buffer in case we missed output.
     api(pUrl('/api/livelog')).then(d => {
       if (d.lines && d.lines.length) {
@@ -677,7 +681,7 @@ function connectSSE() {
     refreshHubHealth();
     if (streamOpens++ && activeTab === 'billing') panelIf('billing', 'open');
     if (!_scopeAccepts(scope)) return;
-    panelIf('readers', 'refresh'); panelIf('egress', 'refresh');
+    panelIf('readers', 'refresh'); panelIf('egress', 'refresh'); panelIf('schedules', 'refresh');
     api(pUrl('/api/livelog')).then(d => {
       if (d.lines && d.lines.length) {
         liveLogText = d.lines.join('');
@@ -692,7 +696,7 @@ function connectSSE() {
   };
   // Named SSE events carry the WebSocket message of the same type; 'log' is
   // step_output's older name.
-  for (const t of ['log', 'projects', 'run_state', 'suggest_status', 'resync', 'history_append', 'credential_ended', 'hub_health', 'requirements_update', 'requirements_coverage', 'knowledge_source', 'project_move', 'project_readers', 'project_egress', 'billing']) {
+  for (const t of ['log', 'projects', 'run_state', 'suggest_status', 'resync', 'history_append', 'credential_ended', 'hub_health', 'requirements_update', 'requirements_coverage', 'knowledge_source', 'project_move', 'project_readers', 'project_egress', 'schedules_update', 'billing']) {
     evtSource.addEventListener(t, (e) => {
       try { handleRealtimeMsg(t === 'log' ? 'step_output' : t, JSON.parse(e.data), scope); } catch(_) {}
     });

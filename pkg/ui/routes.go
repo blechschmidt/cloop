@@ -1046,6 +1046,24 @@ func (s *Server) routeTable() []routeSpec {
 		{Pattern: "GET /api/projects/{idx}/readers", Handler: s.handleProjectReaders, Perm: read, Scope: scopeProjectIdx},
 		{Pattern: "PUT /api/projects/{idx}/readers", Handler: s.handleProjectReaderAdd, Perm: readers, Scope: scopeProjectIdx, Sudo: sudoWrites},
 		{Pattern: "DELETE /api/projects/{idx}/readers", Handler: s.handleProjectReaderRemove, Perm: readers, Scope: scopeProjectIdx, Sudo: sudoWrites},
+		// A project's schedules (Task 20546). Reading them is a read:
+		// everyone on a project may see them, whom each acts for and why a
+		// firing was skipped. Changing them takes project.write, a
+		// maintainer's. Adding or deleting one asks for a recent sign-in, and
+		// so does taking one over by an edit or a resume — it then acts for
+		// the person taking it, as a new one would — which its handler asks.
+		// Firing one now starts a run, so its handler asks run.start as well.
+		// See schedules_api.go.
+		{Pattern: "GET /api/projects/{idx}/schedules", Handler: s.handleSchedules, Perm: read, Scope: scopeProjectIdx},
+		{Pattern: "POST /api/projects/{idx}/schedules", Handler: s.handleScheduleCreate, Perm: write, Scope: scopeProjectIdx, Sudo: sudoWrites},
+		{Pattern: "GET /api/projects/{idx}/schedules/preview", Handler: s.handleSchedulePreview, Perm: read, Scope: scopeProjectIdx},
+		{Pattern: "GET /api/projects/{idx}/schedules/{id}", Handler: s.handleSchedule, Perm: read, Scope: scopeProjectIdx},
+		{Pattern: "PUT /api/projects/{idx}/schedules/{id}", Handler: s.handleScheduleUpdate, Perm: write, Scope: scopeProjectIdx, Sudo: sudoHandler},
+		{Pattern: "DELETE /api/projects/{idx}/schedules/{id}", Handler: s.handleScheduleDelete, Perm: write, Scope: scopeProjectIdx, Sudo: sudoWrites},
+		{Pattern: "POST /api/projects/{idx}/schedules/{id}/enable", Handler: s.handleScheduleEnable, Perm: write, Scope: scopeProjectIdx, Sudo: sudoHandler},
+		{Pattern: "POST /api/projects/{idx}/schedules/{id}/disable", Handler: s.handleScheduleDisable, Perm: write, Scope: scopeProjectIdx},
+		{Pattern: "POST /api/projects/{idx}/schedules/{id}/run", Handler: s.handleScheduleRunNow, Perm: write, Scope: scopeProjectIdx},
+		{Pattern: "GET /api/projects/{idx}/schedules/{id}/history", Handler: s.handleScheduleHistory, Perm: read, Scope: scopeProjectIdx},
 		// A project's egress proxy configuration (Task 20542): the proxy and
 		// how the project's runs use it, the proxy-only credentials it binds
 		// and what each destination reaches, its live sessions and the newest

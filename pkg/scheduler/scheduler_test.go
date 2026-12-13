@@ -1065,3 +1065,87 @@ func TestARecoveredRunIsNotDecidedForAnotherTask(t *testing.T) {
 		t.Fatalf("ledger = %+v; want settled", got)
 	}
 }
+
+// TestSettledHearsEveryFiringAndRunNowIsDecidedAtOnce: the hub is told of each
+// firing a pass deals with — created or skipped — and a firing a person asked
+// for out of turn has its run decided by its claimant at once, acting for
+// that person, with nothing left for a pass (Task 20546).
+func TestSettledHearsEveryFiringAndRunNowIsDecidedAtOnce(t *testing.T) {
+	w := newWorld(t, at("2026-12-13T01:00:00Z"))
+	host := &fakeHost{}
+	var (
+		mu      sync.Mutex
+		settled []scheduler.Result
+	)
+	d := scheduler.New(scheduler.Options{
+		Member: "hub-a",
+		OpenControlPlane: func() (*statedb.DB, error) {
+			db, err := statedb.Open(w.cpPath)
+			if err != nil {
+				return nil, err
+			}
+			return db.AsControlPlane(), nil
+		},
+		OpenProject: func(p string) (*statedb.DB, error) {
+			db, err := statedb.Open(w.pdbPath[p])
+			if err != nil {
+				return nil, err
+			}
+			return db.AsProject(), nil
+		},
+		Host: host, Clock: w.clock, StartDelay: -1,
+		Settled: func(r scheduler.Result) {
+			mu.Lock()
+			settled = append(settled, r)
+			mu.Unlock()
+		},
+	})
+	sc := w.schedule(projA, "Hourly", "0 * * * *", nil)
+	w.clock.Set(at("2026-12-13T02:00:01Z"))
+	d.Pass(context.Background())
+	w.clock.Set(at("2026-12-13T03:00:01Z")) // the first task is still pending: skipped
+	d.Pass(context.Background())
+	mu.Lock()
+	got := append([]scheduler.Result(nil), settled...)
+	mu.Unlock()
+	if len(got) != 2 || got[0].Outcome != string(schedule.OutcomeCreated) || got[0].ScheduleID != sc.ID ||
+		got[1].Outcome != string(schedule.OutcomeSkippedOverlap) || got[1].Project != projA {
+		t.Fatalf("settled = %+v", got)
+	}
+
+	// Run now, for bob, once the first task is done.
+	w.setStatus(projA, w.tasks(projA, sc.ID)[0].ID, pm.TaskDone)
+	host.decide = func(f statedb.Firing) scheduler.Decision {
+		if f.Owner != "bob@example.com" {
+			return scheduler.Decision{Run: schedule.RunRefused, Reason: "acted for " + f.Owner}
+		}
+		return scheduler.Decision{Run: schedule.RunStarted}
+	}
+	var dec scheduler.Decision
+	w.withProject(projA, func(pdb *statedb.DB) {
+		inst, err := pdb.ScheduleInstances(sc.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claim, err := w.cp.FireNow(projA, sc.ID, inst, statedb.RunNowOptions{Now: w.clock.Now(), ClaimedBy: "hub-a",
+			RequestedBy: "bob@example.com", DecideRun: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done, err := statedb.FinishFiring(w.cp, pdb, claim, "bob@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec = d.DecideRun(context.Background(), w.cp, done)
+	})
+	if dec.Run != schedule.RunStarted {
+		t.Fatalf("run now's run = %+v", dec)
+	}
+	fs := w.firings(projA, sc.ID)
+	if fs[0].RequestedBy != "bob@example.com" || fs[0].Run != string(schedule.RunStarted) || fs[0].DecidedBy != "hub-a" {
+		t.Fatalf("the firing out of turn = %+v", fs[0])
+	}
+	if und, _ := w.cp.UndecidedRuns(w.clock.Now().Add(time.Hour), 0); len(und) != 0 {
+		t.Fatalf("left undecided: %+v", und)
+	}
+}

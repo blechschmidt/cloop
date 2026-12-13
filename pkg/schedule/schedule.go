@@ -83,14 +83,29 @@ type Template struct {
 	// Requirements are the ids of the project's requirements the task
 	// implements, R-3 as 3. The store checks them against the project.
 	Requirements []int `json:"requirements,omitempty"`
-	// HumanGate makes each firing create a human review gate (pm.KindHumanGate)
-	// rather than work: a checkpoint at which the project's run stops until a
-	// person approves it. A gate never runs, so it takes no time limit and
-	// implements no requirement.
+	// HumanGate makes each firing create a human review gate (pm.KindHumanGate):
+	// a checkpoint at which the project's run stops until a person approves
+	// it. Alone it replaces the work — the firing is the checkpoint, and the
+	// title and description are the gate's — so the template takes no time
+	// limit and implements no requirement.
 	HumanGate bool `json:"human_gate,omitempty"`
+	// GateBefore, with HumanGate, keeps the work and puts the gate ahead of it
+	// (Task 20546): each firing creates the task and, before it in the queue,
+	// a gate holding it, so nothing of the firing runs until a person
+	// approves. The title, description, time limit and requirements are the
+	// task's; the gate's words say what it holds.
+	GateBefore bool `json:"gate_before,omitempty"`
 	// MaxMinutes is each task's time limit, 0 for the project's default.
 	MaxMinutes int `json:"max_minutes,omitempty"`
 }
+
+// GateOnly reports whether each firing creates a review gate and nothing
+// else: a checkpoint.
+func (t Template) GateOnly() bool { return t.HumanGate && !t.GateBefore }
+
+// CreatesWork reports whether each firing creates work for an agent, held
+// behind a gate or not.
+func (t Template) CreatesWork() bool { return !t.GateOnly() }
 
 // Spec is what a person says about a schedule.
 type Spec struct {
@@ -240,7 +255,11 @@ func (t Template) Normalize() (Template, error) {
 		return Template{}, fmt.Errorf("%w: the task time limit must be 0 (the project's default) or 1 to %d minutes, not %d",
 			ErrInvalid, MaxTaskMinutes, t.MaxMinutes)
 	}
-	if t.HumanGate {
+	if t.GateBefore && !t.HumanGate {
+		return Template{}, fmt.Errorf("%w: gate_before puts a human review gate ahead of the task, so it needs "+
+			"human_gate as well", ErrInvalid)
+	}
+	if t.GateOnly() {
 		if t.MaxMinutes != 0 {
 			return Template{}, fmt.Errorf("%w: a human review gate never runs, so it takes no time limit", ErrInvalid)
 		}

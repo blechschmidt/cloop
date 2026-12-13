@@ -233,6 +233,7 @@ var customerLookups = map[string]lookupClass{
 	"run_reads.go:runMayRead":                                       {lookupBounded, "refuses a read across the boundary (customersApart)"},
 	"schedules_legacy.go:migrateLegacyRecurrence":                   {lookupInternal, "moves each project's recurring tasks into schedules its own owner owns; shows nobody anything"},
 	"schedules_dispatch.go:deliverScheduleInstance":                 {lookupBounded, "tells a dashboard of a project's new task only when streamCanRead, which carries the boundary, says it may read the project"},
+	"schedules_api.go:deliverSchedulesNotice":                       {lookupBounded, "tells a dashboard that a project's schedules changed only when streamCanRead, which carries the boundary, says it may read the project"},
 	"schedules_dispatch.go:poolRunQueued":                           {lookupInternal, "whether a run of a project waits in its pool's queue, for the hub's own scheduler; names nothing to anybody"},
 	"schedules_dispatch.go:projectLabel":                            {lookupInternal, "names a project in the notifier's message about its own schedule, sent to the hub's channels and its own customer's"},
 	"schedules_dispatch.go:queueScheduledPoolRun":                   {lookupInternal, "the hub's scheduler queues a schedule's run on the pool its project is bound to, a binding checked against the boundary when it was made; startQueuedPoolRun dispatches it through the path that refuses a held customer's run"},

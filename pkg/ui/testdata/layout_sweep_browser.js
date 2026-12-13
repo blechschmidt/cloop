@@ -577,6 +577,20 @@ const VIEWS = {
       && ${hasContent('#rtTable', '1234567abc')} && ${hasContent('#rtTable', 'deleted')}`,
     close: async () => { await cdp.eval(`(window.panelAct('requirements', 'showList'), true)`); },
   },
+  // The Tasks tab's Schedules section opened (Task 20546): a schedule with its
+  // long name, zone and refused firing, a review gate holding its task, and
+  // one cloop turned off with its note.
+  'tasks-schedules': {
+    widths: ['phone-320', 'phone-360', 'phone-390', 'tablet-768', 'laptop-1024', 'desktop-1280'],
+    open: async () => {
+      await openTab('tasks');
+      await waitFor(visible('#schedToggleBtn'), 'the Show schedules button');
+      if (await cdp.eval(`document.getElementById('schedBody').hidden`)) await click('#schedToggleBtn');
+    },
+    ready: `${hasContent('#schedBody', F.scheduleName)} && ${hasContent('#schedBody', 'Turned off by cloop')}
+      && ${hasContent('#schedBody', F.scheduleZone)} && ${hasContent('#schedBody', F.deviceName)}`,
+    close: async () => { if (!(await cdp.eval(`document.getElementById('schedBody').hidden`))) await click('#schedToggleBtn'); },
+  },
   // A customer's Billing view (Task 20530), opened from its row: the month's
   // tiles, the budget's meters and alert, the period's chart and tables, the
   // dedicated nodes with their Azure resource IDs and what the cloud billed.
@@ -647,6 +661,15 @@ async function openMoveDialog() {
   await waitFor(`${visible('#moveBtn')} && !document.getElementById('moveBtn').disabled`, 'the Move to… button');
   await click('#moveBtn');
   await waitFor(visible('#pm-body input[name="pmTarget"]'), 'the targets of a move');
+}
+
+// openSchedules opens the Tasks tab's Schedules section and waits for the
+// fixture's schedule (Task 20546).
+async function openSchedules() {
+  await openTab('tasks');
+  await waitFor(visible('#schedToggleBtn'), 'the Show schedules button');
+  if (await cdp.eval(`document.getElementById('schedBody').hidden`)) await click('#schedToggleBtn');
+  await waitFor(visible('#schedBody [data-act="edit"]'), 'the schedule\'s Edit button');
 }
 
 const OPENERS = {
@@ -1072,6 +1095,30 @@ const OPENERS = {
       await click('#pm-body [data-act="review"]');
     },
     ready: `${hasText('#pm-body', 'Clean up')} && ${hasText('#pm-body', F.deviceName)}`,
+  },
+  // The schedule dialog (Task 20546): editing the fixture's schedule, with its
+  // long name, zone, task and the preview of its next firings; and a new one
+  // started from a preset, with the presets' row.
+  'sc-overlay': {
+    open: async () => {
+      await openSchedules();
+      // The fixture's schedule by its name: the list is sorted by name, and
+      // the hostile fixture's names sort the other one first.
+      const card = await cdp.eval(`(() => { const c = [...document.querySelectorAll('#schedBody .sc-card')]
+        .find(c => (c.querySelector('.sc-name') || {}).textContent === ${q(F.scheduleName)}); return c ? c.id : ''; })()`);
+      if (!card) throw new Error('the fixture\'s schedule is not listed');
+      await click('#' + card + ' [data-act="edit"]');
+    },
+    ready: `${visible('#sc-box')} && ${hasText('#sc-preview', F.scheduleZone)} && ${hasText('#sc-preview', 'every weekday')}`,
+  },
+  'sc-overlay#new': {
+    open: async () => {
+      await openSchedules();
+      await click('#schedBody [data-act="add"]');
+      await waitFor(visible('#sc-presets [data-act="preset"]'), 'the presets');
+      await click('#sc-presets [data-act="preset"]');
+    },
+    ready: `${visible('#sc-presets')} && ${hasText('#sc-preview', 'every Monday')}`,
   },
   'harness-cred-overlay': {
     open: async () => {
