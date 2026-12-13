@@ -78,6 +78,31 @@ func alertThreshold(cfg config.BudgetConfig) float64 {
 // It fires desktop/webhook alerts when the alert threshold is crossed.
 // notifyCfg controls which notification channels are active (may be zero value to skip).
 func Check(workDir string, cfg config.BudgetConfig, notifyCfg config.NotifyConfig) (CheckResult, error) {
+	result, err := measure(workDir, cfg)
+	if err != nil {
+		return result, err
+	}
+	if result.ThresholdAlertUSD {
+		fireThresholdAlert(
+			fmt.Sprintf("%.0f%% of daily USD budget used ($%.4f / $%.4f)",
+				result.Stats.TotalUSD/cfg.DailyUSDLimit*100, result.Stats.TotalUSD, cfg.DailyUSDLimit),
+			notifyCfg,
+		)
+	}
+	if result.ThresholdAlertTokens {
+		fireThresholdAlert(
+			fmt.Sprintf("%.0f%% of daily token budget used (%d / %d tokens)",
+				float64(result.Stats.TotalTokens)/float64(cfg.DailyTokenLimit)*100, result.Stats.TotalTokens,
+				cfg.DailyTokenLimit),
+			notifyCfg,
+		)
+	}
+	return result, nil
+}
+
+// measure is Check without its alerts: today's usage against cfg's daily
+// limits, the thresholds crossed recorded and not announced.
+func measure(workDir string, cfg config.BudgetConfig) (CheckResult, error) {
 	stats, err := DailyUsage(workDir)
 	if err != nil {
 		return CheckResult{}, err
@@ -90,15 +115,8 @@ func Check(workDir string, cfg config.BudgetConfig, notifyCfg config.NotifyConfi
 		result.USDRemaining = cfg.DailyUSDLimit - stats.TotalUSD
 		if stats.TotalUSD >= cfg.DailyUSDLimit {
 			result.USDExceeded = true
-		} else {
-			pct := stats.TotalUSD / cfg.DailyUSDLimit * 100
-			if pct >= threshold {
-				result.ThresholdAlertUSD = true
-				fireThresholdAlert(
-					fmt.Sprintf("%.0f%% of daily USD budget used ($%.4f / $%.4f)", pct, stats.TotalUSD, cfg.DailyUSDLimit),
-					notifyCfg,
-				)
-			}
+		} else if stats.TotalUSD/cfg.DailyUSDLimit*100 >= threshold {
+			result.ThresholdAlertUSD = true
 		}
 	}
 
@@ -106,15 +124,8 @@ func Check(workDir string, cfg config.BudgetConfig, notifyCfg config.NotifyConfi
 		result.TokensRemaining = cfg.DailyTokenLimit - stats.TotalTokens
 		if stats.TotalTokens >= cfg.DailyTokenLimit {
 			result.TokensExceeded = true
-		} else {
-			pct := float64(stats.TotalTokens) / float64(cfg.DailyTokenLimit) * 100
-			if pct >= threshold {
-				result.ThresholdAlertTokens = true
-				fireThresholdAlert(
-					fmt.Sprintf("%.0f%% of daily token budget used (%d / %d tokens)", pct, stats.TotalTokens, cfg.DailyTokenLimit),
-					notifyCfg,
-				)
-			}
+		} else if float64(stats.TotalTokens)/float64(cfg.DailyTokenLimit)*100 >= threshold {
+			result.ThresholdAlertTokens = true
 		}
 	}
 
@@ -178,59 +189,19 @@ func Enforce(workDir string, cfg config.BudgetConfig, notifyCfg config.NotifyCon
 	globalCfg, _ := globalbudget.Load()
 
 	lim := EffectiveLimits(cfg, globalCfg)
-	effectiveUSDLimit := lim.DailyUSD
-	effectiveTokenLimit := lim.DailyTokens
 
 	// Check per-project limits (with effective limits applied).
-	if effectiveUSDLimit > 0 || effectiveTokenLimit > 0 {
-		effectiveCfg := cfg
-		effectiveCfg.DailyUSDLimit = effectiveUSDLimit
-		effectiveCfg.DailyTokenLimit = effectiveTokenLimit
-
-		result, err := Check(workDir, effectiveCfg, notifyCfg)
+	if lim.DailyUSD > 0 || lim.DailyTokens > 0 {
+		result, err := Check(workDir, effectiveConfig(cfg, lim), notifyCfg)
 		if err == nil {
-			if result.USDExceeded {
-				suffix := ""
-				if cfg.GlobalUSDPct > 0 {
-					suffix = fmt.Sprintf(" (%.0f%% of global $%.4f limit)", cfg.GlobalUSDPct, globalCfg.DailyUSDLimit)
-				}
-				return fmt.Errorf(
-					"daily USD budget exceeded: spent $%.4f of $%.4f project limit%s — run 'cloop budget status' for details",
-					result.Stats.TotalUSD, effectiveUSDLimit, suffix,
-				)
-			}
-			if result.TokensExceeded {
-				suffix := ""
-				if cfg.GlobalTokenPct > 0 {
-					suffix = fmt.Sprintf(" (%.0f%% of global %d token limit)", cfg.GlobalTokenPct, globalCfg.DailyTokenLimit)
-				}
-				return fmt.Errorf(
-					"daily token budget exceeded: used %d of %d token project limit%s — run 'cloop budget status' for details",
-					result.Stats.TotalTokens, effectiveTokenLimit, suffix,
-				)
+			if err := projectExceeded(result, cfg, globalCfg, lim); err != nil {
+				return err
 			}
 		}
 	}
-
-	// Check global limits (total across all projects).
-	if globalCfg.DailyUSDLimit > 0 || globalCfg.DailyTokenLimit > 0 {
-		globalStats, err := globalbudget.DailyUsage()
-		if err == nil {
-			if globalCfg.DailyUSDLimit > 0 && globalStats.TotalUSD >= globalCfg.DailyUSDLimit {
-				return fmt.Errorf(
-					"global daily USD budget exceeded: $%.4f of $%.4f spent across all projects — run 'cloop budget status --global' for details",
-					globalStats.TotalUSD, globalCfg.DailyUSDLimit,
-				)
-			}
-			if globalCfg.DailyTokenLimit > 0 && globalStats.TotalTokens >= globalCfg.DailyTokenLimit {
-				return fmt.Errorf(
-					"global daily token budget exceeded: %d of %d tokens used across all projects — run 'cloop budget status --global' for details",
-					globalStats.TotalTokens, globalCfg.DailyTokenLimit,
-				)
-			}
-		}
+	if err := globalExceeded(globalCfg); err != nil {
+		return err
 	}
-
 	// Claude Code subscription usage caps live in cfg.ClaudeCode.Max*Pct and are
 	// enforced by orchestrator.enforceClaudeCodeLimits via
 	// ratelimit.EnforceSubscriptionLimits. We deliberately do not duplicate that
@@ -246,6 +217,82 @@ func Enforce(workDir string, cfg config.BudgetConfig, notifyCfg config.NotifyCon
 	// within five hours. Next to the caps it carries the window's reset, is
 	// waited out when that is near, and is resumed by the hub when it is not.
 
+	return nil
+}
+
+// Exceeded returns the error Enforce would return for cfg on a host whose
+// host-wide budget is global, and fires no alert: for a caller that asks
+// whether a run would be stopped by its budget before it starts one — the
+// hub's schedule dispatcher (Task 20545), where an alert would be sent for a
+// run that was never started, and a desktop notification is a process the hub
+// must not spawn.
+func Exceeded(workDir string, cfg config.BudgetConfig, global globalbudget.GlobalBudgetConfig) error {
+	lim := EffectiveLimits(cfg, global)
+	if lim.DailyUSD > 0 || lim.DailyTokens > 0 {
+		result, err := measure(workDir, effectiveConfig(cfg, lim))
+		if err == nil {
+			if err := projectExceeded(result, cfg, global, lim); err != nil {
+				return err
+			}
+		}
+	}
+	return globalExceeded(global)
+}
+
+// effectiveConfig is cfg with lim's daily caps in force.
+func effectiveConfig(cfg config.BudgetConfig, lim Limits) config.BudgetConfig {
+	cfg.DailyUSDLimit, cfg.DailyTokenLimit = lim.DailyUSD, lim.DailyTokens
+	return cfg
+}
+
+// projectExceeded is Enforce's refusal for a project's own daily caps, lim,
+// spent as result says.
+func projectExceeded(result CheckResult, cfg config.BudgetConfig, global globalbudget.GlobalBudgetConfig, lim Limits) error {
+	if result.USDExceeded {
+		suffix := ""
+		if cfg.GlobalUSDPct > 0 {
+			suffix = fmt.Sprintf(" (%.0f%% of global $%.4f limit)", cfg.GlobalUSDPct, global.DailyUSDLimit)
+		}
+		return fmt.Errorf(
+			"daily USD budget exceeded: spent $%.4f of $%.4f project limit%s — run 'cloop budget status' for details",
+			result.Stats.TotalUSD, lim.DailyUSD, suffix,
+		)
+	}
+	if result.TokensExceeded {
+		suffix := ""
+		if cfg.GlobalTokenPct > 0 {
+			suffix = fmt.Sprintf(" (%.0f%% of global %d token limit)", cfg.GlobalTokenPct, global.DailyTokenLimit)
+		}
+		return fmt.Errorf(
+			"daily token budget exceeded: used %d of %d token project limit%s — run 'cloop budget status' for details",
+			result.Stats.TotalTokens, lim.DailyTokens, suffix,
+		)
+	}
+	return nil
+}
+
+// globalExceeded is Enforce's refusal for the host-wide daily caps, across
+// every project.
+func globalExceeded(global globalbudget.GlobalBudgetConfig) error {
+	if global.DailyUSDLimit <= 0 && global.DailyTokenLimit <= 0 {
+		return nil
+	}
+	globalStats, err := globalbudget.DailyUsage()
+	if err != nil {
+		return nil
+	}
+	if global.DailyUSDLimit > 0 && globalStats.TotalUSD >= global.DailyUSDLimit {
+		return fmt.Errorf(
+			"global daily USD budget exceeded: $%.4f of $%.4f spent across all projects — run 'cloop budget status --global' for details",
+			globalStats.TotalUSD, global.DailyUSDLimit,
+		)
+	}
+	if global.DailyTokenLimit > 0 && globalStats.TotalTokens >= global.DailyTokenLimit {
+		return fmt.Errorf(
+			"global daily token budget exceeded: %d of %d tokens used across all projects — run 'cloop budget status --global' for details",
+			globalStats.TotalTokens, global.DailyTokenLimit,
+		)
+	}
 	return nil
 }
 

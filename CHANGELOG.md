@@ -631,6 +631,46 @@ schema and the hub's HTTP API may change in any release.
   (skip, or run once) what a firing claimed more than ten minutes late does.
   (Task 20544)
 
+- **The hub fires schedules, and starts a run for their tasks acting for the
+  schedule's owner.** The hub-cluster leader runs a dispatcher
+  (`pkg/scheduler`) that sleeps until the next firing, at most fifteen
+  seconds, and wakes when a schedule changes. For each due firing it checks the
+  owner, claims the firing, creates its task and, when the project has no run,
+  starts one through the Run button's own dispatch: the owner's Claude or
+  Copilot credential under the rules an automatic resume follows, one of their
+  concurrency slots for the run's life, and their budget. The run is recorded
+  as theirs, so a resume or failover of it acts for them too. A project on an
+  executor pool queues for a runner, and one on a device that another member
+  holds the connection to is handed to that member. A gate that would refuse
+  the run (the owner's quota or budget, the project's or the host's budget,
+  their credential, a held customer, a move, the executor's access list, the
+  disk floor, a subscription cap, or a hub that refuses host processes for a
+  host-bound project) skips the firing with the reason. Nothing is created and
+  no run is forced. An executor's access list is met as the owner's own Run
+  would meet it, and a project a person stopped stays stopped: the firing
+  creates its task and the run waits for Run. An owner who was offboarded, is denied, left the project's
+  customer or is no longer a maintainer of the project, judged with the claims
+  of their newest live sign-in, loses the schedule. The firing creates nothing,
+  and the schedule is disabled with a note and a `schedule.disabled` message to
+  the notification webhooks. Where a role could come from a claim only a
+  sign-in carries and the owner has no live one, the firing is skipped and the
+  schedule kept. After downtime a schedule fires at most once, decided by its
+  missed-run policy, never in a burst. A member that takes over the lead
+  finishes the claims and undecided runs a stopped one left: at once when that
+  member is gone, after a minute otherwise. Exactly one process takes each
+  run's decision, and deleting a schedule, or its project, settles what its
+  firings left unfinished. Each firing's ledger row now says
+  why it was skipped and what it did about a run (migration 0118, additive).
+  Audit actions `schedule.skipped` and `schedule.disabled` are new, and
+  `schedule.fire` is renamed `schedule.fired`; no released build wrote it.
+  Metrics `cloop_schedule_firings_total{outcome}`,
+  `cloop_schedule_lag_seconds` and `cloop_schedule_runs_total{run}` are new.
+  Dashboards that may read the project get a `schedule_instance` WebSocket
+  message for each new task. `retention.schedule_firing_days` (default 90)
+  prunes firings, and removing a project deletes its schedules. Schedules fire
+  only from `cloop ui`. `cloop serve` serves one project with nobody to act
+  for, so it fires none. (Task 20545)
+
 - **An end-to-end suite shows that a proxy-only credential never reaches a
   workload.** `tests/egressinject` (`make test-egressinject`, and a step of
   CI's flagship job) starts a hub with its own secret key and a container

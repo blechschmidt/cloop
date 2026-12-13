@@ -931,8 +931,17 @@ const (
 	ActionScheduleUpdate Action = "schedule.update"
 	// ActionScheduleDelete records a schedule deleted: it fires no more.
 	ActionScheduleDelete Action = "schedule.delete"
-	// ActionScheduleFire records a schedule's firing creating a task.
-	ActionScheduleFire Action = "schedule.fire"
+	// ActionScheduleFired records a schedule's firing creating a task.
+	ActionScheduleFired Action = "schedule.fired"
+	// ActionScheduleSkipped records a schedule's firing that created no task:
+	// its overlap or missed-run policy skipped it, a gate refused the run it
+	// would have started, or its owner may no longer be acted for (Task
+	// 20545).
+	ActionScheduleSkipped Action = "schedule.skipped"
+	// ActionScheduleDisabled records cloop disabling a schedule by itself:
+	// its owner may no longer be acted for, or its stored definition stopped
+	// compiling (Task 20545).
+	ActionScheduleDisabled Action = "schedule.disabled"
 
 	// ── team ───────────────────────────────────────────────────────────────
 

@@ -59,6 +59,15 @@ type resumeHub struct {
 
 func newResumeHub(t *testing.T) *resumeHub {
 	t.Helper()
+	return newResumeHubWith(t, false)
+}
+
+// newResumeHubWith is newResumeHub, with durable sessions — the session table
+// `cloop ui` keeps on a hub with single sign-on — when durable is set: what
+// reads a person's claims without their request, as the schedule dispatcher
+// does (Task 20545), finds them there.
+func newResumeHubWith(t *testing.T, durable bool) *resumeHub {
+	t.Helper()
 	// People run the hub's own directory here, which the host sandbox
 	// refuses them; what is under test is whose account a resume acts for.
 	withHostSandboxMode(t, config.HostSandboxOff)
@@ -92,6 +101,20 @@ func newResumeHub(t *testing.T) *resumeHub {
 
 	idp := newUIFakeIdP(t)
 	srv, ts := newOIDCTestServer(t, idp, "", nil)
+	if durable {
+		store, err := srv.OpenSessionStore()
+		if err != nil {
+			t.Fatalf("OpenSessionStore: %v", err)
+		}
+		cfg := oidcauth.Config{Enabled: true, Issuer: idp.server.URL, ClientID: "cloop-dashboard",
+			ClientSecret: "test-secret", RedirectURL: ts.URL + "/auth/callback", Store: store}
+		srv.InstallOIDCHooks(&cfg)
+		auth, err := oidcauth.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.OIDC = auth
+	}
 	resolver, err := authz.New(authz.Config{Bindings: []authz.Binding{
 		{Claim: authz.ClaimGroup, Value: "engineers", Role: authz.RoleOperator},
 		{Claim: authz.ClaimGroup, Value: "owners", Role: authz.RoleAdmin},

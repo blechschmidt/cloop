@@ -171,6 +171,7 @@ func renderRetention(rep *janitor.Report, pol janitor.Policy) {
 		{"telemetry", rep.Telemetry, "row"},
 		{"knowledge", rep.Knowledge, "row"},
 		{"usage-ledger", rep.Usage, "row"},
+		{"schedule-history", rep.Schedules, "row"},
 		{"vacuum", rep.Vacuum, "file"},
 		{"wal", rep.WAL, "file"},
 	}

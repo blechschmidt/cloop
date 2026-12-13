@@ -2226,8 +2226,9 @@ jobs:
     # The failover step (Task 20396) waits out the supervisor's production
     # probe timing twice — about a minute per lost agent — hence the room. The
     # revocation step (Task 20419) builds a static cloop for its sandbox image
-    # on top.
-    timeout-minutes: 32
+    # on top. The schedule step (Task 20545) waits out a frozen leader's lease,
+    # about a minute.
+    timeout-minutes: 39
 
     steps:
       - name: Checkout code
@@ -2296,6 +2297,33 @@ jobs:
           if races=$(grep -rl "WARNING: DATA RACE" "$TMPDIR" --include='*.log'); then
             echo "$races"
             echo "::error::a hub member or the runner reported a data race (files above)"
+            # shellcheck disable=SC2086 # one word per file
+            go run ./scripts/ci-annotate $races
+            exit 1
+          fi
+
+      # Schedules (Task 20545): the leader claims a firing and is killed
+      # before it creates the task, then a leader claims one and is frozen
+      # there until the next has fired it; each firing must have exactly one
+      # task. Most of its time is the frozen leader's lease running out.
+      - name: Fire a schedule from two members
+        timeout-minutes: 7 # observed locally: ~105s with a plain binary
+        env:
+          CLOOP_CLUSTER_E2E: "1"
+          CLOOP_CLUSTER_BIN: /tmp/cloop-cluster-bin
+          CLOOP_CLUSTER_KEEP: "1"
+          TMPDIR: /tmp/cloop-cluster-e2e-schedules
+        run: |
+          set -euo pipefail
+          mkdir -p "$TMPDIR"
+          go test ./tests/cluster/ -run TestAScheduleFiresOnceWhenItsLeaderDiesOrStalls -v -count=1 -timeout 6m 2>&1 | tee /tmp/cluster-schedules.log
+          grep -qE '^--- PASS: TestAScheduleFiresOnceWhenItsLeaderDiesOrStalls \(' /tmp/cluster-schedules.log || {
+            echo "::error::go test succeeded but TestAScheduleFiresOnceWhenItsLeaderDiesOrStalls did not pass — it was skipped"
+            exit 1
+          }
+          if races=$(grep -rl "WARNING: DATA RACE" "$TMPDIR" --include='*.log'); then
+            echo "$races"
+            echo "::error::a hub member reported a data race (files above)"
             # shellcheck disable=SC2086 # one word per file
             go run ./scripts/ci-annotate $races
             exit 1

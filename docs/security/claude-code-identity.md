@@ -490,6 +490,67 @@ removed from a project's members, or from the group that a role mapping or an
 access list names, is still acted for until a deny binding names them.
 Offboarding writes one.
 
+### Scheduled runs
+
+A project's schedule creates a task at each firing and, when the project has no
+run, starts one. Nobody asks for that run either, so it acts for the person the
+schedule names as its owner, through the same account rules as a resume: their
+directory on an executor that shares the hub's filesystem, with the ambient
+token cleared, and their personal grants on an isolating one. The run is
+recorded as started by them, so a resume or failover of it acts for them too.
+It is billed to them and holds one of their concurrency slots.
+
+The hub's cluster leader fires schedules (`pkg/scheduler`, wired in
+`pkg/ui/schedules_dispatch.go`). Before every firing it checks the owner:
+
+- They must still be someone the hub acts for: not deactivated, offboarded or
+  denied, not denied on the project, and not outside the customer the project
+  belongs to. If any of these fails, the firing creates nothing and the schedule
+  is disabled, with a note in plain words and a `schedule.disabled` message to
+  the [notification webhooks](../reference/configuration.md#approval-notifications-notifications). The note says
+  "may no longer be acted for", never why: as for a resume, the reason is for
+  the hub's operators.
+- They must still be a maintainer of the project, judged the way a request of
+  theirs would be, with the claims of their newest live sign-in when they have
+  one. An owner who is no longer a maintainer loses the schedule in the same
+  way.
+- When a role could come from a claim only a sign-in carries (a group, role,
+  username or oid binding, or a team that follows an identity-provider group)
+  and they have no live sign-in, the hub cannot confirm the role. The firing is
+  skipped as refused and the schedule is kept, so it fires again once they have
+  signed in. Groups the identity provider provisions over SCIM need no sign-in.
+
+The run must then pass every gate the Run button applies, for the owner: the
+project's directory and customer, a move in progress, the executor or pool and
+its access list, the starter rules above for their Claude or Copilot
+credential, their concurrency slot and daily budget, the project's and the
+host's daily budgets, the disk floor and the subscription caps. A refusal skips
+the firing with the reason. Nothing is created and no run is forced, and the
+next firing asks again. On a hub that refuses host processes, a project bound
+to the host is refused like any other run, so no firing starts a harness on the
+hub's host.
+
+Two of those gates are stricter than for a resume. An executor's access list
+is met as the owner's own Run would meet it, against who they are and the
+claims of their newest live sign-in: a resume carries on a run that was already
+admitted, a firing starts a new one. And a project that a person stopped stays
+stopped: the firing creates its task, and the run waits for someone to press
+Run. The owner is judged again when the run is decided, so a run that a member
+decides after taking over the lead, possibly long after the firing, acts on the
+owner's standing at that moment. The reasons a firing records are the ones
+the project's readers may see: which quota refused the run, never how much the
+owner spent.
+
+This is tested by `TestAFiringStartsARunActingForItsOwner` (a stub `claude`
+sees the owner's directory and no ambient token),
+`TestAnOwnerWhoIsNoLongerAMaintainerLosesTheSchedule`,
+`TestAnOwnerTheHubCannotConfirmIsRefusedNotDisabled`,
+`TestAnOffboardedOwnersScheduleIsDisabled`,
+`TestAFiringWithoutTheOwnersClaudeLoginIsRefused`,
+`TestAFiringNeverStartsAHarnessOnAHubThatRefusesHostProcesses`,
+`TestAScheduledRunMeetsTheExecutorsAccessList` and
+`TestAFiringDoesNotUndoAPersonsStop`.
+
 ---
 
 ## Callers with no identity

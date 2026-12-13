@@ -15,7 +15,8 @@
 //	ErrSchemaMismatch  → 500 Internal Server Error
 //	ErrCorruptTaskColumn → 500 Internal Server Error
 //	ErrScheduleNotFound  → 404 Not Found
-//	ErrScheduleNameTaken, ErrFiringClaimed, ErrFiringNotDue → 409 Conflict
+//	ErrScheduleNameTaken, ErrFiringClaimed, ErrFiringNotDue,
+//	ErrScheduleCannotFire → 409 Conflict
 //	schedule.ErrInvalid  → 400 Bad Request
 //
 // All these errors are safe targets for errors.Is. Internal helpers wrap
@@ -244,6 +245,11 @@ var (
 
 	// ErrFiringNotDue indicates a claim named a firing that is still to come.
 	ErrFiringNotDue = errors.New("statedb: the schedule's firing is not due")
+
+	// ErrScheduleCannotFire indicates a claim found the schedule's stored
+	// definition no longer compiles — a zone the zone database stopped
+	// knowing — and disabled the schedule, with a note saying why.
+	ErrScheduleCannotFire = errors.New("statedb: the schedule cannot fire, and was disabled")
 )
 
 // classifyDriverErr inspects a raw error returned by the modernc.org/sqlite
@@ -326,7 +332,8 @@ func HTTPStatus(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, ErrStaleVersion), errors.Is(err, ErrRequirementCheckRunning),
 		errors.Is(err, ErrRequirementSpecChanged), errors.Is(err, ErrAttachmentExists),
-		errors.Is(err, ErrScheduleNameTaken), errors.Is(err, ErrFiringClaimed), errors.Is(err, ErrFiringNotDue):
+		errors.Is(err, ErrScheduleNameTaken), errors.Is(err, ErrFiringClaimed), errors.Is(err, ErrFiringNotDue),
+		errors.Is(err, ErrScheduleCannotFire):
 		return http.StatusConflict
 	case errors.Is(err, schedule.ErrInvalid):
 		return http.StatusBadRequest

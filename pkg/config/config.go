@@ -160,6 +160,8 @@ const (
 	RetentionUsageEventDaysUpper          = 3650
 	RetentionUsageHourlyDaysLower         = 1
 	RetentionUsageHourlyDaysUpper         = 3650
+	RetentionScheduleFiringDaysLower      = 1
+	RetentionScheduleFiringDaysUpper      = 3650
 
 	// RetentionRowsLower is the floor every row ceiling shares. Below a
 	// hundred, a ceiling stops bounding a table and starts emptying it, and a
@@ -558,6 +560,13 @@ type RetentionConfig struct {
 	// UsageHourlyDays deletes the usage ledger's hourly rollups this many
 	// days on; the daily rollups keep their sums for good. Default 400.
 	UsageHourlyDays int `yaml:"usage_hourly_days,omitempty"`
+
+	// ScheduleFiringDays deletes the record of a schedule's firings this many
+	// days after they were due — what each created or why it was skipped,
+	// and what it did about a run — and the rows of schedules deleted that
+	// long ago once no firing names them (Task 20545). The tasks the firings
+	// created are the project's and are never touched. Default 90.
+	ScheduleFiringDays int `yaml:"schedule_firing_days,omitempty"`
 }
 
 // RetentionEnabled reports whether the janitor should run, resolving the
@@ -592,6 +601,8 @@ func (r *RetentionConfig) rowLimitFields() []rowLimitField {
 			RetentionUsageEventDaysLower, RetentionUsageEventDaysUpper},
 		{"retention.usage_hourly_days", &r.UsageHourlyDays,
 			RetentionUsageHourlyDaysLower, RetentionUsageHourlyDaysUpper},
+		{"retention.schedule_firing_days", &r.ScheduleFiringDays,
+			RetentionScheduleFiringDaysLower, RetentionScheduleFiringDaysUpper},
 		{"retention.provider_call_max_rows", &r.ProviderCallMaxRows, RetentionRowsLower, RetentionRowsUpper},
 		{"retention.step_max_rows", &r.StepMaxRows, RetentionRowsLower, RetentionRowsUpper},
 		{"retention.event_max_rows", &r.EventMaxRows, RetentionRowsLower, RetentionRowsUpper},

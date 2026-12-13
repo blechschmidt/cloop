@@ -442,6 +442,9 @@ func (s *Server) startClusterBus() {
 	// A budget share changed on another member (Task 20535): this member's
 	// dashboards of its people re-read their Budget tab.
 	n.Subscribe(busTopicBudgetShares, s.onBusBudgetShares)
+	// A firing on the leader created a task (Task 20545): this member's
+	// dashboards that may read the project hear of it.
+	n.Subscribe(busTopicScheduleInstance, s.onBusScheduleInstance)
 	// Another process took a hub CA rotation step (Task 20438): re-read the
 	// CAs now rather than at the next minute's tick, and report on them soon
 	// (Task 20446).
@@ -663,6 +666,10 @@ func (s *Server) onBusInvalidate(ev hubcluster.Event) {
 		// A grant request or a token changed on another member (Task
 		// 20427): if this member leads, its notifier passes now.
 		s.nudgeLocalApprovalNotify()
+	case invalidateSchedules:
+		// A schedule changed on another member (Task 20545): if this
+		// member leads, its dispatcher reads them again now.
+		s.scheduleDispatcher().Wake()
 	case invalidateAgent:
 		var p agentInvalidation
 		if err := ev.Decode(&p); err == nil {

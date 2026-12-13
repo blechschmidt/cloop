@@ -1655,6 +1655,52 @@ A source that keeps failing shows the reason on the source itself:
 `cloop knowledge sources` prints each source's status and last error, with
 credentials removed.
 
+## Schedules
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `cloop_schedule_firings_total` | counter | `outcome` |
+| `cloop_schedule_lag_seconds` | histogram | |
+| `cloop_schedule_runs_total` | counter | `run` |
+
+The hub-cluster leader fires every project's schedules. At each firing it
+claims the firing, creates the task and, when the project has no run, starts
+one acting for the schedule's owner. A member that becomes leader finishes what
+a stopped one claimed, so each member counts what it did, and the sum across
+members is the cluster's.
+
+`cloop_schedule_firings_total` counts settled firings by `outcome`:
+
+| `outcome` | Meaning |
+| --- | --- |
+| `created` | the firing's task exists, whether this process claimed the firing or finished a claim another left |
+| `skipped_overlap` | an earlier task of the schedule was still pending or running |
+| `skipped_missed` | the firing was claimed more than ten minutes late, after downtime, and the schedule skips missed firings |
+| `skipped_refused` | a gate the run must pass refused it: the owner's budget or quota, their Claude or Copilot credential, a held customer, the disk floor, the executor's access list, or an owner the hub could not confirm without a recent sign-in |
+| `skipped_owner` | the owner may no longer be acted for, so the schedule was disabled |
+| `failed` | the firing was claimed and its task could not be created yet; a later pass finishes it |
+
+`cloop_schedule_lag_seconds` is how long after it was due each firing was
+claimed. On a healthy hub nearly all of it is under a second. A catch-up after
+downtime is one late observation per schedule, because a schedule fires at most
+once when the hub comes back.
+
+`cloop_schedule_runs_total` counts what firings that created a task did about a
+run, by `run`: `started`, `queued` (for an executor pool's runner), `handed`
+(started by the member holding the project's device), `joined` (a run was in
+progress and takes the task up), `gate` (the task is a review gate), `held` (a
+review gate earlier in the plan stops any run), `refused` (a gate refused the
+run after the task was created), `failed` (the dispatch failed) and `settled`
+(someone ran the task before a later pass decided its run).
+
+```promql
+increase(cloop_schedule_firings_total{outcome=~"skipped_refused|skipped_owner|failed"}[1h]) > 0
+histogram_quantile(0.99, sum by (le) (rate(cloop_schedule_lag_seconds_bucket[1h]))) > 60
+```
+
+Each firing's ledger row and its `schedule.fired` or `schedule.skipped` audit
+row say why, in the words the project's readers see.
+
 ## Project moves
 
 | Metric | Type | Labels |

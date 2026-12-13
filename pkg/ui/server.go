@@ -761,6 +761,9 @@ type Server struct {
 	// the leader's schedule and the syncs people ask this member for. See
 	// knowledge_sync.go.
 	knowledgeSync knowledgeSyncState
+	// schedules is this member's schedule dispatcher (Task 20545): the
+	// leader fires every project's schedules. See schedules_dispatch.go.
+	schedules scheduleState
 	// cloudCost is the cloud whose bill cloud_cost passes through, made
 	// when the leader first needs it (Task 20526). See cloudcost.go.
 	cloudCost cloudCostState
@@ -1681,6 +1684,13 @@ func (s *Server) Run(ctx context.Context) error {
 	// live in the control plane a run cannot reach (Task 20544): what the
 	// orchestrator used to honour itself. See schedules_legacy.go.
 	s.runLeaderDuty(watcherCtx, "legacy-recurrence", s.watchLegacyRecurrence)
+	// Fires every project's schedules (Task 20545): claims each due firing,
+	// creates its task and, when the project has no run, starts one acting
+	// for the schedule's owner through the gates the Run button applies. A
+	// leader duty so a cluster fires each schedule once; the claim's
+	// compare-and-swap keeps two members from ever creating two tasks for
+	// one firing. See schedules_dispatch.go.
+	s.runLeaderDuty(watcherCtx, "schedules", s.watchSchedules)
 	// Restarts at once a run that stopped because a project it read stopped
 	// listing it (Task 20501), or that finished the plan it was sent while
 	// work was added on the hub (Task 20516) — on every member, not only the
@@ -8331,6 +8341,12 @@ func (s *Server) handleProjectDelete(w http.ResponseWriter, r *http.Request) {
 	// credential for whatever is registered here next.
 	if err := s.dropProjectBindings(r, entry); err != nil {
 		jsonErr(w, "could not end the project's credential bindings, so it was not removed: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// And its schedules (Task 20545): keyed by path, a schedule left standing
+	// would fire, acting for its owner, in whatever is registered here next.
+	if err := s.dropProjectSchedules(r, entry); err != nil {
+		jsonErr(w, "could not delete the project's schedules, so it was not removed: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 

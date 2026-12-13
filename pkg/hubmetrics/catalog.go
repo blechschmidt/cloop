@@ -1382,6 +1382,40 @@ var (
 	})
 )
 
+// Schedule dispatch (Task 20545). The cluster leader fires every project's
+// schedules (pkg/scheduler): it claims each due firing, creates its task and,
+// when the project has no run, starts one acting for the schedule's owner. A
+// member that took over finishes what a stopped one claimed, so the counters
+// are per process and their sum is the cluster's. `outcome` is
+// schedule.Outcome (created, skipped_overlap, skipped_missed, skipped_refused,
+// skipped_owner) or failed; `run` is schedule.Run without due.
+var (
+	ScheduleFirings = Default.MustRegister(Definition{
+		Name:   "cloop_schedule_firings_total",
+		Help:   "Schedule firings this hub process settled, by outcome: created (the firing's task exists, whether this process claimed it or finished a claim another left), skipped_overlap (an earlier task of the schedule is unfinished), skipped_missed (claimed later than the grace after downtime, under the skip policy), skipped_refused (a gate the run must pass refused it: a budget, a quota, the owner's credential, a held customer, the disk floor), skipped_owner (the owner may no longer be acted for; the schedule is disabled), failed (the claim was made but its task could not be created yet; a later pass finishes it).",
+		Type:   TypeCounter,
+		Labels: []string{"outcome"},
+	})
+
+	ScheduleLag = Default.MustRegister(Definition{
+		Name:    "cloop_schedule_lag_seconds",
+		Help:    "How long after it was due each schedule firing was claimed, whatever it then did. A firing claimed later than the grace (ten minutes) is a missed one, and its schedule's missed-run policy decides it.",
+		Type:    TypeHistogram,
+		Buckets: []float64{1, 5, 15, 30, 60, 300, 600, 1800, 3600, 21600, 86400},
+	})
+
+	ScheduleRuns = Default.MustRegister(Definition{
+		Name:   "cloop_schedule_runs_total",
+		Help:   "What firings that created a task did about a run of their project, by run: started, queued (for an executor pool's runner), handed (to the hub member holding the project's device), joined (a run was in progress), gate (the task is a review gate), held (a review gate earlier in the plan stops any run), refused (a gate refused the run after the task was created), failed (the dispatch failed), settled (the task was no longer waiting when a later pass decided its run).",
+		Type:   TypeCounter,
+		Labels: []string{"run"},
+	})
+)
+
+// ScheduleFiringFailed is the outcome of a firing this process claimed and
+// could not create the task of yet.
+const ScheduleFiringFailed = "failed"
+
 // What a knowledge sync did with one document, and the kind of a source this
 // build has no connector for.
 const (

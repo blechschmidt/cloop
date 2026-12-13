@@ -103,6 +103,16 @@ type Notice struct {
 	// alert is for beside the hub's administrators, for a receiver that
 	// routes by person.
 	Recipients []string `json:"recipients,omitempty"`
+
+	// The schedule, for schedule.disabled (Task 20545): which one, of which
+	// project (Project, and CustomerID when a customer owns it), whom it
+	// acted for and why the hub may no longer act for them, and the firing
+	// that found it out — which, with the schedule, makes the notice unique.
+	ScheduleID    string    `json:"schedule_id,omitempty"`
+	ScheduleName  string    `json:"schedule_name,omitempty"`
+	ScheduleOwner string    `json:"schedule_owner,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
+	FireAt        time.Time `json:"fire_at,omitempty"`
 }
 
 // Key is the notice's outbox key: the event and what it is about. Unique, so a
@@ -116,6 +126,8 @@ func (n Notice) Key() string {
 		id = n.ProjectKey + ":" + strconv.FormatInt(n.CheckID, 10)
 	case n.Event == config.NotifyEventBudgetThreshold:
 		id = n.AlertKey
+	case n.Event == config.NotifyEventScheduleDisabled:
+		id = n.ScheduleID + "@" + n.FireAt.UTC().Format(time.RFC3339Nano)
 	}
 	return n.Event + ":" + id
 }
@@ -123,7 +135,8 @@ func (n Notice) Key() string {
 // AboutCustomer returns the customer a notice is about, by ID and slug, and
 // false for a notice about no customer — every approval.
 func (n Notice) AboutCustomer() (id, slug string, ok bool) {
-	if n.Event == config.NotifyEventBudgetThreshold && n.CustomerID != "" {
+	if (n.Event == config.NotifyEventBudgetThreshold || n.Event == config.NotifyEventScheduleDisabled) &&
+		n.CustomerID != "" {
 		return n.CustomerID, n.Customer, true
 	}
 	return "", "", false

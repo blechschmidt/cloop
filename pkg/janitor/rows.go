@@ -44,6 +44,8 @@ type rowRetention struct {
 	knowledgeDeleted time.Duration
 	// usage is the usage ledger's retention.
 	usage metering.Retention
+	// scheduleFirings is how long schedule firings are kept; zero keeps them.
+	scheduleFirings time.Duration
 }
 
 func (p Policy) rowRetention() rowRetention {
@@ -58,6 +60,7 @@ func (p Policy) rowRetention() rowRetention {
 		telemetry:        statedb.RowRetention{MaxAge: p.TelemetryMaxAge},
 		knowledgeDeleted: p.KnowledgeDeletedMaxAge,
 		usage:            metering.Retention{RawMaxAge: p.UsageEventMaxAge, HourlyMaxAge: p.UsageHourlyMaxAge},
+		scheduleFirings:  p.ScheduleFiringMaxAge,
 	}
 }
 
@@ -108,6 +111,32 @@ func pruneRowTables(opts Options, pol Policy, rep *Report) {
 	}
 	rep.Knowledge = pruneKnowledge(db, ret.knowledgeDeleted, now, opts.DryRun)
 	rep.Usage = pruneUsage(db, ret.usage, now, opts)
+	rep.Schedules = pruneScheduleHistory(db, ret.scheduleFirings, now, opts.DryRun)
+}
+
+// pruneScheduleHistory deletes the record of schedule firings due longer ago
+// than maxAge, and the rows of schedules deleted that long ago that no firing
+// names any more (Task 20545). Only the control plane holds schedules; in a
+// project's database the tables are empty and the step deletes nothing.
+func pruneScheduleHistory(db *statedb.DB, maxAge time.Duration, now time.Time, dryRun bool) StepResult {
+	if maxAge <= 0 {
+		return StepResult{Reason: "disabled (schedule firings kept in full)"}
+	}
+	res, err := db.PruneScheduleHistory(now.Add(-maxAge), dryRun)
+	out := StepResult{Ran: true, Deleted: int(res.Rows())}
+	verb := "deleted"
+	if dryRun {
+		verb = "would delete"
+	}
+	if res.Rows() == 0 {
+		out.Reason = "no schedule firings or deleted schedules past their retention"
+	} else {
+		out.Reason = fmt.Sprintf("%s %d schedule firing(s) and %d deleted schedule(s)", verb, res.Firings, res.Schedules)
+	}
+	if err != nil {
+		out.Err = fmt.Errorf("janitor: schedule history retention: %w", err)
+	}
+	return out
 }
 
 // pruneUsage applies the usage ledger's retention: raw events and closed
@@ -170,7 +199,7 @@ func pruneKnowledge(db *statedb.DB, maxAge time.Duration, now time.Time, dryRun 
 // group as a whole could not run.
 func setRowSteps(rep *Report, res StepResult) {
 	rep.ProviderCalls, rep.Steps, rep.Events = res, res, res
-	rep.Costs, rep.Telemetry, rep.Knowledge, rep.Usage = res, res, res, res
+	rep.Costs, rep.Telemetry, rep.Knowledge, rep.Usage, rep.Schedules = res, res, res, res, res
 }
 
 // setRowGroupError records a failure of the whole group: the error once, on the

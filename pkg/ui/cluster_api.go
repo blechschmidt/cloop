@@ -60,6 +60,10 @@ func (s *Server) clusterInternalBypass(next http.Handler) http.Handler {
 			jsonOK(w, map[string]any{"ok": true, "member": s.hubInstanceID()})
 		case r.URL.Path == clusterAPIAutoResume && r.Method == http.MethodPost:
 			s.handleClusterAutoResume(w, r)
+		case r.URL.Path == clusterAPIScheduleRun && r.Method == http.MethodPost:
+			// The leader asks the member holding a project's device to
+			// decide a schedule task's run (Task 20545).
+			s.handleClusterScheduleRun(w, r)
 		case r.URL.Path == clusterAPILeases && r.Method == http.MethodGet:
 			s.handleClusterLeases(w, r)
 		case r.URL.Path == clusterAPIRevokeLease && r.Method == http.MethodPost:

@@ -393,6 +393,62 @@ const (
 	// OutcomeSkippedMissed: the firing was claimed too late, and its
 	// missed-run policy skipped it.
 	OutcomeSkippedMissed Outcome = "skipped_missed"
+	// OutcomeSkippedRefused: the firing would have created a task and started
+	// a run for it, and a gate every run must pass refused the run — the
+	// owner's budget is spent, they have no Claude credential the hub may
+	// use, the project's customer is held (Task 20545). No task is created and
+	// no run is forced; the next firing asks again.
+	OutcomeSkippedRefused Outcome = "skipped_refused"
+	// OutcomeSkippedOwner: the schedule's owner may no longer be acted for —
+	// offboarded, denied, or no longer a maintainer of the project — so the
+	// firing created nothing and cloop disabled the schedule (Task 20545).
+	OutcomeSkippedOwner Outcome = "skipped_owner"
+)
+
+// Skipped reports whether o is one of the outcomes that created no task.
+func (o Outcome) Skipped() bool {
+	switch o {
+	case OutcomeSkippedOverlap, OutcomeSkippedMissed, OutcomeSkippedRefused, OutcomeSkippedOwner:
+		return true
+	}
+	return false
+}
+
+// Run says what a firing that created its task did about a run of its
+// project (Task 20545): the hub starts one, acting for the schedule's owner,
+// when the project has none.
+type Run string
+
+const (
+	// RunDue: a run is to be decided once the task exists, and nothing has
+	// decided it yet — the process that claimed the firing stopped first. A
+	// later pass of the hub's dispatcher decides it.
+	RunDue Run = "due"
+	// RunStarted: the hub started a run of the project for the task.
+	RunStarted Run = "started"
+	// RunQueued: the project runs on an executor pool, and its run waits in
+	// the pool's queue for a runner.
+	RunQueued Run = "queued"
+	// RunHanded: the project runs on a device another hub member holds the
+	// connection to, which was asked to start the run.
+	RunHanded Run = "handed"
+	// RunJoined: a run of the project was already in progress; it takes the
+	// task up.
+	RunJoined Run = "joined"
+	// RunGate: the task is a human review gate, and no run is started for
+	// one.
+	RunGate Run = "gate"
+	// RunHeld: a review gate earlier in the plan would stop any run before it
+	// did anything, so none was started; the task waits behind the gate.
+	RunHeld Run = "held"
+	// RunRefused: a gate refused the run after the task was created — what
+	// it checks changed between the firing's check and the dispatch.
+	RunRefused Run = "refused"
+	// RunFailed: the dispatch failed.
+	RunFailed Run = "failed"
+	// RunSettled: the task was no longer waiting when a later pass came to
+	// decide its run: someone ran it meanwhile.
+	RunSettled Run = "settled"
 )
 
 // Instances counts a schedule's unfinished tasks.

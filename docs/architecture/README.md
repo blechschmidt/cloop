@@ -1059,6 +1059,7 @@ each one is for.
 | `pkg/donecheck` | a task counts as done only once its work is committed |
 | `pkg/requirements` | project requirements and their checks |
 | `pkg/schedule` | the cron engine behind a project's schedules: when an expression next fires in its time zone, across daylight-saving changes, and which expressions it refuses |
+| `pkg/scheduler` | the hub's schedule dispatcher, run by the cluster leader: it claims each due firing, creates its task and starts a run acting for the schedule's owner, and finishes what a stopped hub process left |
 | `pkg/reqproof` | red-green proofs of requirement tests |
 | `pkg/worktree` | a worktree per parallel task |
 | `pkg/mergequeue` | serialising merges of task branches |

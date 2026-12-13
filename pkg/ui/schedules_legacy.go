@@ -90,6 +90,10 @@ func (s *Server) migrateProjectRecurrence(cp *statedb.DB, path string) {
 		Owner: s.projectOwner(path),
 		Actor: "cloop",
 	})
+	if len(made) > 0 {
+		// The dispatcher reads the new schedules now, not at its next poll.
+		s.schedulesChanged()
+	}
 	for _, sc := range made {
 		what := "fires " + sc.Cron + " in " + sc.TZ
 		if !sc.Enabled {

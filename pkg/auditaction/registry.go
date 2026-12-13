@@ -3306,11 +3306,11 @@ var registry = []Entry{
 		Action:    ActionScheduleUpdate,
 		Home:      HomeControlPlane,
 		Entity:    "schedule",
-		Trigger:   "A schedule's definition changes, or it is enabled or disabled — by a person, or by cloop for a schedule whose definition stopped compiling.",
+		Trigger:   "A schedule's definition changes, or a person enables or disables it.",
 		Payload:   schedulePayload,
 		Stability: StabilityBeta,
 		Read:      authz.PermAuditRead,
-		Note:      "`changed` names the fields that differ. The actor `cloop` with a `note` is a schedule cloop disabled itself.",
+		Note:      "`changed` names the fields that differ. A schedule cloop disables by itself is `schedule.disabled`.",
 	},
 	{
 		Action:    ActionScheduleDelete,
@@ -3322,15 +3322,42 @@ var registry = []Entry{
 		Read:      authz.PermAuditRead,
 	},
 	{
-		Action:    ActionScheduleFire,
+		Action:    ActionScheduleFired,
 		Home:      HomeControlPlane,
 		Entity:    "schedule",
 		Trigger:   "A schedule's firing created its task in the project, and the hub recorded it.",
 		Payload:   []string{"id", "project", "name", "owner", "fire_at", "task_id"},
 		Stability: StabilityBeta,
 		Read:      authz.PermAuditRead,
-		Note: "One row per firing that created a task. A firing its overlap or missed-run policy skipped writes no " +
-			"row here; the schedule's ledger (schedule_firings) keeps it.",
+		Note: "One row per firing that created a task, by whichever hub process recorded it — the one that claimed " +
+			"the firing, or one that finished a claim whose process stopped. The run the hub then starts for the " +
+			"task, acting for the schedule's owner, is recorded as every run is; what the firing did about a run " +
+			"is on the schedule's ledger (schedule_firings.run).",
+	},
+	{
+		Action:    ActionScheduleSkipped,
+		Home:      HomeControlPlane,
+		Entity:    "schedule",
+		Trigger:   "A schedule's firing created no task: its overlap or missed-run policy skipped it, a gate every run passes refused the run it would have started, or its owner may no longer be acted for.",
+		Payload:   []string{"id", "project", "name", "owner", "fire_at", "outcome", "reason", "late", "coalesced", "next_run_at"},
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`outcome` is `skipped_overlap`, `skipped_missed`, `skipped_refused` (a budget, a quota, the owner's " +
+			"Claude or Copilot credential, a held customer, the disk floor, an executor's access list — `reason` " +
+			"says which) or `skipped_owner` (the schedule is disabled too: see `schedule.disabled`). A catch-up after " +
+			"downtime is one firing, `coalesced` counting the firings it stands for.",
+	},
+	{
+		Action:    ActionScheduleDisabled,
+		Home:      HomeControlPlane,
+		Entity:    "schedule",
+		Trigger:   "cloop disables a schedule by itself: its owner was offboarded or denied, or is no longer a maintainer of the project, or its stored definition stopped compiling.",
+		Payload:   []string{"id", "project", "name", "owner", "cause", "reason", "note"},
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "`cause` is `owner` or `cannot_fire`. A schedule disabled for its owner is also sent to the approvals " +
+			"notifier's webhooks (`schedule.disabled`), and stays disabled until a maintainer takes it over or " +
+			"deletes it.",
 	},
 
 	// ── team ───────────────────────────────────────────────────────────────

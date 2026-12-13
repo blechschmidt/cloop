@@ -121,6 +121,10 @@ func (s Schedule) compileForFiring() (*schedule.Compiled, error) {
 	return s.Spec.Compile(schedule.Limits{MinInterval: time.Minute})
 }
 
+// CompileForFiring compiles the stored definition as ClaimFiring reads it, for
+// a claimant that previews what a firing will decide before it claims it.
+func (s Schedule) CompileForFiring() (*schedule.Compiled, error) { return s.compileForFiring() }
+
 // Firing is one firing of a schedule: a row of its ledger, or what a claim
 // returned.
 type Firing struct {
@@ -145,6 +149,34 @@ type Firing struct {
 	// Task is the task the firing created, on CreateInstance's and
 	// RecoverInstances' results.
 	Task *pm.Task `json:"-"`
+
+	// Reason says why the firing was skipped, or why the run its task was to
+	// start was not (Task 20545, migration 0118), in words the project's
+	// readers may see. Run is what the firing did about a run once its task
+	// existed (schedule.Run): "" for a firing that asked for none.
+	Reason string `json:"reason,omitempty"`
+	Run    string `json:"run,omitempty"`
+	// DecidedBy and DecidedAt name the process that took the decision of the
+	// run, and when (ClaimFiringRun).
+	DecidedBy string    `json:"decided_by,omitempty"`
+	DecidedAt time.Time `json:"decided_at,omitzero"`
+	// Owner is the schedule's owner, whom a run the firing starts acts for:
+	// on a claim's result, and on PendingFirings' and UndecidedRuns'.
+	Owner string `json:"owner,omitempty"`
+	// Recorded reports, on FinishFiring's and RecoverInstances' results, that
+	// this call recorded the task: false when another process finishing the
+	// same claim recorded it first, and announces it.
+	Recorded bool `json:"-"`
+}
+
+// RunDeciding is a firing's run while a process decides it (ClaimFiringRun).
+const RunDeciding = "deciding"
+
+// ScheduleNotice is a message for the approvals notifier (pkg/approvalnotify)
+// that a claim records in its own transaction, under Key, so a cluster
+// records it once however many processes reach the same moment.
+type ScheduleNotice struct {
+	Key, Event, Payload string
 }
 
 // ScheduleChange says who changes a schedule, under which floor, and when.
@@ -179,6 +211,34 @@ type ClaimOptions struct {
 	ClaimedBy string
 	// Actor is whom the audit rows name; empty is "scheduler".
 	Actor string
+
+	// DecideRun marks a claim whose task, once created, is to have a run
+	// decided for it — started when the project has none (Task 20545). Such a
+	// claim records schedule.RunDue, which the dispatcher replaces once it
+	// has decided (RecordFiringRun), and which a later pass finishes for a
+	// process that stopped first (UndecidedRuns).
+	DecideRun bool
+	// Refusal, when set, is why the run a firing would start may not start: a
+	// gate every run passes refused it (Task 20545). A firing that would
+	// create its task is then skipped_refused, with Refusal as its reason,
+	// and creates nothing. A firing the schedule's own policies skip keeps
+	// their outcome.
+	Refusal string
+	// OwnerLost, when set, is why the schedule's owner may no longer be acted
+	// for (Task 20545). The firing is skipped_owner whatever else it would
+	// have done, and the schedule is disabled in the same transaction, with
+	// the reason in its note — so of the processes that reach the firing,
+	// exactly one disables it.
+	OwnerLost string
+	// Notice, with OwnerLost, is the notifier's message about the disabling,
+	// recorded in the same transaction.
+	Notice *ScheduleNotice
+	// UpdatedAt, when set, is the schedule's updated_at as the caller read it
+	// when it judged the firing: a schedule changed since — its template made
+	// work from a review gate, its overlap policy loosened — is refused with
+	// ErrFiringClaimed, so the verdicts the claim carries are never applied
+	// to a definition they were not made for.
+	UpdatedAt time.Time
 }
 
 func (o ClaimOptions) now() time.Time {
@@ -480,7 +540,7 @@ func (d *DB) ScheduleFirings(project, id string, limit int) ([]Firing, error) {
 	}
 	out, err := queryFirings(d.conn, `WHERE schedule_id = ? ORDER BY fire_at DESC LIMIT ?`, id, limit)
 	for i := range out {
-		out[i].Project, out[i].ScheduleName, out[i].TZ = s.Project, s.Name, s.TZ
+		out[i].Project, out[i].ScheduleName, out[i].TZ, out[i].Owner = s.Project, s.Name, s.TZ, s.Owner
 	}
 	return out, err
 }
@@ -488,8 +548,8 @@ func (d *DB) ScheduleFirings(project, id string, limit int) ([]Firing, error) {
 func queryFirings(q interface {
 	Query(string, ...any) (*sql.Rows, error)
 }, where string, args ...any) ([]Firing, error) {
-	rows, err := q.Query(`SELECT schedule_id, fire_at, outcome, task_id, template, late, coalesced, claimed_at, claimed_by
-		FROM schedule_firings `+where, args...)
+	rows, err := q.Query(`SELECT schedule_id, fire_at, outcome, task_id, template, late, coalesced, claimed_at, claimed_by,
+		reason, run, decided_by, decided_at FROM schedule_firings `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("statedb: read schedule firings: %w", classifyDriverErr(err))
 	}
@@ -497,14 +557,16 @@ func queryFirings(q interface {
 	var out []Firing
 	for rows.Next() {
 		var (
-			f                       Firing
-			fireAt, tmpl, claimedAt string
-			late                    int
+			f                                  Firing
+			fireAt, tmpl, claimedAt, decidedAt string
+			late                               int
 		)
-		if err := rows.Scan(&f.ScheduleID, &fireAt, &f.Outcome, &f.TaskID, &tmpl, &late, &f.Coalesced, &claimedAt, &f.ClaimedBy); err != nil {
+		if err := rows.Scan(&f.ScheduleID, &fireAt, &f.Outcome, &f.TaskID, &tmpl, &late, &f.Coalesced, &claimedAt,
+			&f.ClaimedBy, &f.Reason, &f.Run, &f.DecidedBy, &decidedAt); err != nil {
 			return nil, fmt.Errorf("statedb: read schedule firings: %w", classifyDriverErr(err))
 		}
 		f.FireAt, f.ClaimedAt, f.Late = parseScheduleTime(fireAt), parseScheduleTime(claimedAt), late == 1
+		f.DecidedAt = parseScheduleTime(decidedAt)
 		if tmpl != "" {
 			var t schedule.Template
 			if json.Unmarshal([]byte(tmpl), &t) == nil {
@@ -776,9 +838,13 @@ func (d *DB) DeleteSchedule(project, id string, ch ScheduleChange) (Schedule, er
 		gone.Enabled, gone.NextRunAt = false, time.Time{}
 		gone.DeletedAt, gone.DeletedBy = now, actorOrSystem(ch.Actor)
 		if _, err := tx.Exec(`UPDATE project_schedules SET enabled = 0, next_run_at = '', deleted_at = ?, deleted_by = ?
-			WHERE id = ? AND project = ? AND deleted_at = ''`,
+				WHERE id = ? AND project = ? AND deleted_at = ''`,
 			formatScheduleTime(now), gone.DeletedBy, id, project); err != nil {
 			return fmt.Errorf("statedb: delete schedule: %w", classifyDriverErr(err))
+		}
+		// It fires no more: nor does a firing it claimed and did not finish.
+		if err := settleDeletedTx(tx, []string{id}); err != nil {
+			return err
 		}
 		return tx.Commit()
 	}()
@@ -881,6 +947,33 @@ func auditSchedule(d *DB, action auditaction.Action, s Schedule, actor string, c
 	})
 }
 
+// auditScheduleSkipped records a firing that created no task, and why.
+func auditScheduleSkipped(d *DB, s Schedule, f Firing, actor string) {
+	payload := map[string]any{
+		"id": s.ID, "project": s.Project, "name": s.Name, "owner": s.Owner,
+		"fire_at": formatScheduleTime(f.FireAt), "outcome": f.Outcome, "reason": f.Reason,
+		"late": f.Late, "coalesced": f.Coalesced, "next_run_at": formatScheduleTime(f.NextRunAt),
+	}
+	emit(d, &AuditEvent{
+		Actor: actorOrSystem(actor), EventType: string(auditaction.ActionScheduleSkipped),
+		EntityType: "schedule", EntityID: s.ID, Payload: MarshalAuditPayload(payload),
+	})
+}
+
+// auditScheduleDisabled records cloop disabling a schedule by itself: cause
+// is "owner" (whom it acts for may no longer be acted for) or "cannot_fire"
+// (its stored definition stopped compiling).
+func auditScheduleDisabled(d *DB, s Schedule, cause, reason string) {
+	payload := map[string]any{
+		"id": s.ID, "project": s.Project, "name": s.Name, "owner": s.Owner,
+		"cause": cause, "reason": reason, "note": s.Note,
+	}
+	emit(d, &AuditEvent{
+		Actor: "cloop", EventType: string(auditaction.ActionScheduleDisabled),
+		EntityType: "schedule", EntityID: s.ID, Payload: MarshalAuditPayload(payload),
+	})
+}
+
 // ── firing ─────────────────────────────────────────────────────────────────
 
 // ScheduleInstances counts the tasks of schedule id in the project whose
@@ -949,6 +1042,13 @@ func instanceState(t *pm.Task) (unfinished, queued bool) {
 // pending, with the template to create it from; finish it with
 // MaterializeInstance and RecordInstance, or let CreateInstance do all three.
 //
+// The claimant's own verdicts ride in opts (Task 20545): a gate that refused
+// the run the firing would start skips it (Refusal), and an owner the hub may
+// no longer act for skips it and disables the schedule in the same
+// transaction (OwnerLost), recording the notifier's message with it. Every
+// skipped firing writes a schedule.skipped audit row, and a disabling a
+// schedule.disabled one.
+//
 // A schedule whose stored definition no longer compiles — a zone the zone
 // database stopped knowing — is disabled, with a note saying why, and the
 // error says so too: it would otherwise be due, and refused, forever.
@@ -969,8 +1069,11 @@ func (d *DB) ClaimFiring(project, id string, slot time.Time, inst schedule.Insta
 	}
 	slotText := formatScheduleTime(slot)
 	claimedBy := clipText(strings.TrimSpace(opts.ClaimedBy), maxClaimedByBytes)
+	ownerLost := clipText(strings.TrimSpace(opts.OwnerLost), maxScheduleNoteBytes)
+	refusal := clipText(strings.TrimSpace(opts.Refusal), maxScheduleNoteBytes)
 	var (
 		f        Firing
+		s        Schedule
 		disabled error
 		healed   Schedule
 	)
@@ -981,16 +1084,20 @@ func (d *DB) ClaimFiring(project, id string, slot time.Time, inst schedule.Insta
 		return Firing{}, fmt.Errorf("statedb: claim schedule %s's firing: %w", id, classifyDriverErr(err))
 	}
 	err = func() error {
-		s, err := scheduleTx(tx, project, id, true)
+		var err error
+		s, err = scheduleTx(tx, project, id, true)
 		if err != nil {
 			return err
 		}
 		if !s.Enabled || formatScheduleTime(s.NextRunAt) != slotText {
 			return fmt.Errorf("schedule %s's firing at %s: %w", id, slotText, ErrFiringClaimed)
 		}
+		if !opts.UpdatedAt.IsZero() && !s.UpdatedAt.Equal(opts.UpdatedAt.UTC()) {
+			return fmt.Errorf("schedule %s changed since its firing at %s was judged: %w", id, slotText, ErrFiringClaimed)
+		}
 		c, err := s.compileForFiring()
 		if err != nil {
-			disabled = fmt.Errorf("schedule %s cannot fire, and is disabled: %w", id, err)
+			disabled = fmt.Errorf("schedule %s: %w: %w", id, ErrScheduleCannotFire, err)
 			healed = s
 			healed.Enabled, healed.NextRunAt = false, time.Time{}
 			healed.Note = clipText("cloop disabled this schedule at "+formatScheduleTime(now)+
@@ -1006,10 +1113,19 @@ func (d *DB) ClaimFiring(project, id string, slot time.Time, inst schedule.Insta
 		f = Firing{
 			ScheduleID: id, FireAt: slot, Outcome: string(dec.Outcome), Late: dec.Late, Coalesced: dec.Coalesced,
 			ClaimedAt: now, ClaimedBy: claimedBy, Project: project, ScheduleName: s.Name, TZ: s.TZ,
-			NextRunAt: dec.Next,
+			NextRunAt: dec.Next, Owner: s.Owner,
+		}
+		f.Reason = skipReason(c, dec, inst, slot, now, opts.Grace)
+		switch {
+		case ownerLost != "":
+			// Whatever the policies said: nothing is created for an owner
+			// the hub may not act for, and the schedule stops here.
+			f.Outcome, f.Reason, f.NextRunAt = string(schedule.OutcomeSkippedOwner), ownerLost, time.Time{}
+		case dec.Outcome == schedule.OutcomeCreated && refusal != "":
+			f.Outcome, f.Reason = string(schedule.OutcomeSkippedRefused), refusal
 		}
 		tmpl := ""
-		if dec.Outcome == schedule.OutcomeCreated {
+		if f.Outcome == string(schedule.OutcomeCreated) {
 			f.Outcome = FiringPending
 			t := c.Spec.Template
 			f.Template = &t
@@ -1018,13 +1134,30 @@ func (d *DB) ClaimFiring(project, id string, slot time.Time, inst schedule.Insta
 				return fmt.Errorf("statedb: claim schedule %s's firing: %w", id, err)
 			}
 			tmpl = string(b)
+			if opts.DecideRun {
+				f.Run = string(schedule.RunDue)
+			}
 		}
 		// The compare-and-swap. Within this transaction nothing else can
 		// have moved the row since it was read above; the condition is what
-		// makes the claim correct on its own, whatever the reading did.
-		res, err := tx.Exec(`UPDATE project_schedules SET next_run_at = ?
-			WHERE id = ? AND project = ? AND next_run_at = ? AND enabled = 1 AND deleted_at = ''`,
-			formatScheduleTime(dec.Next), id, project, slotText)
+		// makes the claim correct on its own, whatever the reading did. An
+		// owner the hub may not act for disables the schedule in the same
+		// statement.
+		var res sql.Result
+		if ownerLost != "" {
+			healed = s
+			healed.Enabled, healed.NextRunAt = false, time.Time{}
+			healed.UpdatedAt, healed.UpdatedBy = now, "cloop"
+			healed.Note = clipText("cloop disabled this schedule at "+formatScheduleTime(now)+" because "+ownerLost,
+				maxScheduleNoteBytes)
+			res, err = tx.Exec(`UPDATE project_schedules SET enabled = 0, next_run_at = '', note = ?, updated_at = ?,
+				updated_by = ? WHERE id = ? AND project = ? AND next_run_at = ? AND enabled = 1 AND deleted_at = ''`,
+				healed.Note, formatScheduleTime(now), healed.UpdatedBy, id, project, slotText)
+		} else {
+			res, err = tx.Exec(`UPDATE project_schedules SET next_run_at = ?
+				WHERE id = ? AND project = ? AND next_run_at = ? AND enabled = 1 AND deleted_at = ''`,
+				formatScheduleTime(dec.Next), id, project, slotText)
+		}
 		if err != nil {
 			return fmt.Errorf("statedb: claim schedule %s's firing: %w", id, classifyDriverErr(err))
 		}
@@ -1034,9 +1167,10 @@ func (d *DB) ClaimFiring(project, id string, slot time.Time, inst schedule.Insta
 		// The ledger's key is the second fence: a firing whose slot a
 		// clock gone back made next again is not claimed twice.
 		if _, err := tx.Exec(`INSERT INTO schedule_firings
-			(schedule_id, fire_at, outcome, task_id, template, late, coalesced, claimed_at, claimed_by)
-			VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)`,
-			id, slotText, f.Outcome, tmpl, boolInt(f.Late), f.Coalesced, formatScheduleTime(now), claimedBy); err != nil {
+			(schedule_id, fire_at, outcome, task_id, template, late, coalesced, claimed_at, claimed_by, reason, run)
+			VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
+			id, slotText, f.Outcome, tmpl, boolInt(f.Late), f.Coalesced, formatScheduleTime(now), claimedBy,
+			f.Reason, f.Run); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 				return fmt.Errorf("schedule %s's firing at %s: %w", id, slotText, ErrFiringClaimed)
 			}
@@ -1049,6 +1183,13 @@ func (d *DB) ClaimFiring(project, id string, slot time.Time, inst schedule.Insta
 			id, FiringPending, id, scheduleFiringsKept-1); err != nil {
 			return fmt.Errorf("statedb: trim schedule %s's firings: %w", id, classifyDriverErr(err))
 		}
+		if ownerLost != "" && opts.Notice != nil && opts.Notice.Key != "" && opts.Notice.Event != "" {
+			if _, err := tx.Exec(`INSERT INTO approval_notices (notice_key, event, payload, created_at) VALUES (?, ?, ?, ?)
+				ON CONFLICT(notice_key) DO NOTHING`, opts.Notice.Key, opts.Notice.Event, opts.Notice.Payload,
+				formatNoticeTime(now)); err != nil {
+				return fmt.Errorf("statedb: record the notice of schedule %s's disabling: %w", id, classifyDriverErr(err))
+			}
+		}
 		return tx.Commit()
 	}()
 	if err != nil {
@@ -1059,10 +1200,43 @@ func (d *DB) ClaimFiring(project, id string, slot time.Time, inst schedule.Insta
 		return Firing{}, err
 	}
 	if disabled != nil {
-		auditSchedule(d, auditaction.ActionScheduleUpdate, healed, "cloop", []string{"enabled"})
+		auditScheduleDisabled(d, healed, "cannot_fire", healed.Note)
 		return Firing{}, disabled
 	}
+	if schedule.Outcome(f.Outcome).Skipped() {
+		auditScheduleSkipped(d, s, f, opts.actor())
+	}
+	if ownerLost != "" {
+		auditScheduleDisabled(d, healed, "owner", ownerLost)
+	}
 	return f, nil
+}
+
+// skipReason says why the schedule's own policies skip a firing — "" for one
+// they let create its task — in words the project's readers may see.
+func skipReason(c *schedule.Compiled, dec schedule.Decision, inst schedule.Instances, slot, now time.Time,
+	grace time.Duration) string {
+	if grace <= 0 {
+		grace = schedule.DefaultMissedGrace
+	}
+	switch dec.Outcome {
+	case schedule.OutcomeSkippedMissed:
+		return fmt.Sprintf("the firing was claimed %s after it was due — the hub was down or no member led it — "+
+			"later than the %s grace, and the missed-run policy skips a missed firing",
+			now.Sub(slot).Round(time.Second), grace)
+	case schedule.OutcomeSkippedOverlap:
+		if c.Spec.Overlap == schedule.OverlapQueueOne {
+			return fmt.Sprintf("a task of this schedule is still waiting to start (%d unfinished), and the overlap "+
+				"policy queues at most one", inst.Active)
+		}
+		if inst.Active == 1 {
+			return "the schedule's previous task is still pending or running, and the overlap policy skips a firing " +
+				"until it has finished"
+		}
+		return fmt.Sprintf("%d earlier tasks of this schedule are still pending or running, and the overlap policy "+
+			"skips a firing until they have finished", inst.Active)
+	}
+	return ""
 }
 
 // MaterializeInstance creates the task of firing f, a pending claim, in the
@@ -1249,7 +1423,7 @@ func (d *DB) RecordInstance(project, id string, fireAt time.Time, taskID int, ac
 	}
 	if recorded {
 		emit(d, &AuditEvent{
-			Actor: actorOrSystem(actor), EventType: string(auditaction.ActionScheduleFire),
+			Actor: actorOrSystem(actor), EventType: string(auditaction.ActionScheduleFired),
 			EntityType: "schedule", EntityID: id,
 			Payload: MarshalAuditPayload(map[string]any{
 				"id": id, "project": project, "name": s.Name, "owner": s.Owner, "fire_at": fireText, "task_id": taskID,
@@ -1268,7 +1442,7 @@ func (d *DB) PendingFirings(project string, before time.Time) ([]Firing, error) 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	rows, err := queryFirings(d.conn, `WHERE outcome = ? AND claimed_at <= ?
-		AND schedule_id IN (SELECT id FROM project_schedules WHERE project = ?) ORDER BY fire_at`,
+		AND schedule_id IN (SELECT id FROM project_schedules WHERE project = ? AND deleted_at = '') ORDER BY fire_at`,
 		FiringPending, formatScheduleTime(before), project)
 	if err != nil {
 		return nil, err
@@ -1282,7 +1456,7 @@ func (d *DB) PendingFirings(project string, before time.Time) ([]Firing, error) 
 			}
 			names[s.ID] = s
 		}
-		rows[i].Project, rows[i].ScheduleName, rows[i].TZ = project, s.Name, s.TZ
+		rows[i].Project, rows[i].ScheduleName, rows[i].TZ, rows[i].Owner = project, s.Name, s.TZ, s.Owner
 	}
 	return rows, nil
 }
@@ -1312,6 +1486,21 @@ func CreateInstance(cp, pdb *DB, project, id string, slot time.Time, opts ClaimO
 	return finishFiring(cp, pdb, f, opts.actor())
 }
 
+// FinishFiring runs a pending claim's last two steps — creates its task in the
+// project's database pdb unless it is there already, and records it in the
+// control plane cp — for a claimant that made the claim itself with
+// ClaimFiring. It is what CreateInstance does after its claim.
+func FinishFiring(cp, pdb *DB, f Firing, actor string) (Firing, error) {
+	if cp == nil || pdb == nil {
+		return f, errors.New("statedb: finishing a firing needs the control plane and the project's database")
+	}
+	if f.Outcome != FiringPending {
+		return f, fmt.Errorf("statedb: schedule %s's firing at %s is %s, not a pending claim",
+			f.ScheduleID, formatScheduleTime(f.FireAt), f.Outcome)
+	}
+	return finishFiring(cp, pdb, f, ClaimOptions{Actor: actor}.actor())
+}
+
 // finishFiring runs a pending claim's last two steps.
 func finishFiring(cp, pdb *DB, f Firing, actor string) (Firing, error) {
 	t, _, err := pdb.MaterializeInstance(f, actor)
@@ -1320,11 +1509,12 @@ func finishFiring(cp, pdb *DB, f Firing, actor string) (Firing, error) {
 			"which a later recovery will: %w", f.ScheduleID, formatScheduleTime(f.FireAt), err)
 	}
 	f.TaskID, f.Task = t.ID, t
-	if _, err := cp.RecordInstance(f.Project, f.ScheduleID, f.FireAt, t.ID, actor); err != nil {
+	recorded, err := cp.RecordInstance(f.Project, f.ScheduleID, f.FireAt, t.ID, actor)
+	if err != nil {
 		return f, fmt.Errorf("statedb: schedule %s's firing at %s created task %d but could not record it: %w",
 			f.ScheduleID, formatScheduleTime(f.FireAt), t.ID, err)
 	}
-	f.Outcome, f.Template = string(schedule.OutcomeCreated), nil
+	f.Outcome, f.Template, f.Recorded = string(schedule.OutcomeCreated), nil, recorded
 	return f, nil
 }
 
@@ -1337,11 +1527,26 @@ type RecoverOptions struct {
 	After time.Duration
 	// Actor is whom the audit rows name; empty is "scheduler".
 	Actor string
+	// Orphaned, when set, reports a claimant (Firing.ClaimedBy) whose claims
+	// nothing else will finish (Task 20545): a hub member that is no longer
+	// alive, or the caller itself, finishing what an earlier pass of its own
+	// left. Such a claim is finished whatever its age.
+	Orphaned func(claimedBy string) bool
+}
+
+// recoverable reports whether a pending claim is one a recovery at now
+// finishes: older than after, or made by an orphaned claimant.
+func (o RecoverOptions) recoverable(f Firing, now time.Time, after time.Duration) bool {
+	if !f.ClaimedAt.After(now.Add(-after)) {
+		return true
+	}
+	return o.Orphaned != nil && f.ClaimedBy != "" && o.Orphaned(f.ClaimedBy)
 }
 
 // RecoverInstances finishes the project's pending claims older than
-// opts.After: each one's task is created in pdb unless it already is, and the
-// claim recorded. It returns the firings it finished.
+// opts.After, or made by a claimant opts.Orphaned names: each one's task is
+// created in pdb unless it already is, and the claim recorded. It returns the
+// firings it finished.
 func RecoverInstances(cp, pdb *DB, project string, opts RecoverOptions) ([]Firing, error) {
 	if cp == nil || pdb == nil {
 		return nil, errors.New("statedb: recovering firings needs the control plane and the project's database")
@@ -1354,7 +1559,7 @@ func RecoverInstances(cp, pdb *DB, project string, opts RecoverOptions) ([]Firin
 	if after <= 0 {
 		after = DefaultRecoverAfter
 	}
-	pending, err := cp.PendingFirings(project, now.Add(-after))
+	pending, err := cp.PendingFirings(project, now)
 	if err != nil {
 		return nil, err
 	}
@@ -1364,6 +1569,9 @@ func RecoverInstances(cp, pdb *DB, project string, opts RecoverOptions) ([]Firin
 		errs []error
 	)
 	for _, f := range pending {
+		if !opts.recoverable(f, now, after) {
+			continue
+		}
 		if f.Template == nil {
 			errs = append(errs, fmt.Errorf("statedb: schedule %s's pending firing at %s carries no template",
 				f.ScheduleID, formatScheduleTime(f.FireAt)))
@@ -1377,4 +1585,328 @@ func RecoverInstances(cp, pdb *DB, project string, opts RecoverOptions) ([]Firin
 		out = append(out, done)
 	}
 	return out, errors.Join(errs...)
+}
+
+// ── the dispatcher's bookkeeping (Task 20545) ──────────────────────────────
+
+// maxFiringRunBytes bounds what a firing's reason may hold.
+const maxFiringRunBytes = 64
+
+// ClaimFiringRun takes, for member, the decision of the run of the firing of
+// the project's schedule id at fireAt — a compare-and-swap from the state the
+// caller read (prev): from due, or from a decision prev.DecidedBy took at
+// prev.DecidedAt that the caller judged abandoned. Of the processes that reach
+// one firing's run, exactly one gets true and decides it.
+func (d *DB) ClaimFiringRun(project, id string, prev Firing, member string, now time.Time) (bool, error) {
+	if err := checkScheduleProject(project); err != nil {
+		return false, err
+	}
+	if err := checkScheduleID(id); err != nil {
+		return false, err
+	}
+	member = clipText(strings.TrimSpace(member), maxClaimedByBytes)
+	if member == "" {
+		return false, errors.New("statedb: a run's decision is taken by a named process")
+	}
+	var (
+		res sql.Result
+		err error
+	)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	const live = ` AND outcome = 'created'
+		AND schedule_id IN (SELECT id FROM project_schedules WHERE project = ? AND deleted_at = '')`
+	switch prev.Run {
+	case string(schedule.RunDue):
+		res, err = d.conn.Exec(`UPDATE schedule_firings SET run = '`+RunDeciding+`', decided_by = ?, decided_at = ?
+			WHERE schedule_id = ? AND fire_at = ? AND run = 'due'`+live,
+			member, formatScheduleTime(now), id, formatScheduleTime(prev.FireAt), project)
+	case RunDeciding:
+		res, err = d.conn.Exec(`UPDATE schedule_firings SET decided_by = ?, decided_at = ?
+			WHERE schedule_id = ? AND fire_at = ? AND run = '`+RunDeciding+`' AND decided_by = ? AND decided_at = ?`+live,
+			member, formatScheduleTime(now), id, formatScheduleTime(prev.FireAt), prev.DecidedBy,
+			formatScheduleTime(prev.DecidedAt), project)
+	default:
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("statedb: take the decision of schedule %s's run: %w", id, classifyDriverErr(err))
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// ReleaseFiringRun gives back a decision member took and could not make —
+// the answer could not be reached — so the run is due again for a later pass.
+func (d *DB) ReleaseFiringRun(project, id string, fireAt time.Time, member string) error {
+	if err := checkScheduleProject(project); err != nil {
+		return err
+	}
+	if err := checkScheduleID(id); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, err := d.conn.Exec(`UPDATE schedule_firings SET run = 'due', decided_by = '', decided_at = ''
+		WHERE schedule_id = ? AND fire_at = ? AND run = '`+RunDeciding+`' AND decided_by = ?
+		AND schedule_id IN (SELECT id FROM project_schedules WHERE project = ?)`,
+		id, formatScheduleTime(fireAt), member, project); err != nil {
+		return fmt.Errorf("statedb: give back the decision of schedule %s's run: %w", id, classifyDriverErr(err))
+	}
+	return nil
+}
+
+// RecordFiringRun records, on the ledger row of the project's schedule id at
+// fireAt, what member decided about the run of the task its firing created
+// (run, a schedule.Run) and, for a run that was not started, why (reason). It
+// reports whether the row took it: only the process holding the decision
+// (ClaimFiringRun) records one, once.
+func (d *DB) RecordFiringRun(project, id string, fireAt time.Time, member string, run schedule.Run, reason string) (bool, error) {
+	if err := checkScheduleProject(project); err != nil {
+		return false, err
+	}
+	if err := checkScheduleID(id); err != nil {
+		return false, err
+	}
+	r := strings.TrimSpace(string(run))
+	if r == "" || r == string(schedule.RunDue) || r == RunDeciding || len(r) > maxFiringRunBytes ||
+		strings.IndexFunc(r, unicode.IsControl) >= 0 {
+		return false, fmt.Errorf("%w: %q is not what a firing did about its run", schedule.ErrInvalid, clipText(r, 40))
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	res, err := d.conn.Exec(`UPDATE schedule_firings SET run = ?, reason = ?
+		WHERE schedule_id = ? AND fire_at = ? AND outcome = ? AND run = '`+RunDeciding+`' AND decided_by = ?
+		AND schedule_id IN (SELECT id FROM project_schedules WHERE project = ?)`,
+		r, clipText(strings.TrimSpace(reason), maxScheduleNoteBytes), id, formatScheduleTime(fireAt),
+		string(schedule.OutcomeCreated), member, project)
+	if err != nil {
+		return false, fmt.Errorf("statedb: record schedule %s's run: %w", id, classifyDriverErr(err))
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// ProjectsWithPendingFirings returns, in order, the projects with a live
+// schedule holding a claim that was to create a task and is not recorded as
+// having done so: what a recovery visits.
+func (d *DB) ProjectsWithPendingFirings() ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	rows, err := d.conn.Query(`SELECT DISTINCT s.project FROM schedule_firings f
+		JOIN project_schedules s ON s.id = f.schedule_id WHERE f.outcome = ? AND s.deleted_at = '' ORDER BY s.project`,
+		FiringPending)
+	if err != nil {
+		return nil, fmt.Errorf("statedb: read the projects with pending firings: %w", classifyDriverErr(err))
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("statedb: read the projects with pending firings: %w", classifyDriverErr(err))
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("statedb: read the projects with pending firings: %w", classifyDriverErr(err))
+	}
+	return out, nil
+}
+
+// UndecidedRuns returns, hub-wide and oldest first, at most limit (0: 200)
+// firings of live schedules that created their task and asked for a run to be
+// decided (ClaimOptions.DecideRun) that nobody has recorded a decision for —
+// due, or deciding by a process that may have stopped — claimed at or before
+// now. Each carries its schedule's project, name, zone and owner.
+func (d *DB) UndecidedRuns(now time.Time, limit int) ([]Firing, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// The literal IN is what lets the partial index answer this (0118).
+	out, err := queryFirings(d.conn, `WHERE run IN ('due', 'deciding') AND outcome = ? AND claimed_at <= ?
+		ORDER BY claimed_at, schedule_id LIMIT ?`, string(schedule.OutcomeCreated), formatScheduleTime(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]Schedule{}
+	kept := out[:0]
+	for _, f := range out {
+		s, ok := seen[f.ScheduleID]
+		if !ok {
+			ss, err := querySchedules(d.conn, `WHERE id = ? AND deleted_at = ''`, f.ScheduleID)
+			if err != nil {
+				return nil, err
+			}
+			if len(ss) == 0 {
+				continue // deleted: what it left is settled with it, not run
+			}
+			s = ss[0]
+			seen[s.ID] = s
+		}
+		f.Project, f.ScheduleName, f.TZ, f.Owner = s.Project, s.Name, s.TZ, s.Owner
+		kept = append(kept, f)
+	}
+	return kept, nil
+}
+
+// settleDeletedTx settles, in a deletion's transaction, what the firings of the
+// deleted schedules ids left unfinished: a claim that was to create a task
+// creates none, and a run nobody decided is not started.
+func settleDeletedTx(tx *sql.Tx, ids []string) error {
+	for _, id := range ids {
+		if _, err := tx.Exec(`UPDATE schedule_firings SET outcome = ?, template = '', reason = ?
+			WHERE schedule_id = ? AND outcome = ?`, string(schedule.OutcomeSkippedRefused),
+			"the schedule was deleted before the firing's task was created", id, FiringPending); err != nil {
+			return fmt.Errorf("statedb: settle deleted schedule %s's claims: %w", id, classifyDriverErr(err))
+		}
+		if _, err := tx.Exec(`UPDATE schedule_firings SET run = ?, reason = ?
+			WHERE schedule_id = ? AND run IN ('due', '`+RunDeciding+`')`, string(schedule.RunRefused),
+			"the schedule was deleted before the run was decided", id); err != nil {
+			return fmt.Errorf("statedb: settle deleted schedule %s's runs: %w", id, classifyDriverErr(err))
+		}
+	}
+	return nil
+}
+
+// ScheduleHistoryPrune is what PruneScheduleHistory deleted, or would have.
+type ScheduleHistoryPrune struct {
+	// Firings are ledger rows older than the cut; pending claims are kept.
+	Firings int64
+	// Schedules are rows of schedules deleted before the cut that no firing
+	// names any more.
+	Schedules int64
+}
+
+// Rows is the total.
+func (p ScheduleHistoryPrune) Rows() int64 { return p.Firings + p.Schedules }
+
+// scheduleHistoryBatch bounds the rows one of PruneScheduleHistory's
+// transactions deletes, so a first pass over a long history never holds the
+// control plane's write lock for long.
+const scheduleHistoryBatch = 500
+
+// PruneScheduleHistory applies the janitor's retention to the history of
+// schedule firings (Task 20545): it deletes the ledger rows of firings due
+// before cut, except pending claims, which a recovery still has to finish,
+// and then the rows of schedules deleted before cut that no firing names any
+// more. A zero cut deletes nothing. dryRun counts without deleting.
+func (d *DB) PruneScheduleHistory(cut time.Time, dryRun bool) (ScheduleHistoryPrune, error) {
+	var out ScheduleHistoryPrune
+	if cut.IsZero() {
+		return out, nil
+	}
+	cutText := formatScheduleTime(cut)
+	if dryRun {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if err := d.conn.QueryRow(`SELECT COUNT(*) FROM schedule_firings WHERE fire_at < ? AND outcome <> ?`,
+			cutText, FiringPending).Scan(&out.Firings); err != nil {
+			return out, fmt.Errorf("statedb: count old schedule firings: %w", classifyDriverErr(err))
+		}
+		if err := d.conn.QueryRow(`SELECT COUNT(*) FROM project_schedules s WHERE s.deleted_at <> '' AND s.deleted_at < ?
+			AND NOT EXISTS (SELECT 1 FROM schedule_firings f WHERE f.schedule_id = s.id AND (f.fire_at >= ? OR f.outcome = ?))`,
+			cutText, cutText, FiringPending).Scan(&out.Schedules); err != nil {
+			return out, fmt.Errorf("statedb: count deleted schedules: %w", classifyDriverErr(err))
+		}
+		return out, nil
+	}
+	for {
+		n, err := d.pruneScheduleBatch(`DELETE FROM schedule_firings WHERE rowid IN (SELECT rowid FROM schedule_firings
+			WHERE fire_at < ? AND outcome <> ? LIMIT ?)`, cutText, FiringPending, scheduleHistoryBatch)
+		out.Firings += n
+		if err != nil {
+			return out, fmt.Errorf("statedb: prune old schedule firings: %w", err)
+		}
+		if n < scheduleHistoryBatch {
+			break
+		}
+	}
+	for {
+		n, err := d.pruneScheduleBatch(`DELETE FROM project_schedules WHERE id IN (SELECT s.id FROM project_schedules s
+			WHERE s.deleted_at <> '' AND s.deleted_at < ?
+			AND NOT EXISTS (SELECT 1 FROM schedule_firings f WHERE f.schedule_id = s.id) LIMIT ?)`,
+			cutText, scheduleHistoryBatch)
+		out.Schedules += n
+		if err != nil {
+			return out, fmt.Errorf("statedb: prune deleted schedules: %w", err)
+		}
+		if n < scheduleHistoryBatch {
+			break
+		}
+	}
+	return out, nil
+}
+
+// pruneScheduleBatch runs one batched delete in its own transaction.
+func (d *DB) pruneScheduleBatch(query string, args ...any) (int64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	res, err := d.conn.Exec(query, args...)
+	if err != nil {
+		return 0, classifyDriverErr(err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+// DeleteProjectSchedules deletes every live schedule of project, in one
+// transaction, as DeleteSchedule deletes one: a project leaving the hub takes
+// its schedules with it (Task 20545). Keyed by path, a schedule left standing
+// would fire, as its owner, in whatever is registered at the path next. It
+// returns the schedules it deleted; their rows stay, marked deleted, until
+// the janitor's retention.
+func (d *DB) DeleteProjectSchedules(project string, ch ScheduleChange) ([]Schedule, error) {
+	if err := checkScheduleProject(project); err != nil {
+		return nil, err
+	}
+	now := ch.now()
+	var gone []Schedule
+	d.mu.Lock()
+	tx, err := d.conn.Begin()
+	if err != nil {
+		d.mu.Unlock()
+		return nil, fmt.Errorf("statedb: delete the project's schedules: %w", classifyDriverErr(err))
+	}
+	err = func() error {
+		var err error
+		if gone, err = querySchedules(tx, `WHERE project = ? AND deleted_at = ''`, project); err != nil {
+			return err
+		}
+		if len(gone) == 0 {
+			return nil
+		}
+		by := actorOrSystem(ch.Actor)
+		if _, err := tx.Exec(`UPDATE project_schedules SET enabled = 0, next_run_at = '', deleted_at = ?, deleted_by = ?
+			WHERE project = ? AND deleted_at = ''`, formatScheduleTime(now), by, project); err != nil {
+			return fmt.Errorf("statedb: delete the project's schedules: %w", classifyDriverErr(err))
+		}
+		// Nor does a firing they claimed and did not finish create anything,
+		// in whatever is registered at the path next.
+		ids := make([]string, len(gone))
+		for i := range gone {
+			ids[i] = gone[i].ID
+		}
+		if err := settleDeletedTx(tx, ids); err != nil {
+			return err
+		}
+		for i := range gone {
+			gone[i].Enabled, gone[i].NextRunAt = false, time.Time{}
+			gone[i].DeletedAt, gone[i].DeletedBy = now, by
+		}
+		return tx.Commit()
+	}()
+	if err != nil || len(gone) == 0 {
+		_ = tx.Rollback()
+	}
+	d.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range gone {
+		auditSchedule(d, auditaction.ActionScheduleDelete, s, ch.Actor, nil)
+	}
+	return gone, nil
 }

@@ -116,6 +116,13 @@ const (
 	// leave it out — a provider's administrators hear of it — and to the
 	// webhooks whose customers name the customer.
 	NotifyEventBudgetThreshold = "budget.threshold"
+	// NotifyEventScheduleDisabled is a schedule the hub disabled because its
+	// owner may no longer be acted for — offboarded, denied, or no longer a
+	// maintainer of the project (Task 20545): it stays disabled until a
+	// maintainer takes it over or deletes it. Sent once per disabling, to
+	// every webhook that does not leave it out, and to the webhooks whose
+	// customers name the project's customer.
+	NotifyEventScheduleDisabled = "schedule.disabled"
 )
 
 // optInEvents are sent only to a webhook whose events name them; a webhook
@@ -129,6 +136,7 @@ func NotificationEvents() []string {
 		NotifyEventRequestFiled, NotifyEventRequestReminder, NotifyEventRequestApproved,
 		NotifyEventRequestDenied, NotifyEventRequestWithdrawn, NotifyEventRequestLapsed,
 		NotifyEventTokenWaiting, NotifyEventRequirementRegression, NotifyEventBudgetThreshold,
+		NotifyEventScheduleDisabled,
 	}
 }
 

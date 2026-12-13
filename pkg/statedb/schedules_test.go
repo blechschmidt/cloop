@@ -402,8 +402,8 @@ func TestCreateInstanceCreatesATaskForTheFiring(t *testing.T) {
 		ledger[0].ClaimedBy != "hub_a" || ledger[0].Template != nil {
 		t.Errorf("ledger = %+v, %v", ledger, err)
 	}
-	if rows := auditRows(t, f.cp, auditaction.ActionScheduleFire); len(rows) != 1 || rows[0]["task_id"] != float64(5) {
-		t.Errorf("schedule.fire rows = %v", rows)
+	if rows := auditRows(t, f.cp, auditaction.ActionScheduleFired); len(rows) != 1 || rows[0]["task_id"] != float64(5) {
+		t.Errorf("schedule.fired rows = %v", rows)
 	}
 	if rows := auditRows(t, f.pdb, auditaction.ActionTaskUpsert); len(rows) != 3 {
 		t.Errorf("%d task.upsert rows in the project's chain, want the two seeded tasks and the firing's", len(rows))
@@ -694,6 +694,14 @@ func TestAScheduleThatCannotFireIsDisabled(t *testing.T) {
 	if due, _ := f.cp.DueSchedules(s.NextRunAt.Add(time.Hour), 0); len(due) != 0 {
 		t.Errorf("it is still due: %v", due)
 	}
+	// Task 20545: the error names what happened, and cloop's disabling is
+	// audited as schedule.disabled, not as a person's update.
+	if !errors.Is(err, statedb.ErrScheduleCannotFire) || statedb.HTTPStatus(err) != http.StatusConflict {
+		t.Errorf("err = %v; want ErrScheduleCannotFire, 409", err)
+	}
+	if rows := auditRows(t, f.cp, auditaction.ActionScheduleDisabled); len(rows) != 1 || rows[0]["cause"] != "cannot_fire" {
+		t.Errorf("schedule.disabled rows = %v", rows)
+	}
 }
 
 func TestTheLedgerIsBounded(t *testing.T) {
@@ -757,5 +765,344 @@ func TestMaxTaskMinutesIsTheTaskAPIs(t *testing.T) {
 	if schedule.MaxTaskMinutes != config.OrchestratorTaskTimeoutMinutesUpper {
 		t.Fatalf("schedule.MaxTaskMinutes = %d, config.OrchestratorTaskTimeoutMinutesUpper = %d",
 			schedule.MaxTaskMinutes, config.OrchestratorTaskTimeoutMinutesUpper)
+	}
+}
+
+// ── the dispatcher's bookkeeping (Task 20545) ──────────────────────────────
+
+// TestARefusedClaimCreatesNothingAndSaysWhy: a claim carrying a gate's refusal
+// skips a firing that would have created its task, records the reason on the
+// ledger and in a schedule.skipped row, and moves the schedule on; one the
+// overlap policy skips keeps the policy's own outcome and reason.
+func TestARefusedClaimCreatesNothingAndSaysWhy(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.create(t, projA, scheduleSpec("Scan", "0 * * * *"), at("2026-12-12T09:30:00Z"))
+	got, err := f.cp.ClaimFiring(projA, s.ID, s.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+		Now: s.NextRunAt, Refusal: "the owner's daily budget is spent", DecideRun: true})
+	if err != nil || got.Outcome != string(schedule.OutcomeSkippedRefused) || got.Run != "" ||
+		got.Reason != "the owner's daily budget is spent" || got.Template != nil {
+		t.Fatalf("claim = %+v, %v", got, err)
+	}
+	ledger, _ := f.cp.ScheduleFirings(projA, s.ID, 0)
+	if len(ledger) != 1 || ledger[0].Reason != got.Reason || ledger[0].Outcome != got.Outcome {
+		t.Fatalf("ledger = %+v", ledger)
+	}
+	if rows := auditRows(t, f.cp, auditaction.ActionScheduleSkipped); len(rows) != 1 ||
+		rows[0]["outcome"] != string(schedule.OutcomeSkippedRefused) || rows[0]["reason"] != got.Reason {
+		t.Fatalf("schedule.skipped = %v", rows)
+	}
+	after, _ := f.cp.Schedule(projA, s.ID)
+	if !after.Enabled || !after.NextRunAt.Equal(at("2026-12-12T11:00:00Z")) {
+		t.Fatalf("schedule = %+v", after)
+	}
+	// A firing its overlap policy skips is that, whatever the gate said.
+	got, err = f.cp.ClaimFiring(projA, s.ID, after.NextRunAt, schedule.Instances{Active: 1, Queued: 1},
+		statedb.ClaimOptions{Now: after.NextRunAt, Refusal: "anything"})
+	if err != nil || got.Outcome != string(schedule.OutcomeSkippedOverlap) || got.Reason == "anything" ||
+		!strings.Contains(got.Reason, "overlap policy") {
+		t.Fatalf("overlapping claim = %+v, %v", got, err)
+	}
+}
+
+// TestALostOwnerDisablesTheScheduleWithItsNoticeInOneTransaction: the claim
+// disables the schedule, notes why, records the notifier's notice under its
+// key once and audits the disabling; a second process reaching the same
+// firing claims nothing and records no second notice.
+func TestALostOwnerDisablesTheScheduleWithItsNoticeInOneTransaction(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.create(t, projA, scheduleSpec("Deploy", "0 * * * *"), at("2026-12-12T09:30:00Z"))
+	notice := &statedb.ScheduleNotice{Key: "schedule.disabled:" + s.ID, Event: "schedule.disabled", Payload: `{}`}
+	opts := statedb.ClaimOptions{Now: s.NextRunAt, OwnerLost: "its owner was offboarded", Notice: notice, ClaimedBy: "a"}
+	got, err := f.cp.ClaimFiring(projA, s.ID, s.NextRunAt, schedule.Instances{}, opts)
+	if err != nil || got.Outcome != string(schedule.OutcomeSkippedOwner) || !got.NextRunAt.IsZero() {
+		t.Fatalf("claim = %+v, %v", got, err)
+	}
+	opts.ClaimedBy = "b"
+	if _, err := f.cp.ClaimFiring(projA, s.ID, s.NextRunAt, schedule.Instances{}, opts); !errors.Is(err, statedb.ErrFiringClaimed) {
+		t.Fatalf("the second claim = %v, want ErrFiringClaimed", err)
+	}
+	after, _ := f.cp.Schedule(projA, s.ID)
+	if after.Enabled || !after.NextRunAt.IsZero() || !strings.Contains(after.Note, "its owner was offboarded") ||
+		after.UpdatedBy != "cloop" {
+		t.Fatalf("schedule = %+v", after)
+	}
+	notices, err := f.cp.ApprovalNoticesAfter(0, 10)
+	if err != nil || len(notices) != 1 || notices[0].Key != notice.Key {
+		t.Fatalf("notices = %+v, %v", notices, err)
+	}
+	if rows := auditRows(t, f.cp, auditaction.ActionScheduleDisabled); len(rows) != 1 || rows[0]["cause"] != "owner" {
+		t.Fatalf("schedule.disabled = %v", rows)
+	}
+	// Enabling it again by hand starts it from its next firing.
+	if again, err := f.cp.SetScheduleEnabled(projA, s.ID, true, statedb.ScheduleChange{Actor: "bob@example.com",
+		Now: at("2026-12-12T12:30:00Z")}); err != nil || !again.Enabled || again.Note != "" {
+		t.Fatalf("re-enable = %+v, %v", again, err)
+	}
+}
+
+// TestRunsAreRecordedAndUndecidedOnesFound: a claim that asks for a run to be
+// decided is found by UndecidedRuns once its task exists, with its project
+// and owner. Of two processes taking its decision exactly one does; only it
+// records the decision, once; a decision given back is due again, and one a
+// process took and abandoned is taken over by compare-and-swap.
+func TestRunsAreRecordedAndUndecidedOnesFound(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.create(t, projA, scheduleSpec("Scan", "0 * * * *"), at("2026-12-12T09:30:00Z"))
+	claim, err := f.cp.ClaimFiring(projA, s.ID, s.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+		Now: s.NextRunAt, DecideRun: true, ClaimedBy: "hub-a"})
+	if err != nil || claim.Run != string(schedule.RunDue) {
+		t.Fatalf("claim = %+v, %v", claim, err)
+	}
+	if projects, err := f.cp.ProjectsWithPendingFirings(); err != nil || len(projects) != 1 || projects[0] != projA {
+		t.Fatalf("pending projects = %v, %v", projects, err)
+	}
+	if und, _ := f.cp.UndecidedRuns(s.NextRunAt.Add(time.Minute), 0); len(und) != 0 {
+		t.Fatalf("a pending claim is no undecided run: %+v", und)
+	}
+	done, err := statedb.FinishFiring(f.cp, f.pdb, claim, "scheduler")
+	if err != nil || !done.Recorded {
+		t.Fatalf("FinishFiring = %+v, %v", done, err)
+	}
+	if projects, _ := f.cp.ProjectsWithPendingFirings(); len(projects) != 0 {
+		t.Fatalf("pending projects after finishing = %v", projects)
+	}
+	und, err := f.cp.UndecidedRuns(s.NextRunAt.Add(time.Minute), 0)
+	if err != nil || len(und) != 1 || und[0].TaskID != done.TaskID || und[0].Owner != "alice@example.com" ||
+		und[0].Project != projA || und[0].ClaimedBy != "hub-a" || und[0].Run != string(schedule.RunDue) {
+		t.Fatalf("undecided = %+v, %v", und, err)
+	}
+	now := s.NextRunAt.Add(2 * time.Second)
+	// Two processes race for the decision: one gets it.
+	a, errA := f.cp.ClaimFiringRun(projA, s.ID, und[0], "hub-a", now)
+	b, errB := f.cp.ClaimFiringRun(projA, s.ID, und[0], "hub-b", now)
+	if errA != nil || errB != nil || !a || b {
+		t.Fatalf("decision claims = %v %v (%v %v); want hub-a's alone", a, b, errA, errB)
+	}
+	if ok, err := f.cp.RecordFiringRun(projA, s.ID, s.NextRunAt, "hub-b", schedule.RunStarted, ""); err != nil || ok {
+		t.Fatalf("a process without the decision recorded one: %v, %v", ok, err)
+	}
+	// Given back, it is due again, and hub-b takes it.
+	if err := f.cp.ReleaseFiringRun(projA, s.ID, s.NextRunAt, "hub-a"); err != nil {
+		t.Fatal(err)
+	}
+	und, _ = f.cp.UndecidedRuns(now, 0)
+	if len(und) != 1 || und[0].Run != string(schedule.RunDue) {
+		t.Fatalf("after the release = %+v", und)
+	}
+	if ok, err := f.cp.ClaimFiringRun(projA, s.ID, und[0], "hub-b", now); err != nil || !ok {
+		t.Fatalf("hub-b's claim = %v, %v", ok, err)
+	}
+	// hub-b stops while deciding; hub-c takes the decision it abandoned, by
+	// the state it read — and a stale read of that state takes nothing.
+	und, _ = f.cp.UndecidedRuns(now, 0)
+	if len(und) != 1 || und[0].Run != statedb.RunDeciding || und[0].DecidedBy != "hub-b" {
+		t.Fatalf("while deciding = %+v", und)
+	}
+	stale := und[0]
+	if ok, err := f.cp.ClaimFiringRun(projA, s.ID, stale, "hub-c", now.Add(2*time.Minute)); err != nil || !ok {
+		t.Fatalf("taking over an abandoned decision = %v, %v", ok, err)
+	}
+	if ok, _ := f.cp.ClaimFiringRun(projA, s.ID, stale, "hub-d", now.Add(2*time.Minute)); ok {
+		t.Fatal("a stale read took the decision from the process that took it over")
+	}
+	if _, err := f.cp.RecordFiringRun(projA, s.ID, s.NextRunAt, "hub-c", "", "x"); !errors.Is(err, schedule.ErrInvalid) {
+		t.Fatalf("an empty run = %v", err)
+	}
+	if ok, err := f.cp.RecordFiringRun(projB, s.ID, s.NextRunAt, "hub-c", schedule.RunStarted, ""); err != nil || ok {
+		t.Fatalf("another project's firing = %v, %v", ok, err)
+	}
+	if ok, err := f.cp.RecordFiringRun(projA, s.ID, s.NextRunAt, "hub-c", schedule.RunRefused, "a held customer"); err != nil || !ok {
+		t.Fatalf("RecordFiringRun = %v, %v", ok, err)
+	}
+	if ok, _ := f.cp.RecordFiringRun(projA, s.ID, s.NextRunAt, "hub-c", schedule.RunStarted, ""); ok {
+		t.Fatal("a decision was recorded twice")
+	}
+	if und, _ := f.cp.UndecidedRuns(s.NextRunAt.Add(time.Hour), 0); len(und) != 0 {
+		t.Fatalf("a decided run is still undecided: %+v", und)
+	}
+	ledger, _ := f.cp.ScheduleFirings(projA, s.ID, 0)
+	if ledger[0].Run != string(schedule.RunRefused) || ledger[0].Reason != "a held customer" || ledger[0].DecidedBy != "hub-c" {
+		t.Fatalf("ledger = %+v", ledger[0])
+	}
+}
+
+// TestDeletingAScheduleSettlesWhatItLeft: a schedule deleted with a claim
+// pending and another firing's run undecided leaves nothing for a recovery to
+// finish — no task is created and no run decided for it — whether it was
+// deleted alone or with its project.
+func TestDeletingAScheduleSettlesWhatItLeft(t *testing.T) {
+	for _, whole := range []bool{false, true} {
+		f := newSchedFixture(t)
+		s := f.create(t, projA, scheduleSpec("Scan", "0 * * * *"), at("2026-12-12T09:30:00Z"))
+		first, err := f.cp.ClaimFiring(projA, s.ID, s.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+			Now: s.NextRunAt, DecideRun: true, ClaimedBy: "hub-gone"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := statedb.FinishFiring(f.cp, f.pdb, first, "scheduler"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.cp.ClaimFiring(projA, s.ID, first.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+			Now: first.NextRunAt, DecideRun: true, ClaimedBy: "hub-gone"}); err != nil {
+			t.Fatal(err)
+		}
+		if whole {
+			_, err = f.cp.DeleteProjectSchedules(projA, statedb.ScheduleChange{Now: first.NextRunAt})
+		} else {
+			_, err = f.cp.DeleteSchedule(projA, s.ID, statedb.ScheduleChange{Now: first.NextRunAt})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		later := first.NextRunAt.Add(time.Hour)
+		if projects, _ := f.cp.ProjectsWithPendingFirings(); len(projects) != 0 {
+			t.Errorf("whole=%v: pending projects = %v", whole, projects)
+		}
+		if und, _ := f.cp.UndecidedRuns(later, 0); len(und) != 0 {
+			t.Errorf("whole=%v: undecided = %+v", whole, und)
+		}
+		got, err := statedb.RecoverInstances(f.cp, f.pdb, projA, statedb.RecoverOptions{Now: later})
+		if err != nil || len(got) != 0 {
+			t.Errorf("whole=%v: a recovery finished %+v (%v)", whole, got, err)
+		}
+		ledger, _ := f.cp.ScheduleFirings(projA, s.ID, 0)
+		for _, l := range ledger {
+			if l.Outcome == statedb.FiringPending || l.Run == string(schedule.RunDue) || l.Run == statedb.RunDeciding {
+				t.Errorf("whole=%v: left unsettled: %+v", whole, l)
+			}
+		}
+		if n := len(scheduleTasks(t, f.pdb, s.ID)); n != 1 {
+			t.Errorf("whole=%v: %d tasks, want the first firing's alone", whole, n)
+		}
+	}
+}
+
+// TestAClaimJudgedOnAStaleScheduleIsRefused: a schedule changed between the
+// caller's read and its claim — its template no longer a review gate — is not
+// claimed with verdicts made for the old definition.
+func TestAClaimJudgedOnAStaleScheduleIsRefused(t *testing.T) {
+	f := newSchedFixture(t)
+	read := f.create(t, projA, scheduleSpec("Scan", "0 * * * *"), at("2026-12-12T09:30:00Z"))
+	spec := read.Spec
+	spec.Template.Title = "Scan everything"
+	if _, err := f.cp.UpdateSchedule(projA, read.ID, spec, statedb.ScheduleChange{Now: at("2026-12-12T09:45:00Z")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.cp.ClaimFiring(projA, read.ID, read.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+		Now: read.NextRunAt, UpdatedAt: read.UpdatedAt})
+	if !errors.Is(err, statedb.ErrFiringClaimed) {
+		t.Fatalf("a claim on a stale read = %v, want ErrFiringClaimed", err)
+	}
+	fresh, _ := f.cp.Schedule(projA, read.ID)
+	if _, err := f.cp.ClaimFiring(projA, read.ID, fresh.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+		Now: fresh.NextRunAt, UpdatedAt: fresh.UpdatedAt}); err != nil {
+		t.Fatalf("a claim on a fresh read = %v", err)
+	}
+}
+
+// TestAnOrphanedClaimIsRecoveredWhateverItsAge: RecoverOptions.Orphaned frees
+// a young claim of a claimant known to be gone; a young claim of anyone else
+// waits for its age.
+func TestAnOrphanedClaimIsRecoveredWhateverItsAge(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.create(t, projA, scheduleSpec("Scan", "0 * * * *"), at("2026-12-12T09:30:00Z"))
+	if _, err := f.cp.ClaimFiring(projA, s.ID, s.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+		Now: s.NextRunAt, ClaimedBy: "hub-gone"}); err != nil {
+		t.Fatal(err)
+	}
+	now := s.NextRunAt.Add(5 * time.Second)
+	got, err := statedb.RecoverInstances(f.cp, f.pdb, projA, statedb.RecoverOptions{Now: now,
+		Orphaned: func(by string) bool { return by == "someone-else" }})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("a young claim of a live claimant was recovered: %+v, %v", got, err)
+	}
+	got, err = statedb.RecoverInstances(f.cp, f.pdb, projA, statedb.RecoverOptions{Now: now,
+		Orphaned: func(by string) bool { return by == "hub-gone" }})
+	if err != nil || len(got) != 1 || got[0].TaskID == 0 {
+		t.Fatalf("an orphaned claim was not recovered: %+v, %v", got, err)
+	}
+}
+
+// TestTheJanitorPrunesOldScheduleHistory: PruneScheduleHistory deletes
+// firings due before the cut but never a pending claim, and the rows of
+// schedules deleted before the cut once no firing names them; a dry run only
+// counts.
+func TestTheJanitorPrunesOldScheduleHistory(t *testing.T) {
+	f := newSchedFixture(t)
+	old := f.create(t, projA, scheduleSpec("Old", "0 * * * *"), at("2026-06-01T09:30:00Z"))
+	live := f.create(t, projA, scheduleSpec("Live", "0 * * * *"), at("2026-06-01T09:30:00Z"))
+	// Two old firings of each, the second of live's left pending.
+	for _, sc := range []statedb.Schedule{old, live} {
+		cur, _ := f.cp.Schedule(projA, sc.ID)
+		for i := 0; i < 2; i++ {
+			got, err := f.cp.ClaimFiring(projA, sc.ID, cur.NextRunAt, schedule.Instances{Active: 1},
+				statedb.ClaimOptions{Now: cur.NextRunAt})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cur.NextRunAt = got.NextRunAt
+		}
+	}
+	cur, _ := f.cp.Schedule(projA, live.ID)
+	if _, err := f.cp.ClaimFiring(projA, live.ID, cur.NextRunAt, schedule.Instances{},
+		statedb.ClaimOptions{Now: cur.NextRunAt}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.cp.DeleteSchedule(projA, old.ID, statedb.ScheduleChange{Now: at("2026-06-02T00:00:00Z")}); err != nil {
+		t.Fatal(err)
+	}
+	cut := at("2026-09-01T00:00:00Z")
+	dry, err := f.cp.PruneScheduleHistory(cut, true)
+	if err != nil || dry.Firings != 4 || dry.Schedules != 1 {
+		t.Fatalf("dry run = %+v, %v; want 4 firings and 1 schedule", dry, err)
+	}
+	if n, _ := f.cp.ScheduleFirings(projA, old.ID, 0); len(n) != 2 {
+		t.Fatal("a dry run deleted firings")
+	}
+	got, err := f.cp.PruneScheduleHistory(cut, false)
+	if err != nil || got.Firings != 4 || got.Schedules != 1 {
+		t.Fatalf("prune = %+v, %v", got, err)
+	}
+	left, _ := f.cp.ScheduleFirings(projA, live.ID, 0)
+	if len(left) != 1 || left[0].Outcome != statedb.FiringPending {
+		t.Fatalf("live's firings after the prune = %+v; want only the pending claim", left)
+	}
+	if _, err := f.cp.Schedule(projA, old.ID); !errors.Is(err, statedb.ErrScheduleNotFound) {
+		t.Fatalf("the deleted schedule's row = %v, want gone", err)
+	}
+	if _, err := f.cp.Schedule(projA, live.ID); err != nil {
+		t.Fatalf("the live schedule: %v", err)
+	}
+	if again, err := f.cp.PruneScheduleHistory(time.Time{}, false); err != nil || again.Rows() != 0 {
+		t.Fatalf("a zero cut = %+v, %v", again, err)
+	}
+}
+
+// TestDeleteProjectSchedulesDeletesEveryLiveOne: a project leaving the hub
+// takes all of its schedules — one transaction, one schedule.delete row each —
+// and leaves another project's alone.
+func TestDeleteProjectSchedulesDeletesEveryLiveOne(t *testing.T) {
+	f := newSchedFixture(t)
+	now := at("2026-12-12T09:30:00Z")
+	a1 := f.create(t, projA, scheduleSpec("One", "0 * * * *"), now)
+	a2 := f.create(t, projA, scheduleSpec("Two", "0 * * * *"), now)
+	b := f.create(t, projB, scheduleSpec("Other", "0 * * * *"), now)
+	gone, err := f.cp.DeleteProjectSchedules(projA, statedb.ScheduleChange{Actor: "root@example.com", Now: now})
+	if err != nil || len(gone) != 2 {
+		t.Fatalf("DeleteProjectSchedules = %+v, %v", gone, err)
+	}
+	for _, id := range []string{a1.ID, a2.ID} {
+		if sc, err := f.cp.Schedule(projA, id); err != nil || sc.Live() || sc.DeletedBy != "root@example.com" {
+			t.Errorf("%s after the deletion: %+v, %v", id, sc, err)
+		}
+	}
+	if sc, _ := f.cp.Schedule(projB, b.ID); !sc.Live() || !sc.Enabled {
+		t.Errorf("the other project's schedule: %+v", sc)
+	}
+	if n := len(auditRows(t, f.cp, auditaction.ActionScheduleDelete)); n != 2 {
+		t.Errorf("%d schedule.delete rows, want 2", n)
+	}
+	if again, err := f.cp.DeleteProjectSchedules(projA, statedb.ScheduleChange{Now: now}); err != nil || len(again) != 0 {
+		t.Errorf("a second deletion = %+v, %v", again, err)
 	}
 }

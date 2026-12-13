@@ -235,6 +235,14 @@ func compose(n Notice, link string, now time.Time) message {
 		if n.Threshold >= 100 {
 			m.color = 0xef4444
 		}
+	case config.NotifyEventScheduleDisabled:
+		project := orDash(clean(n.Project))
+		name := orDash(clean(n.ScheduleName))
+		m.title = "Schedule disabled in " + project + ": " + name
+		m.facts = []fact{{"Project", project}, {"Schedule", name}, {"Acted for", orDash(clean(n.ScheduleOwner))},
+			{"Why", orDash(clean(n.Reason))}, {"Then", "it creates no task until a maintainer of the project takes it " +
+				"over or deletes it"}, {"Schedule id", orDash(clean(n.ScheduleID))}}
+		m.color = 0xf59e0b
 	case EventTest:
 		m.title = "Test notification from cloop: this webhook will be told when an access request or an API token waits on an approver"
 	default:
@@ -510,6 +518,20 @@ func renderJSON(n Notice, m message) ([]byte, error) {
 			tok["expires_at"] = d
 		}
 		out["token"] = tok
+	case n.Event == config.NotifyEventScheduleDisabled:
+		out["kind"] = "schedule"
+		sc := map[string]any{
+			"id":       clean(n.ScheduleID),
+			"name":     clean(n.ScheduleName),
+			"project":  clean(n.Project),
+			"owner":    clean(n.ScheduleOwner),
+			"reason":   clean(n.Reason),
+			"customer": clean(n.CustomerID),
+		}
+		if f := stamp(n.FireAt); f != "" {
+			sc["fire_at"] = f
+		}
+		out["schedule"] = sc
 	case n.AlertKey != "":
 		out["kind"] = "budget"
 		recipients := make([]string, 0, len(n.Recipients))
