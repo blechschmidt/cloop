@@ -2275,6 +2275,18 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **A schedule's task that joined a run as the run was ending gets a run of
+  its own.** When a schedule fired while its project's run on the hub's own
+  host had already finished its last task and was ending, the hub recorded
+  the new task as joining that run, which never saw it. The task then waited
+  for someone to press Run, and every later firing of a schedule that skips
+  overlaps was skipped behind it. Now, when such a run ends, the hub decides
+  the run of each task that joined it and is still waiting, once, acting for
+  the schedule's owner and through the same checks as a firing at its time.
+  Runs on devices and executor pools were already followed by another when
+  work was added on the hub. The end-to-end suite found this with two
+  schedules firing at the same minute (Task 20547).
+
 - **A destination that refuses a client certificate after a TLS 1.3 handshake
   is reported as refusing it.** With TLS 1.3 a server checks the client
   certificate after the client has finished the handshake, and its alert was

@@ -1251,7 +1251,9 @@ requirements:
       record it, so a fire time creates at most one task: also when the leader
       that recorded it dies before the task exists, or stalls and comes back
       after another member has created it. A firing while an earlier task of
-      the schedule is unfinished follows the overlap policy, and the fire
+      the schedule is unfinished follows the overlap policy; a task that
+      joined a run which ended without taking it is given a run of its own
+      when that run ends; and the fire
       times a stopped hub missed come to one firing when it starts again,
       which creates one task under run_once and none under skip. Before each
       firing the hub checks that it may still act for the schedule's owner on
@@ -1274,9 +1276,9 @@ requirements:
       - name: the dispatcher fires each firing once, for its owner, through every gate
         command: go test ./pkg/scheduler -run '^(TestAFiringCreatesItsTaskAndStartsARun|TestOverlapSkipsWhileTheLastTaskIsUnfinished|TestCatchUpAfterDowntimeFiresOnce|TestAGateRefusalSkipsTheFiringAndCreatesNothing|TestOwnerLossDisablesTheScheduleAndNotifies|TestADeadClaimantsFiringIsFinishedOnce|TestTwoDispatchersRacingCreateOneTaskPerFiring|TestDispatchersThatTakeEachOtherForGoneStillFireOnce)$'
       - name: the ledger records a firing once and its task is created once
-        command: go test ./pkg/statedb -run '^(TestRacingHubsCreateExactlyOneTask|TestOverlapPolicies|TestMissedPolicies|TestRecoverInstancesFinishesAnAbandonedClaim|TestMaterializeInstanceIsIdempotent|TestALostOwnerDisablesTheScheduleWithItsNoticeInOneTransaction|TestFiringsOutOfTurnKeepToTheOverlapPolicyWhenRacing|TestAChangeThatMakesAScheduleFireIsItsOwners)$'
+        command: go test ./pkg/statedb -run '^(TestRacingHubsCreateExactlyOneTask|TestOverlapPolicies|TestMissedPolicies|TestRecoverInstancesFinishesAnAbandonedClaim|TestMaterializeInstanceIsIdempotent|TestALostOwnerDisablesTheScheduleWithItsNoticeInOneTransaction|TestFiringsOutOfTurnKeepToTheOverlapPolicyWhenRacing|TestAChangeThatMakesAScheduleFireIsItsOwners|TestAJoinedRunIsFoundAndDecidedAgainOnce)$'
       - name: a firing's run acts for the owner and meets the owner's access
-        command: go test ./pkg/ui -run '^(TestAFiringStartsARunActingForItsOwner|TestAnOwnerWhoIsNoLongerAMaintainerLosesTheSchedule|TestAnOffboardedOwnersScheduleIsDisabled|TestAFiringWithoutTheOwnersClaudeLoginIsRefused|TestAScheduledRunMeetsTheExecutorsAccessList|TestAFiringNeverStartsAHarnessOnAHubThatRefusesHostProcesses|TestSchedules_OwnershipSudoAndRunNow)$'
+        command: go test ./pkg/ui -run '^(TestAFiringStartsARunActingForItsOwner|TestAnOwnerWhoIsNoLongerAMaintainerLosesTheSchedule|TestAnOffboardedOwnersScheduleIsDisabled|TestAFiringWithoutTheOwnersClaudeLoginIsRefused|TestAScheduledRunMeetsTheExecutorsAccessList|TestAFiringNeverStartsAHarnessOnAHubThatRefusesHostProcesses|TestSchedules_OwnershipSudoAndRunNow|TestAFiringThatJoinedAnEndingRunGetsARunWhenItEnds|TestARunEndingWithAJoinedTaskItNeverTookIsFollowedByOne)$'
         timeout: 20m
       - name: every time an expression names fires once, daylight saving included
         command: go test ./pkg/schedule -run '^(TestDecide|TestDecideGrace|TestNextAcrossDaylightSaving|TestNextIsDeterministicThroughATransition)$'

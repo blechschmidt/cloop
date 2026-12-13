@@ -764,6 +764,40 @@ func (s *Server) startScheduledRun(f statedb.Firing, sc statedb.Schedule, acct *
 	return scheduler.Decision{Run: schedule.RunStarted}
 }
 
+// redecideJoinedFirings decides again, once the run of workDir this member
+// followed since `since` has ended and been settled, the run of each schedule
+// firing whose task joined that run and is still waiting (Task 20547).
+//
+// A run on this filesystem reads the plan again at every task boundary, so a
+// task a firing creates while it runs is taken in its turn — unless the run
+// had already found nothing left to do and was ending: the firing saw a run in
+// progress and recorded joined, and the task would wait for a person to press
+// Run, with every later firing of a schedule that skips overlaps skipped
+// behind it. The decision is the dispatcher's own (scheduler.RedecideJoined),
+// so the run starts, or is refused, through the same gates, acting for the
+// same person, as a firing at its time.
+func (s *Server) redecideJoinedFirings(workDir string, since time.Time) {
+	if since.IsZero() || strings.TrimSpace(workDir) == "" {
+		return
+	}
+	path, err := filepath.Abs(workDir)
+	if err != nil {
+		return
+	}
+	cp, err := s.openScheduleControlPlane()
+	if err != nil {
+		return
+	}
+	defer cp.Close() //nolint:errcheck
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	for _, r := range s.scheduleDispatcher().RedecideJoined(ctx, cp, filepath.Clean(path), since) {
+		s.log().Info(logger.EventStep, 0, "schedules: decided again the run of a firing whose task the run it "+
+			"joined never took", map[string]interface{}{"component": "schedules", "project": r.Project,
+			"schedule": r.ScheduleID, "task": r.TaskID, "run": string(r.Run), "reason": r.Reason})
+	}
+}
+
 // workloadDecision classifies a dispatch error the way Start answers it: one
 // it answers with a client error is a refusal, any other a failure.
 func workloadDecision(err error) scheduler.Decision {

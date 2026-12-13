@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -551,4 +552,148 @@ func (c fixedClock) Now() time.Time { return c.at }
 func (c fixedClock) Timer(d time.Duration) (<-chan time.Time, func() bool) {
 	t := time.NewTimer(d)
 	return t.C, t.Stop
+}
+
+// A run on the hub's own filesystem takes a task created while it runs at its
+// next task boundary, but not one created as it was ending, having found
+// nothing left to do. A firing that judged such a task joined the run gets a
+// run of its own once that run has ended, acting for the schedule's owner, and
+// is decided again only once: the end of the run started for it decides
+// nothing more, though the task is still waiting (the fixture's stand-in for
+// a run never finishes one).
+func TestAFiringThatJoinedAnEndingRunGetsARunWhenItEnds(t *testing.T) {
+	h := newScheduleHub(t)
+	h.run(t, "alice") // her own run first: she has a Claude home on this hub
+	runsBefore := len(h.claudeRuns(t))
+	sc := h.addSchedule(t, resumeAlice, "Late joiner")
+	since := time.Now()
+
+	// A run of the project is under way when the firing's run is decided.
+	if !h.srv.beginRunStart(h.dir) {
+		t.Fatal("could not mark a start of the project")
+	}
+	rep := h.pass(t)
+	h.srv.endRunStart(h.dir)
+	if len(rep.Firings) != 1 || rep.Firings[0].Outcome != string(schedule.OutcomeCreated) ||
+		rep.Firings[0].Run != schedule.RunJoined {
+		t.Fatalf("pass = %+v; want the task joined to the run under way", rep.Firings)
+	}
+	tasks := h.scheduleTasks(t, sc.ID)
+	if len(tasks) != 1 || tasks[0].Status != pm.TaskPending {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+
+	// That run ends without having taken the task: it gets a run of its own.
+	h.srv.redecideJoinedFirings(h.dir, since)
+	h.settle(t)
+	_, fs := h.readSchedule(t, sc.ID)
+	if f := onlyFiringOf(t, fs); f.Run != string(schedule.RunStarted) || f.TaskID != tasks[0].ID {
+		t.Fatalf("ledger = %+v; want the run decided again and started", f)
+	}
+	if got := len(h.claudeRuns(t)); got != runsBefore+1 {
+		t.Fatalf("claude ran %d times for the task, want once", got-runsBefore)
+	}
+	h.lastRanFor(t, resumeAlice, "the run decided again for the firing")
+
+	// The run started for it has ended too: nothing is decided a third time.
+	h.srv.redecideJoinedFirings(h.dir, since)
+	h.settle(t)
+	if got := len(h.claudeRuns(t)); got != runsBefore+1 {
+		t.Fatalf("claude ran %d times for the task, want once", got-runsBefore)
+	}
+	if _, fs := h.readSchedule(t, sc.ID); onlyFiringOf(t, fs).Run != string(schedule.RunStarted) {
+		t.Fatalf("ledger = %+v", fs)
+	}
+}
+
+// A firing whose task joined a run is left alone when a run that began after
+// it was decided ends, and when the run it joined took the task.
+func TestAFiringWhoseJoinedRunTookTheTaskIsLeftAlone(t *testing.T) {
+	h := newScheduleHub(t)
+	h.run(t, "alice")
+	runs := len(h.claudeRuns(t))
+	sc := h.addSchedule(t, resumeAlice, "Taken in turn")
+	before := time.Now()
+	if !h.srv.beginRunStart(h.dir) {
+		t.Fatal("could not mark a start of the project")
+	}
+	rep := h.pass(t)
+	h.srv.endRunStart(h.dir)
+	if len(rep.Firings) != 1 || rep.Firings[0].Run != schedule.RunJoined {
+		t.Fatalf("pass = %+v", rep.Firings)
+	}
+	// A run followed only since after the firing was decided ends.
+	h.srv.redecideJoinedFirings(h.dir, time.Now().Add(time.Minute))
+	_, fs := h.readSchedule(t, sc.ID)
+	if f := onlyFiringOf(t, fs); f.Run != string(schedule.RunJoined) {
+		t.Fatalf("a later run's end decided the firing again: %+v", f)
+	}
+	// The run it joined took the task, and ends.
+	st, err := state.Load(h.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := false
+	for _, task := range st.Plan.Tasks {
+		if task.ScheduleID == sc.ID {
+			task.Status, taken = pm.TaskDone, true
+		}
+	}
+	if !taken {
+		t.Fatal("the firing's task is not in the plan")
+	}
+	if err := st.SaveDirect(); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.redecideJoinedFirings(h.dir, before)
+	h.settle(t)
+	_, fs = h.readSchedule(t, sc.ID)
+	if f := onlyFiringOf(t, fs); f.Run != string(schedule.RunJoined) {
+		t.Fatalf("a firing whose task was taken was decided again: %+v", f)
+	}
+	if got := len(h.claudeRuns(t)); got != runs {
+		t.Fatalf("claude ran %d more times for a task that was done", got-runs)
+	}
+}
+
+// The same, through the path every run's end takes: a run this member follows
+// is under way when the firing is decided, so the task joins it; the run ends
+// without having taken it, and settling it starts one for the task.
+func TestARunEndingWithAJoinedTaskItNeverTookIsFollowedByOne(t *testing.T) {
+	h := newScheduleHub(t)
+	h.run(t, "alice") // her own run first: she has a Claude home on this hub
+	runsBefore := len(h.claudeRuns(t))
+	sc := h.addSchedule(t, resumeAlice, "Joined at the end")
+
+	ending := &endingExecutor{}
+	h.srv.trackRunWithCancel(h.dir, ending, "h-ending", func() {})
+	rep := h.pass(t)
+	if len(rep.Firings) != 1 || rep.Firings[0].Run != schedule.RunJoined {
+		t.Fatalf("pass = %+v; want the task joined to the run under way", rep.Firings)
+	}
+
+	ending.ended.Store(true)
+	h.srv.runEnded(h.dir, ending, "h-ending")
+	h.settle(t)
+	_, fs := h.readSchedule(t, sc.ID)
+	if f := onlyFiringOf(t, fs); f.Run != string(schedule.RunStarted) {
+		t.Fatalf("ledger = %+v; want a run started for the task when the run it joined ended", f)
+	}
+	if got := len(h.claudeRuns(t)); got != runsBefore+1 {
+		t.Fatalf("claude ran %d times for the task, want once", got-runsBefore)
+	}
+	h.lastRanFor(t, resumeAlice, "the run that followed the one the task joined")
+}
+
+// endingExecutor follows one run, running until the test says it has ended.
+type endingExecutor struct {
+	stubExecutor
+	ended atomic.Bool
+}
+
+func (e *endingExecutor) Status(context.Context, string) (executor.Status, error) {
+	if e.ended.Load() {
+		return executor.Status{State: executor.StateExited}, nil
+	}
+	return executor.Status{State: executor.StateRunning}, nil
 }

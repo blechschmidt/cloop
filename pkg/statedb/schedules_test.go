@@ -926,6 +926,67 @@ func TestRunsAreRecordedAndUndecidedOnesFound(t *testing.T) {
 	}
 }
 
+// TestAJoinedRunIsFoundAndDecidedAgainOnce: a firing whose task joined a run
+// in progress is found by JoinedFirings for a run that began before it was
+// decided, and not for a later run or another project; its decision is taken
+// again by one process alone, by the row as it was read; and once decided
+// again it is joined no more.
+func TestAJoinedRunIsFoundAndDecidedAgainOnce(t *testing.T) {
+	f := newSchedFixture(t)
+	s := f.create(t, projA, scheduleSpec("Scan", "0 * * * *"), at("2026-12-12T09:30:00Z"))
+	claim, err := f.cp.ClaimFiring(projA, s.ID, s.NextRunAt, schedule.Instances{}, statedb.ClaimOptions{
+		Now: s.NextRunAt, DecideRun: true, ClaimedBy: "hub-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := statedb.FinishFiring(f.cp, f.pdb, claim, "scheduler")
+	if err != nil || !done.Recorded {
+		t.Fatalf("FinishFiring = %+v, %v", done, err)
+	}
+	decided := s.NextRunAt.Add(time.Second)
+	und, _ := f.cp.UndecidedRuns(decided, 0)
+	if ok, err := f.cp.ClaimFiringRun(projA, s.ID, und[0], "hub-a", decided); err != nil || !ok {
+		t.Fatalf("ClaimFiringRun = %v, %v", ok, err)
+	}
+	if ok, err := f.cp.RecordFiringRun(projA, s.ID, s.NextRunAt, "hub-a", schedule.RunJoined, ""); err != nil || !ok {
+		t.Fatalf("RecordFiringRun = %v, %v", ok, err)
+	}
+
+	runStart := s.NextRunAt.Add(-time.Minute)
+	joined, err := f.cp.JoinedFirings(projA, runStart)
+	if err != nil || len(joined) != 1 || joined[0].TaskID != done.TaskID || joined[0].Owner != "alice@example.com" ||
+		joined[0].Project != projA || joined[0].Run != string(schedule.RunJoined) || joined[0].DecidedBy != "hub-a" {
+		t.Fatalf("JoinedFirings = %+v, %v", joined, err)
+	}
+	if later, _ := f.cp.JoinedFirings(projA, decided.Add(time.Second)); len(later) != 0 {
+		t.Fatalf("a run that began after the firing was decided found it: %+v", later)
+	}
+	if other, _ := f.cp.JoinedFirings(projB, runStart); len(other) != 0 {
+		t.Fatalf("another project's run found it: %+v", other)
+	}
+
+	// Two processes settle the run that ended: one takes the decision.
+	now := decided.Add(time.Minute)
+	a, errA := f.cp.ClaimFiringRun(projA, s.ID, joined[0], "hub-b", now)
+	b, errB := f.cp.ClaimFiringRun(projA, s.ID, joined[0], "hub-c", now)
+	if errA != nil || errB != nil || !a || b {
+		t.Fatalf("decision claims = %v %v (%v %v); want hub-b's alone", a, b, errA, errB)
+	}
+	if ok, err := f.cp.RecordFiringRun(projA, s.ID, s.NextRunAt, "hub-b", schedule.RunStarted, ""); err != nil || !ok {
+		t.Fatalf("RecordFiringRun = %v, %v", ok, err)
+	}
+	if again, _ := f.cp.JoinedFirings(projA, runStart); len(again) != 0 {
+		t.Fatalf("a firing decided again is still joined: %+v", again)
+	}
+	if ok, _ := f.cp.ClaimFiringRun(projA, s.ID, joined[0], "hub-d", now); ok {
+		t.Fatal("a stale read of the joined row took the decision again")
+	}
+	ledger, _ := f.cp.ScheduleFirings(projA, s.ID, 0)
+	if ledger[0].Run != string(schedule.RunStarted) || ledger[0].DecidedBy != "hub-b" {
+		t.Fatalf("ledger = %+v", ledger[0])
+	}
+}
+
 // TestDeletingAScheduleSettlesWhatItLeft: a schedule deleted with a claim
 // pending and another firing's run undecided leaves nothing for a recovery to
 // finish — no task is created and no run decided for it — whether it was

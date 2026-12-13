@@ -442,6 +442,13 @@ func (s *Server) runEnded(workDir string, ex executor.Executor, handleID string)
 	// before the stop reached it, and the stop stands.
 	if !stopped {
 		s.resumeAtOnceAfter(workDir, seeded, merged, run.tracked)
+		// And a schedule's task that joined this run as it was ending, and
+		// that it never took, gets a run of its own (Task 20547). A run
+		// carried out as a seed is followed by another through its merge
+		// instead (work_added).
+		if !seeded {
+			s.redecideJoinedFirings(workDir, run.tracked)
+		}
 	}
 }
 

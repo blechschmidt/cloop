@@ -1961,9 +1961,11 @@ const maxFiringRunBytes = 64
 
 // ClaimFiringRun takes, for member, the decision of the run of the firing of
 // the project's schedule id at fireAt — a compare-and-swap from the state the
-// caller read (prev): from due, or from a decision prev.DecidedBy took at
-// prev.DecidedAt that the caller judged abandoned. Of the processes that reach
-// one firing's run, exactly one gets true and decides it.
+// caller read (prev): from due, from a decision prev.DecidedBy took at
+// prev.DecidedAt that the caller judged abandoned, or from a run the firing's
+// task joined (prev.DecidedBy recorded joined at prev.DecidedAt) that ended
+// without taking it (Task 20547). Of the processes that reach one firing's
+// run, exactly one gets true and decides it.
 func (d *DB) ClaimFiringRun(project, id string, prev Firing, member string, now time.Time) (bool, error) {
 	if err := checkScheduleProject(project); err != nil {
 		return false, err
@@ -1991,6 +1993,11 @@ func (d *DB) ClaimFiringRun(project, id string, prev Firing, member string, now 
 	case RunDeciding:
 		res, err = d.conn.Exec(`UPDATE schedule_firings SET decided_by = ?, decided_at = ?
 			WHERE schedule_id = ? AND fire_at = ? AND run = '`+RunDeciding+`' AND decided_by = ? AND decided_at = ?`+live,
+			member, formatScheduleTime(now), id, formatScheduleTime(prev.FireAt), prev.DecidedBy,
+			formatScheduleTime(prev.DecidedAt), project)
+	case string(schedule.RunJoined):
+		res, err = d.conn.Exec(`UPDATE schedule_firings SET run = '`+RunDeciding+`', decided_by = ?, decided_at = ?
+			WHERE schedule_id = ? AND fire_at = ? AND run = 'joined' AND decided_by = ? AND decided_at = ?`+live,
 			member, formatScheduleTime(now), id, formatScheduleTime(prev.FireAt), prev.DecidedBy,
 			formatScheduleTime(prev.DecidedAt), project)
 	default:
@@ -2118,6 +2125,54 @@ func (d *DB) UndecidedRuns(now time.Time, limit int) ([]Firing, error) {
 		kept = append(kept, f)
 	}
 	return kept, nil
+}
+
+// joinedLookback bounds how long before the run it joined a firing may have
+// been due and still be found by JoinedFirings: the ledger is read by schedule
+// and fire time, and a firing is claimed within its grace of being due, or
+// once after an outage.
+const joinedLookback = 24 * time.Hour
+
+// JoinedFirings returns, oldest first, the firings of project's live schedules
+// whose task joined a run already in progress — run recorded as joined, at
+// since or later — each with its schedule's project, name, zone and owner.
+//
+// A run on the hub's own filesystem takes a task added while it runs at its
+// next task boundary, but not one created after it reached the end of its
+// plan, while it was ending (Task 20547). When that run ends, the hub asks
+// this for the firings that joined it, and decides again the run of each whose
+// task is still waiting (ClaimFiringRun from joined).
+func (d *DB) JoinedFirings(project string, since time.Time) ([]Firing, error) {
+	if err := checkScheduleProject(project); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	scs, err := querySchedules(d.conn, `WHERE project = ? AND deleted_at = '' ORDER BY id`, project)
+	if err != nil {
+		return nil, err
+	}
+	var out []Firing
+	for _, s := range scs {
+		// By the primary key: a schedule's firings since a day before the
+		// run, filtered on when each was decided.
+		fs, err := queryFirings(d.conn, `WHERE schedule_id = ? AND fire_at >= ? AND run = ? AND outcome = ?
+			ORDER BY fire_at`, s.ID, formatScheduleTime(since.Add(-joinedLookback)), string(schedule.RunJoined),
+			string(schedule.OutcomeCreated))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range fs {
+			if f.DecidedAt.Before(since) {
+				continue
+			}
+			f.Project, f.ScheduleName, f.TZ = s.Project, s.Name, s.TZ
+			f.Owner = f.actsFor(s)
+			out = append(out, f)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Firing) int { return a.DecidedAt.Compare(b.DecidedAt) })
+	return out, nil
 }
 
 // settleDeletedTx settles, in a deletion's transaction, what the firings of the

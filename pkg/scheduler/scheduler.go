@@ -726,6 +726,61 @@ func (d *Dispatcher) DecideRun(ctx context.Context, cp *statedb.DB, f statedb.Fi
 	return d.decideRun(ctx, cp, f)
 }
 
+// RedecideJoined decides again the run of each firing of project whose task
+// joined a run in progress at since or later and is still waiting: the hub
+// calls it when that run has ended, here, on its own filesystem.
+//
+// Such a run takes a task created while it runs at its next task boundary. One
+// created after the run reached the end of its plan, while it was ending, it
+// never sees, and the firing that judged it joined would leave it waiting for
+// a person to press Run, with every later firing of a schedule that skips
+// overlaps skipped behind it. Each firing is decided as a firing at its time
+// is, through the decision's compare-and-swap, so of the processes that reach
+// it exactly one decides it, and once: a firing whose run was decided again
+// is no longer joined. A task the run took, or that is no longer work or no
+// longer waiting, is left as it is. It returns what it decided.
+func (d *Dispatcher) RedecideJoined(ctx context.Context, cp *statedb.DB, project string, since time.Time) []Result {
+	firings, err := cp.JoinedFirings(project, since)
+	if err != nil {
+		d.o.Logf("scheduler: read the firings of %s that joined its run: %v", project, err)
+		return nil
+	}
+	if len(firings) == 0 {
+		return nil
+	}
+	pdb, err := d.o.OpenProject(project)
+	if err != nil {
+		d.o.Logf("scheduler: decide again the runs of %s's firings: open its database: %v", project, err)
+		return nil
+	}
+	defer pdb.Close() //nolint:errcheck
+	var out []Result
+	for _, f := range firings {
+		if ctx.Err() != nil {
+			break
+		}
+		t, err := pdb.LoadTask(f.TaskID)
+		if err != nil || !instanceOf(t, f) || !t.IsWork() || t.Status != pm.TaskPending {
+			continue // taken, gone or not work: the run it joined did what it should
+		}
+		f := f
+		f.Task = t
+		d.safely("decide again the run of schedule "+f.ScheduleID, func() {
+			dec := d.decideRun(ctx, cp, f)
+			if dec.Run == "" {
+				return // another process decides it, or a later pass will
+			}
+			r := Result{ScheduleID: f.ScheduleID, Project: f.Project, FireAt: f.FireAt, Outcome: f.Outcome,
+				TaskID: f.TaskID, Run: dec.Run, Reason: dec.Reason, Recovered: true}
+			out = append(out, r)
+			if d.o.Settled != nil {
+				d.safely("report a settled firing", func() { d.o.Settled(r) })
+			}
+		})
+	}
+	return out
+}
+
 // decideRun takes the decision of f's run (statedb.ClaimFiringRun) — or
 // leaves it to the process that holds it — and decides and records what f's
 // task gets by way of a run. A task that is not work, or no longer waiting,
