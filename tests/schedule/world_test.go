@@ -150,6 +150,12 @@ func newWorld(t *testing.T, projects ...string) *world {
 	w.idp = ssohubtest.NewIdP(t)
 	w.signInPort = freePort(t)
 	w.cli(w.hubDir, "init", "--provider", "mock", "--skip-clarify", "the hub's control plane")
+	// The people sign in once, and the suite outlasts the windows a real hub
+	// holds them to: sudo's, and the age of the claims a privileged call acts
+	// on. The hubs run without CLOOP_SECRET_KEY, so they keep no refresh
+	// token to re-check claims with, and past five minutes every admin call —
+	// /api/cluster among them — is refused; a race build takes that long by
+	// the two-member scene.
 	appendFile(t, filepath.Join(w.hubDir, ".cloop", "config.yaml"), fmt.Sprintf(`
 ui:
     oidc:
@@ -160,6 +166,7 @@ ui:
         admin_emails: [%s]
         default_role: none
         sudo_max_age_minutes: 240
+        max_claim_age_minutes: -1
 `, w.idp.URL(), ssohubtest.ClientID, w.signInPort, adminEmail))
 	for _, name := range projects {
 		dir := filepath.Join(root, "projects", name)
