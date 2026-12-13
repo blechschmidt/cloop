@@ -818,9 +818,15 @@ func TestNodesBeingRemovedTakeNoNewRunner(t *testing.T) {
 			}
 		}
 	}
-	if st := r.status("acme"); st.Nodes == nil || st.Nodes.Ready != 2-len(gone) {
-		t.Fatalf("status nodes %+v; a node being removed is no room", st.Nodes)
-	}
+	// The pass that starts the runner writes the pool's status at its end,
+	// after the Pod: read the moment the Pod appears, the status can still be
+	// the previous pass's, from before the node was being removed. Wait for
+	// the pass to finish rather than for a time; a status that never stops
+	// counting the node fails here as before.
+	r.eventually("the status to count no node being removed as room", func() bool {
+		st := r.status("acme")
+		return st.Nodes != nil && st.Nodes.Ready == 2-len(gone)
+	})
 }
 
 func TestOneRunnerANodeIsHeldByTheScheduler(t *testing.T) {
