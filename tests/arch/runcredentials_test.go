@@ -150,6 +150,12 @@ var publicRoutes = map[string]runRoute{
 
 	"/api/ci/token": {class: refusedClass, handlers: []string{"handleCIExchange"},
 		why: "exchanges a forge-signed OIDC assertion for a CI session; a run credential is no assertion"},
+	// A CI/CD pipeline's runs in its sandbox (Task 20548).
+	"/api/ci/runs": {class: refusedClass, handlers: []string{"handleCIRunCreate"},
+		why: "takes a CI runs session, minted at /api/ci/token for a pipeline whose rule names sandboxes, and " +
+			"nothing else: a run credential is no CI session, and the project is the pipeline's rule's"},
+	"/api/ci/runs/{id}": {class: refusedClass, handlers: []string{"handleCIRunStatus"},
+		why: "takes the CI runs session that started the run, and nothing else: a run credential is no CI session"},
 	"/api/csp-report": {class: refusedClass, handlers: []string{"handleCSPReport"},
 		why: "takes no credential and reads nothing: it counts a browser's report"},
 	// Stripe's notifications (Task 20528).
@@ -265,7 +271,7 @@ var beforeAuth = map[string]string{
 	"isPublicIcon":             "the icons",
 	"isPublicAsset":            "/assets/",
 	"isCSPReport":              "/api/csp-report",
-	"isCIFederationEndpoint":   "/api/ci/token and /api/ci/anthropic/",
+	"isCIFederationEndpoint":   "/api/ci/token, /api/ci/anthropic/ and /api/ci/runs",
 	"isDeviceGrantEndpoint":    "/api/device/code and /api/device/token",
 	"isSCIMEndpoint":           "/scim/v2",
 	"isModelRelayEndpoint":     "/_anthropic/",

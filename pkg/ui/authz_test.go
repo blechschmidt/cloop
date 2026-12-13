@@ -228,6 +228,15 @@ var publicRouteAllowlist = map[string]string{
 		"wrote — so trust requires both the forge's signature and a stored rule, and a valid " +
 		"token from an unlisted repository gets nothing. Refuses outright when ui.ci.enabled is " +
 		"false, and the per-IP rate limiter still applies",
+	// A pipeline whose rule names sandboxes runs its agent there (Task 20548).
+	"POST /api/ci/runs": "a pipeline hands the hub a task to run in its rule's sandbox. Authenticated by " +
+		"a runs session minted at /api/ci/token for a rule that names sandboxes — the same constant-time " +
+		"token check as the relay, restored or forwarded across hub members the same way — and refused " +
+		"to a relay session. The project is the rule's, never the request's; the run lands only on an " +
+		"executor that isolates from the hub's host and names the rule (checkPipelineReservation), and a " +
+		"session starts at most its rule's max_requests runs. Per-IP rate limiter still applies",
+	"GET /api/ci/runs/{id}": "a pipeline reads back a run it started: the same runs-session check, and a " +
+		"run another session started is not found. Answers the task's status and result, nothing else",
 	"/api/ci/anthropic/": "the Anthropic relay. Authenticated by the session token minted above, " +
 		"compared in constant time against a hash the hub holds (pkg/claudeproxy/session.go); an " +
 		"unknown, expired or revoked token is refused identically so probing learns nothing. The " +

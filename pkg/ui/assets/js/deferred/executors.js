@@ -120,7 +120,12 @@
       // things to the person reading the card: one is "you may use this", the other
       // is "do not bind a project here, you will be refused".
       if (ex.restricted) {
-        if (ex.admitted) {
+        if (ex.pipelines_only) {
+          // Reserved for CI/CD pipelines (Task 20548): nobody's run but theirs.
+          chips.push('<span class="exec-chip" title="Reserved for CI/CD pipelines: it runs what the '
+            + 'pipelines on its access list start, and nothing else. Managed in its Access panel.">'
+            + 'access: CI/CD pipelines</span>');
+        } else if (ex.admitted) {
           chips.push('<span class="exec-chip pos" title="This executor has an access list and '
             + 'you are on it. Managed in its Access panel.">access: restricted</span>');
         } else {

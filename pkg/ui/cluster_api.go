@@ -64,6 +64,10 @@ func (s *Server) clusterInternalBypass(next http.Handler) http.Handler {
 			// The leader asks the member holding a project's device to
 			// decide a schedule task's run (Task 20545).
 			s.handleClusterScheduleRun(w, r)
+		case r.URL.Path == clusterAPICIRun && r.Method == http.MethodPost:
+			// The member serving a pipeline's runs session asks the one
+			// holding the project's device to decide its run (Task 20548).
+			s.handleClusterCIRun(w, r)
 		case r.URL.Path == clusterAPILeases && r.Method == http.MethodGet:
 			s.handleClusterLeases(w, r)
 		case r.URL.Path == clusterAPIRevokeLease && r.Method == http.MethodPost:

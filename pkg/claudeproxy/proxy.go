@@ -252,6 +252,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	apiPath := p.apiPath(r)
+	// A session that starts runs in a sandbox and relays nothing (Task
+	// 20548), before any other check: whatever it asks for, the answer is
+	// the same.
+	if sess.Policy.RunsOnly {
+		p.denied(w, sess, r, apiPath, "", &Denial{Reason: DenyRunsOnly, Status: http.StatusForbidden,
+			Message: "this pipeline runs its agent in a cloop sandbox, not on the runner: its session starts " +
+				"runs there and relays nothing"})
+		return
+	}
 	if d := AllowsPath(r.Method, apiPath); d != nil {
 		p.denied(w, sess, r, apiPath, "", d)
 		return

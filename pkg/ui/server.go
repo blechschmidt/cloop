@@ -527,6 +527,13 @@ type Server struct {
 	resumeNowMu sync.Mutex
 	resumeNow   chan string
 
+	// pipelineRedecide carries the projects whose run just ended to
+	// watchPipelineRedecide, which starts a run for a CI/CD pipeline's task
+	// that joined it and was not taken (Task 20548), under
+	// pipelineRedecideMu. Nil on a Server that was never Run.
+	pipelineRedecideMu sync.Mutex
+	pipelineRedecide   chan string
+
 	// autoResumeUsage replaces the Claude Code usage snapshot the same sweep
 	// reads for a pause recorded by an older build (Task 20440), so a test can
 	// reopen a window without a Claude account. It is asked for the login
@@ -1699,6 +1706,7 @@ func (s *Server) Run(ctx context.Context) error {
 	// leader: the member that followed the run settles it, and it should not
 	// wait for the next sweep. See readonly_resume.go.
 	go s.watchResumeAtOnce(watcherCtx)
+	go s.watchPipelineRedecide(watcherCtx)
 	// Pins the head of every audit chain off the database, so deleting the
 	// newest rows is detectable (Task 20404). A leader duty because the
 	// records are one per chain per window, cluster-wide; the window marker

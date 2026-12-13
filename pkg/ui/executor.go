@@ -473,6 +473,11 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 	if err := checkCustomerExecutor(workDir, ex); err != nil {
 		return nil, executor.Handle{}, err
 	}
+	// An executor reserved for CI/CD pipelines runs only what they start, and
+	// what a pipeline starts runs only in a sandbox naming it (Task 20548).
+	if err := checkPipelineReservation(ex, clear); err != nil {
+		return nil, executor.Handle{}, err
+	}
 	// Before anything is minted or acquired: a refused run leaves no run id, no
 	// lease row and no egress session behind.
 	withhold, err := clear.settle(ex, workDir)
@@ -1106,6 +1111,11 @@ func runWorkloadEnvFor(ctx context.Context, workDir string, argv []string, envFo
 	}
 	// And the customer boundary, as startWorkloadAs applies it (Task 20522).
 	if err := checkCustomerExecutor(workDir, ex); err != nil {
+		return nil, err
+	}
+	// And an executor reserved for CI/CD pipelines (Task 20548): a dashboard
+	// model call is a payload too.
+	if err := checkPipelineReservation(ex, clear); err != nil {
 		return nil, err
 	}
 	withhold, err := clear.settle(ex, workDir)

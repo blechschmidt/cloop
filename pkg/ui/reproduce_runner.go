@@ -187,6 +187,15 @@ func (r *reproduceRunner) run(ctx context.Context, rs runSpec) (*taskreplay.RunO
 	if err != nil {
 		return nil, err
 	}
+	// The customer boundary and an executor reserved for CI/CD pipelines,
+	// as the dispatch primitives apply them (Task 20548): a reproduction is a
+	// person's payload like any run, dispatched by executor.Run directly.
+	if err := checkCustomerExecutor(rs.ProjectDir, ex); err != nil {
+		return nil, err
+	}
+	if err := checkPipelineReservation(ex, nil); err != nil {
+		return nil, err
+	}
 	// Not into a directory a run of the project is working in (Task 20517):
 	// on a device the reproduction's checkout is that directory.
 	if err := refuseBesideRun(ex, rs.ProjectDir, "a reproduction"); err != nil {
@@ -356,6 +365,12 @@ func resolveIsolatingExecutor(projectDir string) (executor.Executor, error) {
 		return bound, nil
 	}
 	for _, id := range executor.DefaultRegistry.IsolatedIDs() {
+		// Never one with an access list: nobody chose it for this project,
+		// and its list names who may use it — CI/CD pipelines alone, perhaps
+		// (Task 20548). A list that cannot be read counts as one.
+		if entries, aerr := executorAudience(id); aerr != nil || len(entries) > 0 {
+			continue
+		}
 		if candidate, getErr := executor.Get(id); getErr == nil && isolates(candidate) {
 			return candidate, nil
 		}

@@ -595,9 +595,6 @@ func (s *Server) startAutoResumeRun(workDir string) error {
 		return errResumeDeclined
 	}
 
-	payer := s.runIdentity(nil, workDir)
-	s.openSpendCursor(workDir, payer)
-
 	exe := s.selfExe()
 	// The resume acts for whoever started the run it resumes, as recorded at
 	// that run's dispatch: on their personal Claude credential where a sandbox
@@ -606,6 +603,8 @@ func (s *Server) startAutoResumeRun(workDir string) error {
 	// paused, and the sweep tries again on its next tick, by when someone may
 	// have granted one; a starter it cannot act for is a pause of its own.
 	acct := s.resumeAccountFor(workDir)
+	payer := s.resumePayer(workDir, acct)
+	s.openSpendCursor(workDir, payer)
 	ex, handle, err := startWorkloadAs(acct.envFor, newResumeClearance(acct), payer, workDir,
 		[]string{exe, "run"}, map[string]string{"handler": "auto_resume"}, s.recordingRun(workDir, "auto_resume"))
 	if err != nil {

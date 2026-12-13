@@ -43,7 +43,10 @@ type CIPipelineRuleRow struct {
 	MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
 	TTLSeconds      int      `json:"ttl_seconds,omitempty"`
 
-	Project       string    `json:"project,omitempty"`
+	Project string `json:"project,omitempty"`
+	// Sandboxed: the rule's pipelines run their agent in the executors whose
+	// access lists name the rule, and get no relay (Task 20548, 0121).
+	Sandboxed     bool      `json:"sandboxed,omitempty"`
 	CreatedBy     string    `json:"created_by,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at,omitempty"`
@@ -53,7 +56,7 @@ type CIPipelineRuleRow struct {
 const ciPipelineRuleColumns = `id, name, enabled, repository, ref, workflow,
 	environment, actor, event_name, condition, models_json, max_requests,
 	max_output_tokens, ttl_seconds, project, created_by, created_at,
-	updated_at, last_matched_at`
+	updated_at, last_matched_at, sandboxed`
 
 // PutCIPipelineRule inserts or replaces a rule.
 //
@@ -67,15 +70,23 @@ func (d *DB) PutCIPipelineRule(row CIPipelineRuleRow) error {
 	if strings.TrimSpace(row.ID) == "" {
 		return errors.New("statedb: ci pipeline rule id is required")
 	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return putCIPipelineRuleQ(d.conn, row)
+}
+
+// putCIPipelineRuleQ is PutCIPipelineRule's write, through the connection or
+// a transaction (PutCIPipelineRuleSandboxes).
+func putCIPipelineRuleQ(q sqlQueryer, row CIPipelineRuleRow) error {
+	if strings.TrimSpace(row.ID) == "" {
+		return errors.New("statedb: ci pipeline rule id is required")
+	}
 	models, err := marshalStringSlice(row.Models)
 	if err != nil {
 		return fmt.Errorf("statedb: encode ci rule models: %w", err)
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	_, err = d.conn.Exec(`INSERT INTO ci_pipeline_rules (`+ciPipelineRuleColumns+`)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err = q.Exec(`INSERT INTO ci_pipeline_rules (`+ciPipelineRuleColumns+`)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name,
 			enabled=excluded.enabled,
@@ -91,12 +102,13 @@ func (d *DB) PutCIPipelineRule(row CIPipelineRuleRow) error {
 			max_output_tokens=excluded.max_output_tokens,
 			ttl_seconds=excluded.ttl_seconds,
 			project=excluded.project,
+			sandboxed=excluded.sandboxed,
 			updated_at=excluded.updated_at`,
 		row.ID, row.Name, boolToInt(row.Enabled), row.Repository, row.Ref, row.Workflow,
 		row.Environment, row.Actor, row.EventName, row.Condition, models,
 		row.MaxRequests, row.MaxOutputTokens, row.TTLSeconds, row.Project,
 		row.CreatedBy, formatTimeRFC(row.CreatedAt), formatTimeRFC(row.UpdatedAt),
-		formatTimeRFC(row.LastMatchedAt))
+		formatTimeRFC(row.LastMatchedAt), boolToInt(row.Sandboxed))
 	if err != nil {
 		return wrap(classifyDriverErr(err), fmt.Errorf("put ci pipeline rule %s: %w", row.ID, err))
 	}
@@ -196,6 +208,7 @@ func scanCIPipelineRule(s ciRowScanner) (CIPipelineRuleRow, error) {
 	var (
 		r          CIPipelineRuleRow
 		enabled    int
+		sandboxed  int
 		modelsJSON string
 		created    string
 		updated    string
@@ -204,10 +217,11 @@ func scanCIPipelineRule(s ciRowScanner) (CIPipelineRuleRow, error) {
 	if err := s.Scan(&r.ID, &r.Name, &enabled, &r.Repository, &r.Ref, &r.Workflow,
 		&r.Environment, &r.Actor, &r.EventName, &r.Condition, &modelsJSON,
 		&r.MaxRequests, &r.MaxOutputTokens, &r.TTLSeconds, &r.Project,
-		&r.CreatedBy, &created, &updated, &matched); err != nil {
+		&r.CreatedBy, &created, &updated, &matched, &sandboxed); err != nil {
 		return r, err
 	}
 	r.Enabled = enabled != 0
+	r.Sandboxed = sandboxed != 0
 	// A models column that will not decode does not fail the read: the rule
 	// is still shown, with no model allowlist, which pkg/ciauth then refuses
 	// to mint from. Failing the whole list instead would take every rule

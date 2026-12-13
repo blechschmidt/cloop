@@ -1100,6 +1100,9 @@
       if (sub) sub.textContent = ex.id + ' · ' + _execKindLabel(ex.kind);
       _execAudienceWarn('');
       _execAudienceFill({members: [], restricted: false});
+      const kindSel = document.getElementById('execAudienceKind');
+      if (kindSel) kindSel.value = 'group';
+      onExecAudienceKindChange();
       openOverlay('executor-audience-overlay', {dismiss: closeExecutorAudience});
       _execAudienceLoad(ex.id);
     }
@@ -1120,6 +1123,35 @@
     function closeExecutorAudience() {
       closeOverlay('executor-audience-overlay');
       execAudienceTarget = null;
+    }
+
+    // The CI/CD pipeline rules the dialog offers (Task 20548), by index.
+    let _execAudienceRules = [];
+
+    // onExecAudienceKindChange swaps the value field for the rule picker when
+    // the kind is a CI/CD pipeline, filling it from the rules the caller may
+    // read; without secret.grant there are none to pick.
+    function onExecAudienceKindChange() {
+      const pipeline = ((document.getElementById('execAudienceKind') || {}).value || '') === 'pipeline';
+      const person = document.getElementById('execAudiencePersonField');
+      const pipe = document.getElementById('execAudiencePipelineField');
+      if (person) person.style.display = pipeline ? 'none' : '';
+      if (pipe) pipe.style.display = pipeline ? '' : 'none';
+      if (!pipeline) return;
+      const sel = document.getElementById('execAudienceRule');
+      api('/api/ci/rules').then(d => {
+        // Only a rule whose pipelines run in sandboxes: a rule's first
+        // sandbox is picked on the rule, which decides that (Task 20548).
+        _execAudienceRules = ((d && d.rules) || []).filter(r => r.sandboxed);
+        if (!sel) return;
+        sel.innerHTML = _execAudienceRules.length
+          ? _execAudienceRules.map((r, i) => '<option value="' + i + '">' + esc(r.name || r.id) +
+              (r.repository ? ' (' + esc(r.repository) + ')' : '') + '</option>').join('')
+          : '<option value="">No rule runs its pipelines in sandboxes</option>';
+      }).catch(() => {
+        _execAudienceRules = [];
+        if (sel) sel.innerHTML = '<option value="">No rule you may read</option>';
+      });
     }
 
     // ── Labels (Task 20432) ─────────────────────────────────────────────────────
@@ -1218,10 +1250,16 @@
         } else {
           let h = '';
           _execAudienceMembers.forEach((m, i) => {
+            // A CI/CD pipeline (Task 20548) is named by its rule, and a rule
+            // since deleted is said to be: its entry keeps the executor closed.
+            const label = m.kind === 'pipeline'
+              ? (m.rule_missing ? 'a deleted pipeline rule (' + m.value + ')'
+                : (m.rule_name || m.value) + (m.rule_disabled ? ' (disabled)' : ''))
+              : (m.value || '');
             h += '<div style="display:flex;align-items:center;gap:8px;padding:5px 0;'
               + 'border-bottom:1px solid var(--border)">'
-              + '<span class="badge" style="font-size:10.5px">' + esc(m.kind || '') + '</span>'
-              + '<span style="flex:1;font-size:12.5px">' + esc(m.value || '') + '</span>'
+              + '<span class="badge" style="font-size:10.5px">' + esc(m.kind === 'pipeline' ? 'CI/CD pipeline' : (m.kind || '')) + '</span>'
+              + '<span style="flex:1;font-size:12.5px">' + esc(label) + '</span>'
               + '<span style="font-size:11px;color:var(--muted)">'
               + esc(m.added_by || '') + '</span>'
               + '<button class="btn danger" style="padding:2px 8px;font-size:11px" '
@@ -1236,6 +1274,9 @@
       if (state) {
         if (!(d && d.restricted)) {
           state.textContent = 'This executor is available to everyone on the hub.';
+        } else if (d.pipelines_only) {
+          state.textContent = 'Reserved for CI/CD pipelines: it runs what the pipelines listed start, and nothing '
+            + 'else. A list names pipelines or people, so take the pipelines off before you admit anyone.';
         } else if (d.caller_admitted === false) {
           // Managing an executor and being allowed to use it are separate rights,
           // so this is a reachable and legitimate state — but an admin who is not
@@ -1250,19 +1291,34 @@
       }
     }
 
-    function addExecutorAudience() {
+    function addExecutorAudience(_arg, reserve) {
       const t = execAudienceTarget;
       if (!t) return;
       const kind = (document.getElementById('execAudienceKind') || {}).value || 'group';
-      const value = ((document.getElementById('execAudienceValue') || {}).value || '').trim();
-      if (!value) {
+      let value = ((document.getElementById('execAudienceValue') || {}).value || '').trim();
+      let shown = value;
+      if (kind === 'pipeline') {
+        const rule = _execAudienceRules[+((document.getElementById('execAudienceRule') || {}).value)];
+        if (!rule) {
+          _execAudienceWarn('Pick a CI/CD pipeline rule. Rules are kept in Settings → CI/CD pipelines.');
+          return;
+        }
+        value = rule.id;
+        shown = rule.name || rule.id;
+      } else if (!value) {
         _execAudienceWarn('Enter a group name, email address or subject to admit.');
         return;
       }
       _execAudienceWarn('');
-      apiMethod('POST', '/api/executors/' + encodeURIComponent(t.id) + '/audience',
-          {kind: kind, value: value})
+      const body = {kind: kind, value: value};
+      if (reserve === true) body.reserve = true;
+      apiMethod('POST', '/api/executors/' + encodeURIComponent(t.id) + '/audience', body)
         .then(d => {
+          // A pipeline on an executor nobody restricted reserves it (Task 20548).
+          if (d && d.code === 'executor_reservation_unconfirmed' && reserve !== true) {
+            if (confirm(d.error + '.\n\nReserve ' + t.name + ' for this pipeline?')) addExecutorAudience(_arg, true);
+            return;
+          }
           if (!d || d.error) {
             _execAudienceWarn((d && d.error) || 'Failed to admit that principal.');
             return;
@@ -1270,7 +1326,7 @@
           const input = document.getElementById('execAudienceValue');
           if (input) input.value = '';
           _execAudienceFill(d);
-          toast('Admitted ' + value + ' to ' + t.name, 'ok');
+          toast('Admitted ' + shown + ' to ' + t.name, 'ok');
           loadExecutors();
         })
         .catch(err => _execAudienceWarn(_execDetailErrText(err) || 'Failed to admit that principal.'));
@@ -1284,10 +1340,11 @@
       // this executor — it opens it to the whole hub, which is the opposite of
       // what "Remove" reads like.
       const last = _execAudienceMembers.length === 1;
+      const name = m.kind === 'pipeline' ? 'the CI/CD pipeline ' + (m.rule_name || m.value) : m.value;
       const msg = last
-        ? 'Remove ' + m.value + ' from ' + t.name + '?\n\nIt is the only entry, so this executor '
+        ? 'Remove ' + name + ' from ' + t.name + '?\n\nIt is the only entry, so this executor '
           + 'will become available to every user on the hub.'
-        : 'Remove ' + m.value + ' from ' + t.name + '?';
+        : 'Remove ' + name + ' from ' + t.name + '?';
       if (!confirm(msg)) return;
 
       apiMethod('DELETE', '/api/executors/' + encodeURIComponent(t.id) + '/audience',
@@ -1298,7 +1355,7 @@
             return;
           }
           _execAudienceFill(d);
-          toast('Withdrew ' + m.value + ' from ' + t.name, 'ok');
+          toast('Withdrew ' + name + ' from ' + t.name, 'ok');
           loadExecutors();
         })
         .catch(err => _execAudienceWarn(_execDetailErrText(err) || 'Failed to withdraw that principal.'));
@@ -1869,7 +1926,7 @@
       editExecutorVirtual, saveExecutorVirtual, deleteExecutorVirtual, openExecutorFirewall,
       closeExecutorFirewall, saveExecutorFirewall, clearExecutorFirewall, openExecutorLimits,
       closeExecutorLimits, saveExecutorLimits, clearExecutorLimits, openExecutorAudience,
-      closeExecutorAudience, addExecutorAudience, removeExecutorAudience, openExecutorLabels,
+      closeExecutorAudience, addExecutorAudience, removeExecutorAudience, onExecAudienceKindChange, openExecutorLabels,
       closeExecutorLabels, saveExecutorLabels, openEnrollModal,
       closeEnrollModal, submitEnroll, copyEnrollCommand, copyEnrollInstall, upgradeExecutor,
       editFleetAutoUpdate, revokeExecutor, cordonExecutor, uncordonExecutor, drainExecutor
@@ -2181,7 +2238,7 @@
           <div id="execAudienceSub" style="font-family:monospace;font-size:11px;color:var(--muted);margin-bottom:16px"></div>
           <div id="execAudienceWarn" class="exec-sched-note" style="display:none;margin-bottom:14px"></div>
 
-          <div class="form-hint" style="margin-bottom:14px">Who may bind a project to this executor and run work on it. An empty list means everyone; adding the first entry restricts it. Managing an executor and being allowed to use it are separate rights, so admit yourself if you need to run work here.</div>
+          <div class="form-hint" style="margin-bottom:14px">Who may bind a project to this executor and run work on it. An empty list means everyone; adding the first entry restricts it. Managing an executor and being allowed to use it are separate rights, so admit yourself if you need to run work here. A CI/CD pipeline on the list runs its agent here, and reserves the executor for what pipelines start: a list names pipelines or people, never both.</div>
 
           <div id="execAudienceList" style="margin-bottom:12px"></div>
           <div class="form-hint" id="execAudienceState" style="margin-bottom:14px"></div>
@@ -2189,16 +2246,22 @@
           <div class="form-row">
             <div class="form-group" style="width:150px">
               <label class="form-label" for="execAudienceKind">Kind</label>
-              <select class="form-select" id="execAudienceKind">
+              <select class="form-select" id="execAudienceKind" data-change="onExecAudienceKindChange">
                 <option value="group">Group</option>
                 <option value="user">User</option>
                 <option value="role">Role</option>
+                <option value="pipeline">CI/CD pipeline</option>
               </select>
             </div>
-            <div class="form-group" style="flex:1">
+            <div class="form-group" style="flex:1" id="execAudiencePersonField">
               <label class="form-label" for="execAudienceValue">Group name, email or subject</label>
               <input class="form-input" id="execAudienceValue" placeholder="platform-team" spellcheck="false">
               <div class="form-hint">Matched against your identity provider's claims. A group path such as <code>/platform-team</code> and the bare name are interchangeable.</div>
+            </div>
+            <div class="form-group" style="flex:1;display:none" id="execAudiencePipelineField">
+              <label class="form-label" for="execAudienceRule">Pipeline rule</label>
+              <select class="form-select" id="execAudienceRule"></select>
+              <div class="form-hint">A rule from Settings &rarr; CI/CD pipelines whose pipelines run in sandboxes. The pipelines it admits run their agent here and get no relay of their own; the rule's project must run on this executor.</div>
             </div>
           </div>
 

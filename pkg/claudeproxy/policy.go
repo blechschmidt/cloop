@@ -27,6 +27,10 @@ const (
 	DenyBodyTooLarge    DenyReason = "body_too_large"
 	DenyBodyMalformed   DenyReason = "body_malformed"
 	DenyBudget          DenyReason = "budget_exhausted"
+	// DenyRunsOnly refuses every relay call of a session that relays nothing:
+	// one minted for a CI/CD pipeline whose agent runs in a cloop sandbox,
+	// which uses its session to start runs there (Task 20548).
+	DenyRunsOnly DenyReason = "runs_only"
 )
 
 // There is deliberately no "session_expired" reason. An expired session is
@@ -95,6 +99,13 @@ type Policy struct {
 
 	// MaxBodyBytes bounds one request body. Zero uses DefaultMaxBodyBytes.
 	MaxBodyBytes int64 `json:"max_body_bytes,omitempty"`
+
+	// RunsOnly says the session relays nothing (Task 20548): it belongs to a
+	// CI/CD pipeline whose agent runs only in the cloop sandboxes its rule
+	// names, and is good for starting runs there, never for the API. The
+	// minting path also gives such a session no models, so a build that
+	// predates this field refuses its messages too.
+	RunsOnly bool `json:"runs_only,omitempty"`
 }
 
 // OutputCap returns the effective max_tokens ceiling.

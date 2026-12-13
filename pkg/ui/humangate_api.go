@@ -148,6 +148,9 @@ func (s *Server) handleTaskApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordApproval(r, workDir, task, waiting, "dashboard")
 	s.broadcastStateDiff(workDir, ps)
+	// A CI/CD pipeline's task the gate held (Task 20548) gets its run now:
+	// on an executor reserved for pipelines, nobody else can start it.
+	s.queuePipelineRedecide(workDir)
 	jsonOK(w, map[string]interface{}{"ok": true, "id": id, "kind": string(task.Kind), "waiting": waiting})
 }
 

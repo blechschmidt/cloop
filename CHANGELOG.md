@@ -607,6 +607,37 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **CI/CD pipelines can be tied to sandboxes: their agent runs only there,
+  and those executors run only what the pipelines start.** A rule on Settings
+  → CI/CD pipelines can name executors, its sandboxes, and a project. The
+  association is the executor's access list, so the executor's Access dialog
+  edits it too, with a new principal kind, *CI/CD pipeline*. A pipeline the
+  rule admits gets no relay to Anthropic: it federates with `"runs": true`,
+  posts a task to the new `POST /api/ci/runs`, and reads its outcome back at
+  `GET /api/ci/runs/{id}`, with a workflow snippet on the panel and in the
+  guide. The hub adds the task to the rule's project and starts the project's
+  run in its sandbox, acting for the pipeline and for no person: no personal
+  credential, through every gate a person's run meets, carried on after a
+  usage cap only while the rule still admits pipelines and the executor still
+  names it, billed to the pipeline, and handed to the hub member holding the
+  project's device. A run lands only on an executor that isolates from the
+  hub's host and whose list names the rule and no person, and a pipeline's
+  task joins a run already going only if a pipeline of the same rule started
+  it. An access list names pipelines or people, never both. An executor whose
+  list names pipelines refuses every other dispatch, checked where every
+  dispatch passes, so no dashboard run, schedule, resume, reproduction or
+  model call lands there; its managers may still bind a project to it.
+  Changing a rule's sandboxes, from either side, needs the right to manage
+  each executor it touches and to run the rule's project, asks for
+  confirmation before it reserves an executor or opens one again, and revokes
+  the rule's sessions. Whether a rule's pipelines run in sandboxes is the
+  rule's own setting, which only its editor changes. Settings lists the runs,
+  and the audit trail records `ci.run.requested` and `ci.run.decided`. A
+  pipeline entry is stored as a user whose subject no identity provider
+  issues, so a hub build from before it, sharing the database, keeps the
+  executor closed, and an access-list entry this build cannot read now
+  restricts the executor instead of being dropped (Task 20548).
+
 - **An end-to-end suite proves a project's schedules on real hub processes,
   and a guide explains them.** `tests/schedule` (`make test-schedule`, and
   CI's schedules job) starts hubs with single sign-on and a stand-in claude,

@@ -1940,6 +1940,26 @@ var registry = []Entry{
 		Stability: StabilityBeta,
 		Read:      authz.PermAuditRead,
 	},
+	{
+		Action:    ActionCIRunRequested,
+		Home:      HomeControlPlane,
+		Entity:    "ci_run",
+		Trigger:   "A pipeline admitted by a rule with sandboxes hands the rule's project a task, to run in a sandbox that names the rule.",
+		Payload:   ciRunPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "`task_id` is the task added to `project`; the row names the session, so the pipeline that asked can be followed back to its token exchange.",
+	},
+	{
+		Action:    ActionCIRunDecided,
+		Home:      HomeControlPlane,
+		Entity:    "ci_run",
+		Trigger:   "The hub decides a pipeline's run: started on an executor, joined to a run already going, handed to the hub member holding the project's device, held behind a review gate, or refused.",
+		Payload:   ciRunPayload,
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note:      "A run acts for the pipeline and no person; `executor_id` is where it went or would have gone, `reason` why it did not.",
+	},
 
 	// ── model_relay ────────────────────────────────────────────────────────
 	// The hub's model relay for sandboxed runs (Task 20435): a run's Claude
@@ -3971,6 +3991,11 @@ var (
 	ciRulePayload = []string{
 		"rule_id", "rule_name", "repository", "ref", "condition", "models",
 		"detail", "error",
+	}
+	// ciRunPayload is a pipeline's run in a sandbox (Task 20548).
+	ciRunPayload = []string{
+		"run_id", "session_id", "rule_id", "rule_name", "project", "task_id",
+		"pipeline", "run_url", "executor_id", "decision", "reason",
 	}
 
 	authzPayload = []string{

@@ -1284,3 +1284,36 @@ requirements:
         command: go test ./pkg/schedule -run '^(TestDecide|TestDecideGrace|TestNextAcrossDaylightSaving|TestNextIsDeterministicThroughATransition)$'
       - name: only the suite's build moves the clock schedules fire by
         command: go test ./tests/arch -run '^(TestTheClockHooksAreCalledOnlyByTheirTestBuilds|TestTheClockHookGateFlagsACallElsewhere)$'
+  - id: R-53
+    title: A CI/CD pipeline whose rule names sandboxes shall run its agent only in them, where an executor whose access list names pipelines runs nothing else.
+    status: approved
+    priority: must
+    tags: [security, ci, executors]
+    details: |-
+      A rule on the CI/CD pipelines panel can name executors, its sandboxes,
+      which puts its pipelines on those executors' access lists. A pipeline
+      the rule admits gets no relay to Anthropic: its session relays nothing,
+      on any hub process that restores it. It hands the hub a task instead,
+      which the hub adds to the rule's project and runs in the project's
+      sandbox, acting for the pipeline and for no person, and only on an
+      executor that isolates from the hub's host and whose access list names
+      the rule and no person. An access list names pipelines or people, never
+      both. An executor whose access list names pipelines refuses every other
+      dispatch: a person's run, a schedule's, a resume of a person's run, a
+      reproduction and a dashboard model call alike, because both dispatch
+      primitives check it and a reproduction checks it too. Changing which
+      pipelines an executor runs needs the right to manage that executor, and
+      only a rule's editor makes its pipelines relay again. A pipeline entry
+      never admits a person, and an entry this build cannot read keeps the
+      executor closed. A run is read back only by the session that started
+      it, and a session starts at most its rule's max_requests runs. Promised
+      in docs/guides/ci-pipelines.md, "Running the agent in a sandbox", and
+      docs/security/model.md.
+    tests:
+      - name: a pipeline runs its agent only in its sandbox, and nothing else runs there
+        command: go test ./pkg/ui -run '^(TestCIPipelineRunsItsAgentOnlyInItsSandbox|TestCIPipelineRunNeedsItsSandbox|TestCIPipelineFromTheExecutorsAccessDialog|TestPipelineReservationAtTheDispatch|TestAnAccessListEntryThisBuildCannotReadStillRestricts|TestARunsSessionIsNotRestoredAcrossAChangeOfKind|TestARuleEditorCannotOpenAReservedExecutor|TestAReservedExecutorCanBeBoundByItsManager|TestAReproductionNeverLandsOnAReservedExecutor|TestAPipelinesTaskJoinsOnlyItsRulesRun|TestCIPipelineRunsNeedNoAnthropicCredential)$'
+        timeout: 20m
+      - name: a pipeline entry admits its pipeline and no person
+        command: go test ./pkg/authz -run '^(TestPipelineEntryIsStoredAsAUserNoProviderNames|TestPipelineEntryNeverAdmitsAPerson|TestAdmitsPipelineNeedsTheRuleNamed|TestPipelineRuleIDsAreNarrow)$'
+      - name: a rule, its sandboxes and its runs are kept together
+        command: go test ./pkg/statedb -run '^(TestPipelineSandboxes_AreAccessListEntries|TestPutCIPipelineRuleSandboxes_WritesRuleAndListsTogether|TestDeletingARuleLeavesItsEntries|TestReserveCIRun_CountsTheSessionsRuns|TestPruneCIRuns_NeverCutsAYoungRunShort|TestPipelineTask_IsOnlyItsRunsTask|TestCIPipelineRule_RoundTrip)$'

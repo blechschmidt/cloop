@@ -83,18 +83,30 @@ func executorAudience(executorID string) ([]statedb.ExecutorAudienceEntry, error
 }
 
 // audienceMembers converts stored rows to the claim predicates authz matches.
+//
+// A row this build cannot read — a kind a newer build wrote, a malformed
+// pipeline entry — still counts (Task 20548): it becomes a member nobody
+// matches, so the executor stays restricted to what the rest of the list
+// names. Dropping it instead would leave a list of only such rows empty, and
+// an empty list opens the executor to everyone.
 func audienceMembers(entries []statedb.ExecutorAudienceEntry) []authz.AudienceMember {
 	if len(entries) == 0 {
 		return nil
 	}
 	out := make([]authz.AudienceMember, 0, len(entries))
 	for _, e := range entries {
-		if m := e.Member(); m.Value != "" {
-			out = append(out, m)
+		m := e.Member()
+		if m.Value == "" {
+			m = authz.AudienceMember{Kind: unreadableAudienceKind, Value: e.Kind + ":" + e.Value}
 		}
+		out = append(out, m)
 	}
 	return out
 }
+
+// unreadableAudienceKind is the kind of a member standing for a row this build
+// cannot read. No binding matches it.
+const unreadableAudienceKind authz.ClaimKind = "unreadable"
 
 // callerMayUseExecutor reports whether the identity behind r may run work on
 // executorID.
@@ -148,6 +160,18 @@ func (s *Server) admitExecutorAudience(w http.ResponseWriter, r *http.Request, e
 	if allowed {
 		return true
 	}
+	// Reserved for CI/CD pipelines (Task 20548), it admits nobody, so being
+	// admitted is not something to ask for. Same code, so a client that
+	// handles the refusal handles this one.
+	if s.executorReservedForPipelines(executorID) {
+		writeJSONStatus(w, http.StatusForbidden, map[string]any{
+			"error": fmt.Sprintf("executor %q is reserved for CI/CD pipelines and runs only work they start — "+
+				"bind this project to another executor", executorID),
+			"code":        "executor_audience_denied",
+			"executor_id": executorID,
+		})
+		return false
+	}
 	writeJSONStatus(w, http.StatusForbidden, map[string]any{
 		"error": fmt.Sprintf(
 			"executor %q is restricted and your account is not on its access list — "+
@@ -198,8 +222,10 @@ func (s *Server) applyAudience(r *http.Request, views []executorView, db *stated
 		if !ok || len(entries) == 0 {
 			continue
 		}
+		members := audienceMembers(entries)
 		views[i].Restricted = true
-		views[i].Admitted = authz.Admits(audienceMembers(entries), subject)
+		views[i].Admitted = authz.Admits(members, subject)
+		views[i].PipelinesOnly = pipelineOnly(members)
 	}
 	return views
 }

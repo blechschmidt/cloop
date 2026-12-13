@@ -71,7 +71,12 @@ const ciReapInterval = 5 * time.Minute
 type ciService struct {
 	verifier *ciauth.Verifier
 	reg      *claudeproxy.Registry
-	proxy    *claudeproxy.Proxy
+	// proxy is the relay, nil when the hub has no Anthropic credential to
+	// relay with: noRelay then says so. Pipelines whose rule names sandboxes
+	// relay nothing (Task 20548), so they federate all the same, and every
+	// other pipeline is refused at its exchange.
+	proxy   *claudeproxy.Proxy
+	noRelay string
 
 	// usageBy is this hub process as the usage ledger names it, read when
 	// the service was built (Task 20524).
@@ -263,12 +268,16 @@ func (s *Server) buildCIService(cfg *config.Config) (*ciService, error) {
 		// one gets a specific error rather than a 502 from the relay.
 		upstream.APIKey = strings.TrimSpace(cfg.Anthropic.APIKey)
 	}
+	noRelay := ""
 	if err := upstream.Validate(); err != nil {
-		if errors.Is(err, claudeproxy.ErrNoUpstream) {
-			return nil, errors.New("CI federation is enabled but this hub has no Anthropic " +
-				"credential to relay with — set anthropic.api_key, or ui.ci.upstream_auth_token")
+		if !errors.Is(err, claudeproxy.ErrNoUpstream) {
+			return nil, err
 		}
-		return nil, err
+		// Built without the relay: a pipeline whose rule names sandboxes
+		// needs none (Task 20548), and every other one is refused at its
+		// exchange with the 503 it always got.
+		noRelay = "CI federation is enabled but this hub has no Anthropic " +
+			"credential to relay with — set anthropic.api_key, or ui.ci.upstream_auth_token"
 	}
 
 	var auditDB *statedb.DB
@@ -302,6 +311,11 @@ func (s *Server) buildCIService(cfg *config.Config) (*ciService, error) {
 		auditDB:     auditDB,
 		stopReaping: stop,
 		usageBy:     leaseHolderIDOrProcess(),
+		noRelay:     noRelay,
+	}
+	if noRelay != "" {
+		go svc.reap(reapCtx, s.ciSwitchedOff, func() { s.retireCIService(svc, "CI federation is disabled") })
+		return svc, nil
 	}
 	px, err := claudeproxy.New(reg, claudeproxy.Options{
 		Upstream:   upstream,
@@ -505,6 +519,11 @@ func isCIFederationEndpoint(r *http.Request) bool {
 	p := r.URL.Path
 	if p == ciExchangePath {
 		return r.Method == http.MethodPost
+	}
+	// The runs endpoints (Task 20548), which authenticate a runs session the
+	// relay's way.
+	if isCIRunsEndpoint(r) {
+		return true
 	}
 	return p == ciMountPath || strings.HasPrefix(p, ciMountPath+"/")
 }

@@ -149,6 +149,9 @@ type executorView struct {
 	// and are refused. Admitted is always true when Restricted is false.
 	Restricted bool `json:"restricted,omitempty"`
 	Admitted   bool `json:"admitted"`
+	// PipelinesOnly: the access list names CI/CD pipelines and nobody else,
+	// so the executor runs what they start and nothing else (Task 20548).
+	PipelinesOnly bool `json:"pipelines_only,omitempty"`
 	// Labels are the labels the hub records for the executor — what a grant
 	// to a label selector is matched against (Task 20432): a device's agent
 	// credential's, a virtual executor's device's, a configured executor's
@@ -1734,7 +1737,11 @@ func (s *Server) handleProjectExecutorBind(w http.ResponseWriter, r *http.Reques
 	// in handleRun that is load-bearing: an admin may narrow an audience after
 	// a project was bound, and a binding made yesterday must not outlive the
 	// access it was made under.
-	if !s.admitExecutorAudience(w, r, id) {
+	// An executor reserved for CI/CD pipelines admits no person, yet a
+	// pipeline's project has to be bound to it to run there (Task 20548). Its
+	// managers may bind one: a binding runs nothing, and every dispatch there
+	// is checked to be a pipeline's.
+	if !(s.executorReservedForPipelines(id) && s.callerManagesExecutor(r, id)) && !s.admitExecutorAudience(w, r, id) {
 		return
 	}
 
@@ -1895,6 +1902,14 @@ func writeHostExecutionDenied(w http.ResponseWriter, denied *executor.HostExecut
 func jsonWorkloadErr(w http.ResponseWriter, err error) {
 	// The project's customer is suspended or closed (Task 20522).
 	if writeCustomerHold(w, err) {
+		return
+	}
+	// An executor reserved for CI/CD pipelines, or a pipeline's run where no
+	// sandbox names it (Task 20548).
+	if res, ok := asPipelineReservation(err); ok {
+		writeJSONStatus(w, res.httpStatus(), map[string]any{
+			"error": res.Error(), "code": res.Code(), "remediation": res.Remediation(), "executor_id": res.Executor,
+		})
 		return
 	}
 	// A project bound to an executor pool (Task 20482), asked for something

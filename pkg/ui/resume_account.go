@@ -132,6 +132,10 @@ type starterUnavailableError struct {
 	// Copilot says what is missing is a Copilot credential (Task 20449),
 	// which the person grants rather than signs in for.
 	Copilot bool
+	// Pipeline is the CI/CD pipeline rule a run a pipeline started was
+	// carried on for (Task 20548): nobody presses Run for it, the pipeline
+	// starts it again.
+	Pipeline string
 }
 
 func (e *starterUnavailableError) Error() string {
@@ -154,6 +158,10 @@ func (e *starterUnavailableError) logDetail() string {
 
 // Remediation is what a person does about it.
 func (e *starterUnavailableError) Remediation() string {
+	if e.Pipeline != "" {
+		return "A CI/CD pipeline started this run in a sandbox reserved for it. Run the pipeline again once its " +
+			"rule admits it and a sandbox of the rule's names it (Settings → CI/CD pipelines)."
+	}
 	if e.Copilot {
 		return "Carrying it on would spend the hub's own Copilot sign-in or another person's. Grant your Copilot " +
 			"credential to the project from its Overview if you have not, then press Run to start it as yourself."
@@ -164,6 +172,9 @@ func (e *starterUnavailableError) Remediation() string {
 
 // pause is the reason the run waits paused with.
 func (e *starterUnavailableError) pause() pausereason.Reason {
+	if e.Pipeline != "" {
+		return pausereason.New(pausereason.CodeStarterUnavailable, e.Error()+"; run the pipeline again to start it")
+	}
 	return pausereason.New(pausereason.CodeStarterUnavailable, e.Error()+"; press Run to start it as yourself")
 }
 
@@ -204,6 +215,14 @@ const (
 	// 20449), a person with no Copilot credential granted to the project that
 	// counts for them, and one whose Copilot home is gone: Cause says which.
 	reasonNoCopilot = "has no Copilot credential on this hub that the hub may use for them"
+	// reasonPipelineGone and the two after it are for a run a CI/CD pipeline
+	// started (Task 20548): whole sentences, as no person is named.
+	reasonPipelineGone = "the CI/CD pipeline rule that started this run no longer admits pipelines on this hub, " +
+		"so the hub does not carry its run on"
+	reasonPipelineHost = "this run was started by a CI/CD pipeline, whose payload runs only in a sandbox that " +
+		"isolates from the hub's host"
+	reasonPipelineNotNamed = "this run was started by a CI/CD pipeline, and the executor it would go to is no " +
+		"longer reserved for the pipeline's rule"
 	// reasonNoCopilotNobody is for a run started acting for no one.
 	reasonNoCopilotNobody = "this run was started acting for no one, and no Copilot credential is shared with the " +
 		"project — the hub never signs a Copilot run in with its own"
@@ -219,6 +238,11 @@ const unavailableHomePath = "/dev/null/cloop-no-claude-account"
 // resumeAccountFor resolves whom an automatic dispatch of workDir's run acts
 // for, and its Claude account, without creating anything.
 func (s *Server) resumeAccountFor(workDir string) *resumeAccount {
+	// A run a CI/CD pipeline started is carried on for that pipeline, on any
+	// hub (Task 20548).
+	if acct, ok := s.pipelineResumeAccount(workDir); ok {
+		return acct
+	}
 	acct := &resumeAccount{workDir: workDir, who: harnessWho{personal: s.oidcEnabled()}}
 	if !acct.who.personal {
 		return acct // one operator and one login: the host's own, as before
@@ -475,7 +499,33 @@ func (a *resumeAccount) check(ex executor.Executor) error {
 	if a.unavailable != nil && (a.unavailable.AnyExecutor || !executor.IsolatesFromHost(ex)) {
 		return a.unavailable
 	}
+	if a.who.pipeline != "" {
+		return a.checkPipeline(ex)
+	}
 	return a.checkAudience(ex)
+}
+
+// checkPipeline refuses carrying a CI/CD pipeline's run on (Task 20548) to an
+// executor that shares the hub's host or whose access list no longer names the
+// pipeline's rule: a pipeline's payload runs only in a sandbox reserved for
+// it, whoever started it again.
+func (a *resumeAccount) checkPipeline(ex executor.Executor) error {
+	refuse := func(reason, cause string, transient bool) error {
+		return &starterUnavailableError{Basis: a.basis, Reason: reason, Cause: cause, AnyExecutor: true,
+			Transient: transient, Pipeline: a.who.pipeline}
+	}
+	if !executor.IsolatesFromHost(ex) {
+		return refuse(reasonPipelineHost, "executor "+ex.ID()+" shares the hub's host", false)
+	}
+	entries, err := executorAudience(ex.ID())
+	if err != nil {
+		return refuse(reasonUnread, err.Error(), true)
+	}
+	if why := pipelineSandboxVerdict(ex, audienceMembers(entries), a.who.pipeline); why != "" {
+		return refuse(reasonPipelineNotNamed, "executor "+ex.ID()+" is not reserved for pipeline rule "+
+			a.who.pipeline+" ("+why+")", false)
+	}
+	return nil
 }
 
 // checkAudience refuses a dispatch to an executor whose access list shows the
@@ -510,8 +560,12 @@ func (a *resumeAccount) checkAudience(ex executor.Executor) error {
 		return nil
 	}
 	// A run started acting for no one could never have passed a restricted
-	// list either: nobody is admitted by anything.
+	// list either: nobody is admitted by anything. A CI/CD pipeline's entry
+	// (Task 20548) admits no person, so it leaves nothing open to doubt.
 	for _, m := range members {
+		if m.Kind == authz.ClaimPipeline {
+			continue
+		}
 		if a.who.identity != "" && m.Kind != known {
 			return nil
 		}

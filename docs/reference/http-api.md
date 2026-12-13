@@ -120,11 +120,11 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-462 endpoints, by the permission each one requires:
+465 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `public` (no permission) | 87 |
+| `public` (no permission) | 89 |
 | `audit.read` | 5 |
 | `config.write` | 19 |
 | `executor.manage` | 51 |
@@ -136,7 +136,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | `run.start` | 7 |
 | `run.stop` | 3 |
 | `sandbox.attach` | 2 |
-| `secret.grant` | 15 |
+| `secret.grant` | 16 |
 | `secret.own` | 27 |
 | `secret.request` | 5 |
 | `secret.revoke` | 3 |
@@ -182,11 +182,14 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/ci/config` | `secret.grant` | global |
 | PUT | `/api/ci/config` | `config.write` | global |
 | GET | `/api/ci/exchanges` | `secret.grant` | global |
+| GET | `/api/ci/pipeline-runs` | `secret.grant` | global |
 | GET | `/api/ci/rules` | `secret.grant` | global |
 | POST | `/api/ci/rules` | `secret.grant` | global |
 | POST | `/api/ci/rules/test` | `secret.grant` | global |
 | PUT | `/api/ci/rules/{id}` | `secret.grant` | global |
 | DELETE | `/api/ci/rules/{id}` | `secret.grant` | global |
+| POST | `/api/ci/runs` | `public` | global |
+| GET | `/api/ci/runs/{id}` | `public` | global |
 | GET | `/api/ci/sessions` | `secret.grant` | global |
 | DELETE | `/api/ci/sessions/{id}` | `secret.revoke` | global |
 | POST | `/api/ci/token` | `public` | global |

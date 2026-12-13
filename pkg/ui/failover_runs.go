@@ -234,9 +234,9 @@ func (s *Server) startReplacement(ctx context.Context, dir string, ev executor.F
 	// it, as the control plane recorded at that dispatch — on their Claude
 	// home where the replacement shares this host (Task 20443), and refused
 	// rather than run on the hub's own login where it cannot.
-	payer := s.runIdentity(nil, projectPath)
-	s.openSpendCursor(projectPath, payer)
 	acct := s.resumeAccountFor(projectPath)
+	payer := s.resumePayer(projectPath, acct)
+	s.openSpendCursor(projectPath, payer)
 	ex, handle, err := startWorkloadAs(acct.envFor, newResumeClearance(acct), payer,
 		projectPath, append([]string{s.selfExe()}, args...), labels, asReplacementFor(target, ev.Session))
 	if err != nil {

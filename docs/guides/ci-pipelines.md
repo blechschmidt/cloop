@@ -10,6 +10,7 @@ no long-lived secret.
 - [Allowlisting a pipeline](#allowlisting-a-pipeline)
 - [Conditions](#conditions)
 - [The workflow](#the-workflow)
+- [Running the agent in a sandbox](#running-the-agent-in-a-sandbox)
 - [What a session may do](#what-a-session-may-do)
 - [Watching and revoking](#watching-and-revoking)
 - [When the hub restarts](#when-the-hub-restarts)
@@ -94,9 +95,10 @@ With `enabled: false`, the token exchange and the relay both refuse every
 request, whatever rules are stored. Use it to stop a misbehaving pipeline at
 once, before you work out which rule to change.
 
-> A hub with federation on but no Anthropic credential answers every exchange
-> with a 503. The Settings panel warns about this before a pipeline runs into
-> it.
+> A hub with federation on but no Anthropic credential answers every relaying
+> pipeline's exchange with a 503. The Settings panel warns about this before a
+> pipeline runs into it. Pipelines whose rule names sandboxes need no
+> credential here (see [Running the agent in a sandbox](#running-the-agent-in-a-sandbox)).
 
 ## Allowlisting a pipeline
 
@@ -334,6 +336,165 @@ Claude Code, with a shell in place of the GitHub runner and a fake of GitHub's
 token service. The test takes the snippet from the Settings panel and fails if
 this page shows different text.
 
+## Running the agent in a sandbox
+
+The workflow above runs Claude Code on the runner, where it can reach whatever
+the runner can reach: the checkout, the job's `GITHUB_TOKEN`, the network. If
+you want the agent somewhere you control instead, name one of your cloop
+sandboxes on the pipeline's rule. The pipeline then hands the hub a task, the
+hub runs it in the sandbox, and the job waits for the result. The runner never
+runs the agent and gets no Anthropic credential, not even a relay session.
+
+### Associating sandboxes with a pipeline
+
+Under Settings → **CI/CD pipelines**, edit the rule and fill in:
+
+- **Project**: the cloop project the pipeline's tasks go to. It must be
+  registered on the hub, and you must be allowed to add tasks to it and run it.
+- **Sandboxes**: the executors the pipeline's work may run on. The form offers
+  only executors that isolate their runs from the hub's host: a container
+  executor, a virtual executor, a device, a Kubernetes executor. Bind the
+  project to one of them on the Executors tab, before or after. Once an
+  executor is reserved for pipelines, only someone who manages it can bind a
+  project to it.
+
+A rule with at least one sandbox is a rule whose pipelines run in sandboxes.
+Clearing its sandboxes on the rule makes its pipelines relay again.
+
+A sandbox picked here puts the rule's pipelines on that executor's access list.
+To change a rule's sandboxes you need the right to manage each executor you add
+or take away, not only the right to edit rules. You can make the same
+association from the other side, in the executor's **Access** dialog, by adding
+a principal of kind *CI/CD pipeline*. The dialog offers only rules whose
+pipelines already run in sandboxes, and needs the same rights as the rule
+editor. Taking a rule off an executor there does not make its pipelines relay:
+until the rule names a sandbox again, the hub refuses its runs.
+
+The association restricts both sides:
+
+- The pipeline's agent runs only in its sandboxes. The hub gives the pipeline
+  no relay to Anthropic, and starts its runs only on an executor whose access
+  list names its rule.
+- An executor whose access list names pipelines runs only what those
+  pipelines start. Nobody can start a run there through the hub, from the
+  dashboard or its API, no schedule fires there, a reproduction never lands
+  there, and the dashboard's model calls (Split, Revise, the assistant) are
+  refused.
+
+An access list names pipelines or people, never both. The hub refuses to put a
+pipeline on an executor whose list names people, and to add a person or a group
+to an executor whose list names pipelines. On a shared executor, a person's run
+would carry out the tasks a pipeline added to the project, and the pipeline's
+run the tasks people added.
+
+An executor that nobody had restricted becomes reserved the moment you name it,
+so the hub asks you to confirm. Taking the last pipeline off an executor's list
+opens the executor to everyone again, and the hub asks you to confirm that too.
+Deleting a rule leaves its entries on the access lists, so its executors stay
+closed until you change the lists.
+
+### The workflow for a rule with sandboxes
+
+Copy this one from the Settings panel too, under *Workflow snippet for a rule
+with sandboxes*.
+
+```yaml
+permissions:
+  id-token: write   # required: lets the job mint an OIDC token
+  contents: read
+
+steps:
+  - name: Run the agent in a cloop sandbox
+    run: |
+      set -euo pipefail
+      : "${ACTIONS_ID_TOKEN_REQUEST_URL:?the job needs permissions: id-token: write}"
+      ID_TOKEN=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+        "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=cloop" | jq -er .value)
+      RESP=$(curl -sS --fail-with-body -X POST https://cloop.example.com/api/ci/token \
+        -H 'content-type: application/json' \
+        -d "{\"token\":\"$ID_TOKEN\",\"runs\":true}") || {
+        echo "::error::cloop issued no session: $(jq -r '.error | .message? // .' <<<"$RESP" 2>/dev/null)"
+        exit 1
+      }
+      TOKEN=$(jq -er .token <<<"$RESP")
+      echo "::add-mask::$TOKEN"
+      TASK=$(jq -n --arg title "Review $GITHUB_SHA" \
+        --arg description "review the diff and fix any bug you find" '{title: $title, description: $description}')
+      RUN=$(curl -sS --fail-with-body -X POST https://cloop.example.com/api/ci/runs \
+        -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d "$TASK") || {
+        echo "::error::cloop started no run: $(jq -r '.error | .message? // .' <<<"$RUN" 2>/dev/null)"
+        exit 1
+      }
+      echo "cloop: $(jq -r '.run + " on " + (.executor_id // "?") + (if .reason then ": " + .reason else "" end)' <<<"$RUN")"
+      STATUS_URL=$(jq -er .status_url <<<"$RUN")
+      while :; do
+        VIEW=$(curl -fsS --retry 3 -H "Authorization: Bearer $TOKEN" "$STATUS_URL")
+        [ "$(jq -r .finished <<<"$VIEW")" = true ] && break
+        sleep 15
+      done
+      jq -r '.result // ""' <<<"$VIEW"
+      [ "$(jq -r .status <<<"$VIEW")" = done ] || { echo "::error::the task ended $(jq -r .status <<<"$VIEW")"; exit 1; }
+```
+
+The job federates as before, with `"runs": true`, then posts its task to
+`/api/ci/runs` and checks the task's status every fifteen seconds until it is
+finished. It prints what the agent reported and fails unless the task ended
+`done`. Each kind of rule refuses the other kind of workflow with a sentence
+that says which one to use, so a relay workflow pointed at a rule with
+sandboxes stops at the federation step.
+
+`GET /api/ci/runs/{id}`, the `status_url` above, answers with:
+
+| Field | Meaning |
+| --- | --- |
+| `run` | what the hub decided: `started`, `joined` (the project was already running and the task waits its turn), `handed` (another hub member, the one connected to the project's device, started it), `held` (a review gate waits for approval first), `refused` or `failed` |
+| `reason` | why, when the run did not start |
+| `executor_id` | where the run went |
+| `status` | the task's status: `pending`, `in_progress`, `done`, `failed`, `skipped` or `timed_out` |
+| `finished` | the status will not change again |
+| `running` | a run of the project is in progress |
+| `result` | what the agent reported, up to 16 KiB |
+
+Only the session that started a run can read it.
+
+### What the run does
+
+- The hub adds the task to the rule's project, tagged `ci` and linked to the
+  Actions run, and starts the project's run in its sandbox. If a pipeline of
+  the same rule already started a run of the project, the task waits its turn
+  in that run. Any other run in progress, a person's or another rule's, gets
+  the run refused; run the pipeline again once it ends.
+- The run acts for the pipeline, not for a person. It gets the credentials
+  granted to the project and the executor, never anyone's personal Claude login
+  or personal secrets, and its spend counts against the project's budget.
+- The checks a person's run meets still apply: the project's daily budget, a
+  hold on the project's customer, the disk floor, a move in progress, and a
+  review gate, which holds the run until someone approves it.
+- If the run pauses at a usage cap, the hub carries it on for the pipeline when
+  the window reopens, as long as the rule still admits pipelines and the
+  executor still names the rule. If the sandbox stops answering, the run is not
+  moved elsewhere: a failover never moves a run onto an executor with an access
+  list. Its task goes back to pending, and the pipeline's next run takes it up.
+- A run the hub refuses never starts later by surprise: the hub marks its task
+  skipped and records why.
+- If someone stops the run before the task is finished, the job goes on
+  waiting until the task ends: at the pipeline's next run, or when someone
+  marks the task done, failed or skipped. Set `timeout-minutes` on the job to
+  bound how long it waits.
+- A session starts at most its rule's `max_requests` runs.
+
+The run carries out the project's whole plan, so anyone who can add tasks to
+the project, or attach files to its tasks, can add work that runs at the
+pipeline's next run. Give each pipeline a project of its own.
+
+Two things are not supported yet. A project bound to an executor pool is
+refused, because a pool's runners take runs from a queue rather than by name.
+And the host executor, which runs work as a plain process on the hub's machine,
+is never a pipeline's sandbox.
+
+**Runs in sandboxes** on the Settings panel lists the recent runs, and the
+audit trail records each one as `ci.run.requested` and `ci.run.decided`.
+
 ## What a session may do
 
 | Bound | Default | Set by |
@@ -447,6 +608,14 @@ every attempt with the claims its token carried. Common causes:
 | relay `401`, "session token was not accepted" | the session expired or was revoked, or a restarted hub found that its rule no longer admits it. Claude Code retries for minutes, then says `Not logged in` |
 | relay `403`, "model is not permitted" | the harness asked for a model outside the rule's allowlist |
 | relay `429` | the session's request budget is spent |
+| `409`, "runs its agent in a cloop sandbox" | the rule names sandboxes: use the workflow for a rule with sandboxes |
+| `409`, "this pipeline's rule relays" | the workflow for a rule with sandboxes, against a rule that relays |
+| relay `403`, "relays nothing" | a session minted for a rule with sandboxes, used as `ANTHROPIC_AUTH_TOKEN` |
+| runs `403`, `pipeline_not_on_executor` | the rule's project runs on an executor that is not one of the rule's sandboxes: bind the project to one |
+| runs `409`, `pipeline_needs_sandbox` or `pipeline_sandbox_is_pool` | the rule's project runs on the host executor, or on an executor pool |
+| runs `409`, `pipeline_sandbox_shared` | the sandbox's access list names people as well as pipelines: take them off, or give the rule an executor of its own |
+| runs `429`, `ci_runs_spent` | the session has started its `max_requests` runs |
+| `run` is `refused` | a check refused the run, for example the project's budget, a customer hold, or a run of the project that a person or another rule started; `reason` says which, and the task is skipped |
 
 Look out for the *undecidable rules* case. From the pipeline's side it looks
 the same as "no rule matched", and an operator who can't tell the two apart
@@ -482,6 +651,21 @@ against this, so pin `ref`, prefer `environment`, and keep budgets small.
 **What a leaked session token gets.** The same as the runner, for the rest of
 its TTL. That is why the TTL defaults to an hour and is capped at six hours,
 and why revocation takes effect immediately instead of at expiry.
+
+**What a leaked session token of a rule with sandboxes gets.** No relay, and no
+way to read anything but the runs it starts itself. It can start runs in the
+rule's project, up to the rule's `max_requests`, until it expires or is
+revoked. Each of those runs carries out a task the attacker wrote, in the
+sandbox, with the credentials granted to the project and the executor. Keep
+those grants as narrow as the pipeline's work needs: a branch the git proxy
+lets it push to, read-only access to a cluster. Changing the rule or its
+sandboxes revokes every session it minted.
+
+**What an executor reserved for pipelines protects.** Nobody can put work on
+it except through a pipeline the rule admits, so whoever wants to run something
+there needs to get it through that pipeline, with its branch protection and
+environment approvals. A person who can add tasks to the rule's project can
+still add work to the plan the next pipeline run carries out.
 
 **What the hub's operator can still see.** Which pipeline spent what. The hub
 relays prompts and completions without inspecting them: the proxy forwards the

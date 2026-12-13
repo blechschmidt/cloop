@@ -1117,7 +1117,15 @@
       rules: [],
       sessions: [],
       exchanges: [],
+      runs: [],
       editing: null,   // rule id being edited, or null for "new"
+      // The sandboxes the open form offers (Task 20548): executors that isolate
+      // from the hub's host, and any the rule names that are not among them.
+      // Checkboxes carry an index into this, never an id in an attribute.
+      sandboxChoices: [],
+      // Whether they are loaded: a form saved before then leaves the rule's
+      // sandboxes as they are, rather than sending none.
+      sandboxesLoaded: false,
     };
 
     // ---------------------------------------------------------------------------
@@ -1144,7 +1152,8 @@
           parts.push('<strong>No Anthropic credential to relay with.</strong> ' +
                      'Set <code>anthropic.api_key</code> above, or ' +
                      '<code>ui.ci.upstream_auth_token</code> in config.yaml — until then ' +
-                     'every pipeline gets a 503.');
+                     'every pipeline that relays gets a 503. Pipelines whose rule names sandboxes ' +
+                     'need no credential here.');
         } else {
           parts.push('Pipelines federate at <code>' + esc(d.base_url.replace(/\/api\/ci\/anthropic$/, '')) +
                      '/api/ci/token</code> and relay through <code>' + esc(d.base_url) + '</code>.');
@@ -1171,6 +1180,8 @@
         models.value = (d.default_models || []).join(', ');
       }
       if (snippet) snippet.textContent = d.snippet || '';
+      const runsSnippet = document.getElementById('ciRunsSnippet');
+      if (runsSnippet) runsSnippet.textContent = d.runs_snippet || '';
     }
 
     function loadCISettings() {
@@ -1198,8 +1209,10 @@
       }).catch(() => toast('Request failed', 'err'));
     }
 
-    function copyCISnippet() {
-      const el = document.getElementById('ciSnippet');
+    function copyCIRunsSnippet() { copyCISnippet('ciRunsSnippet'); }
+
+    function copyCISnippet(id) {
+      const el = document.getElementById(typeof id === 'string' ? id : 'ciSnippet');
       if (!el) return;
       const text = el.textContent || '';
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1251,9 +1264,20 @@
           ? ' <span class="badge running">' + r.live_sessions + ' live</span>' : '';
         const matched = r.last_matched_at && !r.last_matched_at.startsWith('0001')
           ? relTime(r.last_matched_at) : 'never';
+        // Where its pipelines run their agent (Task 20548): in the sandboxes it
+        // names, or on their own runners through the relay.
+        // A rule taken off its last executor from the executor's side still
+        // runs in sandboxes, and the hub refuses its runs until it names one.
+        const sandboxes = (r.sandboxes || []).length
+          ? '<div style="font-size:11px">Runs in ' + r.sandboxes.map(sb => esc(sb.name || sb.id) +
+              (sb.missing ? ' <span class="badge failed">gone</span>' : '')).join(', ') +
+            (r.project ? ' · tasks go to ' + esc(r.project) : '') + '</div>'
+          : r.sandboxed
+            ? '<div style="font-size:11px">Runs in sandboxes, but names none: its runs are refused until it does</div>'
+            : '';
         return '<tr>' +
           '<td><strong>' + esc(r.name || '(unnamed)') + '</strong>' + live +
-            '<div class="muted" style="font-size:11px">' + ciMatcherSummary(r) + '</div></td>' +
+            '<div class="muted" style="font-size:11px">' + ciMatcherSummary(r) + '</div>' + sandboxes + '</td>' +
           '<td>' + state + '</td>' +
           '<td style="font-size:11px">' + (r.effective_models || []).map(esc).join('<br>') + '</td>' +
           '<td style="font-size:11px">' + r.effective_max_requests + ' req<br>' +
@@ -1302,7 +1326,72 @@
         max_output_tokens: num('ciRuleMaxOutput'),
         ttl_seconds: num('ciRuleTTL') * 60,
         project: val('ciRuleProject'),
+        sandboxes: ciState.sandboxesLoaded ? ciCheckedSandboxes() : undefined,
       };
+    }
+
+    // ciCheckedSandboxes is the executors ticked in the open form.
+    function ciCheckedSandboxes() {
+      const out = [];
+      document.querySelectorAll('#ciRuleSandboxes [data-ci-sb]').forEach(cb => {
+        const choice = ciState.sandboxChoices[+cb.getAttribute('data-ci-sb')];
+        if (cb.checked && choice) out.push(choice.id);
+      });
+      return out;
+    }
+
+    // ciRenderSandboxChoices draws the form's executors, ticking those in named.
+    function ciRenderSandboxChoices(named) {
+      const box = document.getElementById('ciRuleSandboxes');
+      if (!box) return;
+      const ticked = new Set(named || []);
+      if (!ciState.sandboxChoices.length) {
+        box.innerHTML = '<span class="muted">No executor isolates its runs from this hub\u2019s host yet: ' +
+          'add a container, a virtual executor or a device on the Executors tab.</span>';
+        return;
+      }
+      box.innerHTML = ciState.sandboxChoices.map((c, i) =>
+        '<label style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0">' +
+          '<input type="checkbox" data-ci-sb="' + i + '"' + (ticked.has(c.id) ? ' checked' : '') + '>' +
+          '<span style="overflow-wrap:anywhere">' + esc(c.name || c.id) + '</span>' +
+          '<span class="muted" style="font-size:11px;overflow-wrap:anywhere">' + esc(c.kind || '') + ' · ' + esc(c.id) +
+            (c.missing ? ' · no longer on this hub' : '') + '</span>' +
+        '</label>').join('');
+    }
+
+    // ciLoadSandboxChoices fetches what the form may offer, then draws it with
+    // named ticked. An executor the rule names that is not offered — it is
+    // gone, or no longer isolates — is listed anyway, so saving does not drop
+    // it unseen.
+    function ciLoadSandboxChoices(named) {
+      ciState.sandboxChoices = [];
+      ciState.sandboxesLoaded = false;
+      const box = document.getElementById('ciRuleSandboxes');
+      if (box) box.innerHTML = '<span class="muted">Loading executors…</span>';
+      return api('/api/executors').then(d => {
+        const offered = ((d && d.executors) || []).filter(ex =>
+          ['container', 'vm', 'remote'].includes(ex.isolation) && !ex.pool_runner);
+        const ids = new Set(offered.map(ex => ex.id));
+        ciState.sandboxChoices = offered.map(ex => ({id: ex.id, name: ex.name, kind: ex.kind}))
+          .concat((named || []).filter(id => !ids.has(id)).map(id => ({id, missing: true})));
+        ciState.sandboxesLoaded = true;
+        ciRenderSandboxChoices(named);
+      }).catch(() => {
+        const box = document.getElementById('ciRuleSandboxes');
+        if (box) box.innerHTML = '<span class="muted">The executors could not be listed; saving leaves the ' +
+          'rule\u2019s sandboxes as they are.</span>';
+      });
+    }
+
+    // ciLoadProjectChoices fills the project field's suggestions with the
+    // projects this hub serves.
+    function ciLoadProjectChoices() {
+      const list = document.getElementById('ciRuleProjectList');
+      if (!list) return;
+      api('/api/projects').then(d => {
+        list.innerHTML = ((d && d.projects) || []).filter(p => !p.parent)
+          .map(p => '<option value="' + esc(p.path) + '">' + esc(p.name || p.path) + '</option>').join('');
+      }).catch(() => {});
     }
 
     function ciSetForm(r) {
@@ -1326,6 +1415,8 @@
       if (testOut) testOut.innerHTML = '';
       const title = document.getElementById('ciRuleFormTitle');
       if (title) title.textContent = ciState.editing ? 'Edit pipeline rule' : 'Add pipeline rule';
+      ciLoadSandboxChoices((r.sandboxes || []).map(sb => sb.id));
+      ciLoadProjectChoices();
     }
 
     function ciEditRule(i) {
@@ -1350,13 +1441,35 @@
       if (form) form.style.display = 'none';
     }
 
-    function ciSaveRule() {
+    // confirmed is what the person agreed to after the hub asked: {reserve,
+    // open}. The Save button passes its data-arg, which is none.
+    function ciSaveRule(confirmed) {
+      const agreed = confirmed && typeof confirmed === 'object' ? confirmed : {};
       const body = ciFormValues();
+      if (agreed.reserve) body.confirm_reserve = true;
+      if (agreed.open) body.confirm_open = true;
       const editing = ciState.editing;
       const req = editing
         ? apiMethod('PUT', '/api/ci/rules/' + encodeURIComponent(editing), body)
         : apiMethod('POST', '/api/ci/rules', body);
       req.then(d => {
+        // Picking an executor nobody restricted reserves it for pipelines,
+        // and taking the rule off the only entry of an executor's list opens
+        // that executor to everyone (Task 20548): each said, and saved only
+        // once confirmed.
+        const them = d && (d.executors || []).length === 1 ? 'it' : 'them';
+        if (d && d.code === 'executor_reservation_unconfirmed' && !agreed.reserve) {
+          if (confirm(d.error + '.\n\nReserve ' + them + ' for this rule\u2019s pipelines?')) {
+            ciSaveRule(Object.assign({}, agreed, {reserve: true}));
+          }
+          return;
+        }
+        if (d && d.code === 'executor_opening_unconfirmed' && !agreed.open) {
+          if (confirm(d.error + '.\n\nOpen ' + them + ' to everyone who may use executors?')) {
+            ciSaveRule(Object.assign({}, agreed, {open: true}));
+          }
+          return;
+        }
         if (d && d.error) { toast(d.error, 'err'); return; }
         // An edit revokes the sessions the old text minted. Saying so is the
         // difference between a surprising 401 in a running pipeline and an
@@ -1369,14 +1482,20 @@
         ciCancelRule();
         loadCIRules();
         loadCISessions();
-      }).catch(() => toast('Request failed', 'err'));
+      }).catch(err => { if (!(err && /^[A-Za-z_]+$/.test(err.message || ''))) toast('Request failed', 'err'); });
     }
 
     function ciDeleteRule(i) {
       const r = ciState.rules[i];
       if (!r) return;
-      const extra = r.live_sessions
+      let extra = r.live_sessions
         ? '\n\n' + r.live_sessions + ' live session(s) will be revoked immediately.' : '';
+      // Its sandboxes stay reserved for it (Task 20548): closed to everyone
+      // until their access lists change, rather than opened to everyone.
+      if ((r.sandboxes || []).length) {
+        extra += '\n\nThe executors it runs in stay reserved for it, and run nothing, until you change ' +
+          'their access lists on the Executors tab.';
+      }
       if (!confirm('Delete the rule "' + (r.name || r.id) + '"?' + extra)) return;
       apiMethod('DELETE', '/api/ci/rules/' + encodeURIComponent(r.id)).then(d => {
         if (d && d.error) { toast(d.error, 'err'); return; }
@@ -1509,6 +1628,51 @@
       }).catch(() => {});
     }
 
+    // ---------------------------------------------------------------------------
+    // runs in sandboxes (Task 20548)
+    // ---------------------------------------------------------------------------
+
+    function ciRenderRuns() {
+      const body = document.getElementById('ciRunsBody');
+      const empty = document.getElementById('ciRunsEmpty');
+      if (!body) return;
+      if (!ciState.runs.length) {
+        body.innerHTML = '';
+        if (empty) {
+          empty.style.display = '';
+          empty.textContent = 'No pipeline has handed the hub a task yet.';
+        }
+        return;
+      }
+      if (empty) empty.style.display = 'none';
+      body.innerHTML = ciState.runs.map(run => {
+        // The run URL is a claim the pipeline's token carries: a link only
+        // over http(s), never a javascript: one (Task 20408).
+        const who = /^https?:\/\//i.test(run.run_url || '')
+          ? '<a href="' + esc(run.run_url) + '" target="_blank" rel="noopener">' + esc(run.pipeline || run.rule_id) + '</a>'
+          : esc(run.pipeline || run.rule_id);
+        const cls = {started: 'complete', handed: 'complete', joined: 'running', held: 'pending'}[run.decision] ||
+          (run.decision ? 'failed' : 'unknown');
+        return '<tr>' +
+          '<td style="font-size:11px">' + esc(relTime(run.created_at)) + '</td>' +
+          '<td>' + who + '<div class="muted" style="font-size:11px">' + esc(run.rule_name || '') + '</div></td>' +
+          '<td style="font-size:11px">' + esc(run.project || '') + ' #' + esc(String(run.task_id || '')) + '</td>' +
+          '<td><span class="badge ' + cls + '">' + esc(run.decision || 'deciding') + '</span>' +
+            (run.executor_id ? ' <span class="muted" style="font-size:11px">' + esc(run.executor_id) + '</span>' : '') +
+            (run.reason ? '<div class="muted" style="font-size:11px">' + esc(run.reason) + '</div>' : '') + '</td>' +
+          '</tr>';
+      }).join('');
+    }
+
+    function loadCIRuns() {
+      if (typeof canGlobal === 'function' && !canGlobal('secret.grant')) return Promise.resolve();
+      return api('/api/ci/pipeline-runs').then(d => {
+        if (!d || d.error) return;
+        ciState.runs = d.runs || [];
+        ciRenderRuns();
+      }).catch(() => {});
+    }
+
     // loadCIPanel is the single entry point the Settings tab calls.
     function loadCIPanel() {
       if (typeof canGlobal === 'function' && !canGlobal('secret.grant')) {
@@ -1521,6 +1685,7 @@
         loadCIRules(),
         loadCISessions(),
         loadCIExchanges(),
+        loadCIRuns(),
       ]);
     }
 
@@ -2118,8 +2283,8 @@
       loadStaticToken, retireStaticToken,
       loadTelemetryPolicy, loadNotifications, notifyAdd, notifyEdit, notifyRemove, notifyTest, saveNotifyDashboard,
       onTelemetryPolicyToggle, saveTelemetryPolicy, ghAppDiscover, ghAppSaveInstallation,
-      loadGitHubApps, loadCISettings, saveCISettings, copyCISnippet, loadCIRules, ciNewRule,
-      ciCancelRule, ciSaveRule, ciTestRule, loadCISessions, loadCIExchanges, loadCIPanel,
+      loadGitHubApps, loadCISettings, saveCISettings, copyCISnippet, copyCIRunsSnippet, loadCIRules, ciNewRule,
+      ciCancelRule, ciSaveRule, ciTestRule, loadCISessions, loadCIExchanges, loadCIRuns, loadCIPanel,
       loadUSBSettings, exposeUSBDevice, loadGlassesLink, generateGlassesLink, copyGlassesLink,
       revokeGlassesLink
     }, 'settings', `
@@ -2661,9 +2826,22 @@
                 <input class="form-input" id="ciRuleModels" placeholder="claude-sonnet-*">
               </div>
               <div class="form-group">
-                <label class="form-label" for="ciRuleProject">Project (optional)</label>
-                <input class="form-input" id="ciRuleProject" placeholder="tool">
+                <label class="form-label" for="ciRuleProject">Project (optional; required with sandboxes)</label>
+                <input class="form-input" id="ciRuleProject" placeholder="tool" list="ciRuleProjectList">
+                <datalist id="ciRuleProjectList"></datalist>
               </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Sandboxes</label>
+              <div id="ciRuleSandboxes" style="display:flex;flex-direction:column;gap:4px;font-size:12px"></div>
+              <p style="font-size:11px;color:var(--muted);margin-top:4px">
+                Pick executors, and the pipelines this rule admits run their agent only there: they get
+                no Anthropic relay of their own, they hand the hub a task for the project above, and the
+                hub runs it in the project's sandbox. An executor picked here runs what these pipelines
+                start and nothing else, so one that people use cannot be picked. Clearing every sandbox
+                makes the pipelines relay again. The models above apply only to pipelines that relay;
+                Max requests also caps how many runs one session starts.
+              </p>
             </div>
             <div class="form-row">
               <div class="form-group">
@@ -2700,6 +2878,18 @@
           </div>
           <div id="ciSessionsEmpty" class="muted" style="font-size:12px;margin:8px 0"></div>
 
+          <h4 style="margin-top:20px">Runs in sandboxes</h4>
+          <p style="font-size:12px;color:var(--muted);margin-bottom:8px">
+            Tasks pipelines handed the hub to run in their sandboxes, newest first.
+          </p>
+          <div class="table-scroll" style="overflow-x:auto">
+            <table class="data-table">
+              <thead><tr><th>When</th><th>Pipeline</th><th>Project</th><th>Run</th></tr></thead>
+              <tbody id="ciRunsBody"></tbody>
+            </table>
+          </div>
+          <div id="ciRunsEmpty" class="muted" style="font-size:12px;margin:8px 0"></div>
+
           <h4 style="margin-top:20px">Recent exchanges</h4>
           <p style="font-size:12px;color:var(--muted);margin-bottom:8px">
             Every federation attempt, accepted or refused. This is where a pipeline reporting
@@ -2716,6 +2906,14 @@
           <h4 style="margin-top:20px">Workflow snippet</h4>
           <pre id="ciSnippet" style="font-size:11px;background:var(--code-bg,#1e1e1e);color:var(--code-fg,#ddd);padding:10px;border-radius:6px;overflow:auto;max-height:300px"></pre>
           <button class="btn" data-act="copyCISnippet">Copy snippet</button>
+
+          <h4 style="margin-top:20px">Workflow snippet for a rule with sandboxes</h4>
+          <p style="font-size:12px;color:var(--muted);margin-bottom:8px">
+            The job holds no Anthropic credential and runs no agent: it hands the hub a task and waits
+            while the agent works in the sandbox.
+          </p>
+          <pre id="ciRunsSnippet" style="font-size:11px;background:var(--code-bg,#1e1e1e);color:var(--code-fg,#ddd);padding:10px;border-radius:6px;overflow:auto;max-height:300px"></pre>
+          <button class="btn" data-act="copyCIRunsSnippet">Copy snippet</button>
         </div>
 
         <div class="settings-section">

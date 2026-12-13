@@ -132,3 +132,88 @@ func TestAudienceAdmitsOnAnyMatchingEntry(t *testing.T) {
 		t.Error("the first entry did not admit")
 	}
 }
+
+// ── CI/CD pipelines on an access list (Task 20548) ──────────────────────────
+
+func TestPipelineEntryIsStoredAsAUserNoProviderNames(t *testing.T) {
+	// The stored form: a build that predates pipeline entries reads it as a
+	// person's subject, which keeps the executor closed rather than opening it.
+	if got := PipelineEntryValue("0a1b2c"); got != "ci-pipeline:0a1b2c" {
+		t.Fatalf("PipelineEntryValue = %q", got)
+	}
+	m := AudienceMemberFor("user", PipelineEntryValue("0a1b2c"))
+	if m.Kind != ClaimPipeline || m.Value != "0a1b2c" {
+		t.Fatalf("the stored entry reads as %+v, want a pipeline naming 0a1b2c", m)
+	}
+	// The API's spelling names the same rule.
+	if m2 := AudienceMemberFor("pipeline", "0a1b2c"); m2 != m {
+		t.Fatalf("kind pipeline reads as %+v, want %+v", m2, m)
+	}
+	// A group or role whose name merely starts the same way stays what it is.
+	if g := AudienceMemberFor("group", "ci-pipeline:0a1b2c"); g.Kind != ClaimGroup {
+		t.Fatalf("a group named like a pipeline entry reads as %+v", g)
+	}
+}
+
+func TestPipelineEntryNeverAdmitsAPerson(t *testing.T) {
+	member := AudienceMemberFor("user", PipelineEntryValue("0a1b2c"))
+	// Not even somebody whose identity provider calls them by the stored
+	// value: a person is never a pipeline.
+	for _, s := range []*Subject{
+		{Sub: "ci-pipeline:0a1b2c"},
+		{Sub: "0a1b2c"},
+		{Email: "ci-pipeline:0a1b2c@example.com"},
+		{Groups: []string{"ci-pipeline:0a1b2c", "0a1b2c"}, Roles: []string{"pipeline", "0a1b2c"}},
+		nil,
+	} {
+		if Admits([]AudienceMember{member}, s) {
+			t.Errorf("a list naming only a pipeline admitted %+v", s)
+		}
+	}
+	// And the entry counts: the list is not empty.
+	if Admits([]AudienceMember{member}, &Subject{Sub: "anyone"}) {
+		t.Error("a pipeline-only list admitted a stranger, as an empty list would")
+	}
+}
+
+func TestAdmitsPipelineNeedsTheRuleNamed(t *testing.T) {
+	members := []AudienceMember{
+		AudienceMemberFor("group", "platform"),
+		AudienceMemberFor("user", PipelineEntryValue("0a1b2c")),
+	}
+	if !AdmitsPipeline(members, "0a1b2c") {
+		t.Error("a list naming rule 0a1b2c did not admit its pipelines")
+	}
+	if AdmitsPipeline(members, "ffff") || AdmitsPipeline(members, "") {
+		t.Error("a list admitted a pipeline rule it does not name")
+	}
+	// An empty list is open to people, never to a pipeline.
+	if AdmitsPipeline(nil, "0a1b2c") {
+		t.Error("an unrestricted executor admitted a pipeline nobody named")
+	}
+	// A person's entry does not stand in for a pipeline's.
+	if AdmitsPipeline([]AudienceMember{AudienceMemberFor("user", "0a1b2c")}, "0a1b2c") {
+		t.Error("a subject entry 0a1b2c admitted pipeline rule 0a1b2c")
+	}
+}
+
+func TestPipelineRuleIDsAreNarrow(t *testing.T) {
+	for _, bad := range []string{"", "A1", "a b", "a/b", "a:b", string(make([]byte, 65))} {
+		if ValidPipelineRuleID(bad) {
+			t.Errorf("ValidPipelineRuleID(%q) = true", bad)
+		}
+		if m := AudienceMemberFor("pipeline", bad); m.Value != "" {
+			t.Errorf("pipeline %q became a member %+v", bad, m)
+		}
+		if m := AudienceMemberFor("user", PipelineEntryPrefix+bad); m.Value != "" {
+			t.Errorf("stored pipeline %q became a member %+v", bad, m)
+		}
+	}
+	if !ValidPipelineRuleID("0a1b2c3d4e5f60718293a4b5") {
+		t.Error("a minted rule id was refused")
+	}
+	// No role mapping can bind on the kind.
+	if ClaimPipeline.Valid() {
+		t.Error("ClaimPipeline is a valid binding claim; no sign-in carries it")
+	}
+}

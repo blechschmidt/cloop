@@ -1429,6 +1429,14 @@ func (s *Server) routeTable() []routeSpec {
 		{Pattern: "GET /api/ci/sessions", Handler: s.handleCISessionsList, Perm: secGrant, Scope: scopeGlobal},
 		{Pattern: "DELETE /api/ci/sessions/{id}", Handler: s.handleCISessionRevoke, Perm: secRevoke, Scope: scopeGlobal},
 		{Pattern: "GET /api/ci/exchanges", Handler: s.handleCIExchanges, Perm: secGrant, Scope: scopeGlobal},
+		// A pipeline whose rule names sandboxes runs its agent there (Task
+		// 20548): it hands the hub a task with its runs session and reads the
+		// outcome back. Public for the relay's reason — the session token is
+		// the credential, and the handlers authenticate it (ciRunSession);
+		// servedBeforeAuth carries both past the hub's own auth.
+		{Pattern: "POST /api/ci/runs", Handler: s.handleCIRunCreate, Perm: public, Scope: scopeGlobal},
+		{Pattern: "GET /api/ci/runs/{id}", Handler: s.handleCIRunStatus, Perm: public, Scope: scopeGlobal},
+		{Pattern: "GET /api/ci/pipeline-runs", Handler: s.handleCIPipelineRuns, Perm: secGrant, Scope: scopeGlobal},
 
 		// ── Executor pools (Task 20482) ──────────────────────────────
 		// Administering a pool is an administrator's: it decides which

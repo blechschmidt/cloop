@@ -399,18 +399,33 @@ func (s *Server) holdCISessionToRule(svc *ciService, rec claudeproxy.SessionReco
 	if !ok {
 		return rec, "", "its rule no longer admits this pipeline"
 	}
-	models := rule.Policy.Models
-	if len(models) == 0 {
-		models = svc.models
+	// Whether the rule's pipelines run their agent in sandboxes (Task 20548)
+	// is what kind of session it mints: one that starts runs and relays
+	// nothing, or one that relays. A session of the other kind is not carried
+	// over a change between them.
+	switch sandboxed := rule.Sandboxed; {
+	case sandboxed && !rec.Policy.RunsOnly:
+		return rec, "", "its rule's pipelines now run their agent in a sandbox, and relay nothing"
+	case !sandboxed && rec.Policy.RunsOnly:
+		return rec, "", "its rule's pipelines relay now, and must federate again"
 	}
-	now := claudeproxy.Policy{
-		Models:          models,
-		MaxOutputTokens: rule.Policy.MaxOutputTokens,
-		MaxRequests:     rule.Policy.Requests(),
-	}
-	held, err := claudeproxy.Narrow(rec.Policy, now)
-	if err != nil {
-		return rec, "", err.Error()
+	var held claudeproxy.Policy
+	if rec.Policy.RunsOnly {
+		held = rec.Policy
+	} else {
+		models := rule.Policy.Models
+		if len(models) == 0 {
+			models = svc.models
+		}
+		now := claudeproxy.Policy{
+			Models:          models,
+			MaxOutputTokens: rule.Policy.MaxOutputTokens,
+			MaxRequests:     rule.Policy.Requests(),
+		}
+		var err error
+		if held, err = claudeproxy.Narrow(rec.Policy, now); err != nil {
+			return rec, "", err.Error()
+		}
 	}
 	var notes []string
 	if strings.Join(held.Models, ",") != strings.Join(rec.Policy.Models, ",") {

@@ -448,6 +448,9 @@ func (s *Server) runEnded(workDir string, ex executor.Executor, handleID string)
 		// instead (work_added).
 		if !seeded {
 			s.redecideJoinedFirings(workDir, run.tracked)
+			// And a CI/CD pipeline's task likewise (Task 20548), from the
+			// watcher: a run is started there, not by the run that ended.
+			s.queuePipelineRedecide(workDir)
 		}
 	}
 }

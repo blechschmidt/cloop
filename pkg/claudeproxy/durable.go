@@ -540,7 +540,7 @@ func (r *Registry) checkRestore(rec SessionRecord) (restoreCheck, error) {
 	if err != nil || len(hash) != sha256.Size {
 		return restoreCheck{}, fmt.Errorf("claudeproxy: restore %s: the recorded token hash is not a SHA-256", id)
 	}
-	if len(rec.Policy.Models) == 0 {
+	if len(rec.Policy.Models) == 0 && !rec.Policy.RunsOnly {
 		return restoreCheck{}, fmt.Errorf("claudeproxy: restore %s: the session permits no model", id)
 	}
 	for _, m := range rec.Policy.Models {
@@ -639,6 +639,8 @@ func Narrow(recorded, now Policy) (Policy, error) {
 		Models:          models,
 		MaxOutputTokens: minInt(recorded.OutputCap(), now.OutputCap()),
 		MaxBodyBytes:    minInt64(recorded.BodyCap(), now.BodyCap()),
+		// Relaying nothing is the narrower of the two (Task 20548).
+		RunsOnly: recorded.RunsOnly || now.RunsOnly,
 	}
 	switch {
 	case recorded.MaxRequests <= 0:

@@ -361,10 +361,11 @@ func (r *Registry) BaseURL() string { return r.baseURL }
 
 // Mint creates a session and returns its one-time token.
 func (r *Registry) Mint(req MintRequest) (*Minted, error) {
-	if len(req.Policy.Models) == 0 {
+	if len(req.Policy.Models) == 0 && !req.Policy.RunsOnly {
 		// An empty model allowlist would produce a session that can
 		// authenticate and do nothing, which reads as a broken proxy rather
 		// than as a policy decision. Callers resolve the hub default first.
+		// A runs session relays nothing by design (Task 20548), and says so.
 		return nil, errors.New("claudeproxy: a session needs at least one permitted model")
 	}
 	var up *Upstream

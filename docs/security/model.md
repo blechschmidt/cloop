@@ -2074,6 +2074,7 @@ data the request reaches.
 | Kubernetes monitor session | `cloop_kube1_<id>.<secret>` | The run's kubeconfig grant | The access monitor | The grant | A namespace or verb outside the grant gets 403 |
 | Egress session | `cloop_egress1_…` password | A grant aimed at the run's project | The egress proxy | The grant's subject | A host outside the grant gets 403, and nothing is dialled |
 | CI relay session | `cloop_ci_<id>.<secret>` | A CI job a rule admits | `/api/ci/anthropic/` | The rule | No request names one |
+| CI runs session | `cloop_ci_<id>.<secret>` | A CI job a rule with sandboxes admits; it relays nothing | `POST /api/ci/runs`, `GET /api/ci/runs/{id}` | The rule's project | No request names one. A run is read only with the session that started it |
 | Pool controller credential | `cloop_pool1_<id>.<secret>` | An executor pool's controller | `/api/pool-controller/` | The pool | Another pool's runner is unknown to it |
 | Runner token and credential | `clrt1.…`, `clrc1.…` | One pool runner, which takes one run | `/api/executors/connect` | The runner | A frame for a handle the runner does not hold is refused |
 
@@ -7087,6 +7088,23 @@ hub to [what a run's credentials reach](#what-a-runs-credentials-reach).
 | A seeded run's session sends files into the store of the directory it was dispatched to and nothing else: held until the hub can tell their task, attached at once only to a task the hub has under the run's title by the process streaming the run and scrubbed with its set, never under an id that is another attachment's, never a file whose bytes do not match what was sent; a session minted without it sends none; a file sent twice is recorded once; and every file kept or refused is recorded | `pkg/ui: TestARunsFilesAreHeldUntilTheHubCanTellTheirTask`, `TestTheHubStreamingARunAttachesItsFilesAtOnce`, `TestASeededRunIsGivenASessionToSendItsFilesWith`, `TestARunWithoutAResultKeepsTheFilesItSent`; `pkg/executor/projectseed: TestARunsSentFilesArriveWholeAndOnce`, `TestALostRunsSentFilesAreKept`, `TestApplyBelievesASentMarkOnlyAsFarAsTheFile` |
 | Every entry point a run's credential can reach is classified as own-project, readers-gated read or refused, and the classification is held to the code | `tests/arch: TestEveryRouteARunCredentialReachesIsClassified`, `TestTheDashboardRefusesRunCredentialsBeforeItsOwn`, `TestEveryOtherEntryPointARunReachesIsClassified` |
 
+### CI/CD pipelines and their sandboxes — `pkg/ui/ci_runs_test.go`
+
+A rule on the CI/CD pipelines panel can name executors, its sandboxes. Its
+pipelines then run their agent only there, and an executor whose access list
+names pipelines runs only what they start. An access list names pipelines or
+people, never both
+([guide](../guides/ci-pipelines.md#running-the-agent-in-a-sandbox)).
+
+| Guarantee | Test |
+| --- | --- |
+| An executor whose access list names CI/CD pipelines takes no other dispatch: no person's run, no dashboard model call, no dispatch by any other path. Both dispatch primitives check it, not each handler, and a reproduction, which dispatches past them, checks it too and never falls back onto an executor with an access list | `pkg/ui: TestCIPipelineRunsItsAgentOnlyInItsSandbox`, `TestPipelineReservationAtTheDispatch`, `TestAReproductionNeverLandsOnAReservedExecutor` |
+| A pipeline's run lands only on an executor that isolates from the hub's host and whose list names the pipeline's rule and no person. An executor nobody restricted admits no pipeline. The task of a run the hub refuses is set aside with the reason, so no later run carries it out, and a pipeline's task joins a run already going only when a pipeline of the same rule started that run | `pkg/ui: TestPipelineReservationAtTheDispatch`, `TestCIPipelineRunNeedsItsSandbox`, `TestAPipelinesTaskJoinsOnlyItsRulesRun`; `pkg/statedb: TestPipelineTask_IsOnlyItsRunsTask`; `pkg/authz: TestAdmitsPipelineNeedsTheRuleNamed` |
+| The API keeps pipelines and people off each other's executors: it refuses to put a pipeline on a list that names people, and a person or group on a list that names pipelines | `pkg/ui: TestCIPipelineFromTheExecutorsAccessDialog` |
+| Whoever changes which pipelines an executor runs, from the rule or from the executor, must manage that executor, whether the change puts the rule on or takes it off, and must be allowed to add tasks to and run the rule's project. Reserving an executor and opening one again both need a confirmation | `pkg/ui: TestARuleEditorCannotOpenAReservedExecutor`, `TestCIPipelineFromTheExecutorsAccessDialog`, `TestCIPipelineRunsItsAgentOnlyInItsSandbox` |
+| A rule says whether its pipelines run in sandboxes, and mints sessions of that kind only: one that starts runs and relays nothing, or one that relays. Only the rule's editor changes the kind. A session keeps its kind across a restore only while its rule does, changing a rule's sandboxes from either side revokes the sessions it minted, and a session starts at most its rule's `max_requests` runs, counted as each is recorded | `pkg/ui: TestCIPipelineRunsItsAgentOnlyInItsSandbox`, `TestARunsSessionIsNotRestoredAcrossAChangeOfKind`, `TestCIPipelineFromTheExecutorsAccessDialog`; `pkg/statedb: TestReserveCIRun_CountsTheSessionsRuns` |
+| A pipeline entry never admits a person. A build that predates pipeline entries reads one as a subject no identity provider issues, and an entry this build cannot read keeps the executor closed | `pkg/authz: TestPipelineEntryNeverAdmitsAPerson`, `TestPipelineEntryIsStoredAsAUserNoProviderNames`; `pkg/ui: TestAnAccessListEntryThisBuildCannotReadStillRestricts` |
+
 ### When a check fails
 
 Read a failure as a statement about the system, not about the test. Three of
@@ -7108,6 +7126,23 @@ Every paragraph below cites the test or code that pins its residual risk, and
 cites nothing that exists. A fix that removes a residual risk changes the test
 that pinned it, so the fix can't be merged until its paragraph is rewritten
 with it.
+
+**A pipeline's run carries out its project's whole plan.** A run a CI/CD
+pipeline starts in its sandbox is the project's run, so a task anyone else
+added to the rule's project, and a file anyone attached to one of its tasks,
+reach that sandbox at the pipeline's next run, with the credentials granted
+there. The reservation keeps people from starting
+work on the executor, not from adding work to the project
+(`pkg/ui/ci_runs.go`). Give each such pipeline a project of its own.
+
+**A hub member older than sandboxed rules relays for them.** Whether a rule's
+pipelines run in sandboxes is a column a build before it does not read. During
+a rolling upgrade, a member still on such a build mints a relay session for a
+pipeline of a sandboxed rule, under the rule's models and limits, as it did
+before (`pkg/ui/ci_api.go`). It cannot start a run there: it reads a pipeline
+entry as a person no identity provider names, so the rule's executors stay
+closed to everything it dispatches. Finish the upgrade before you rely on a
+rule's sandboxes to keep its pipelines away from Anthropic.
 
 **The inline replays still call a provider in the hub's process.** The
 provider-call replay and the task replay compare a provider's answers side by

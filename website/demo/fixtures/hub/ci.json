@@ -13,13 +13,20 @@
    "upstream": "none",
    "upstream_ready": false,
    "base_url": "https://demo.example.com/api/ci/anthropic",
-   "snippet": "permissions:\n  id-token: write   # required: lets the job mint an OIDC token\n  contents: read\n\nsteps:\n  - uses: actions/checkout@v5\n  - name: Federate with cloop\n    run: |\n      set -euo pipefail\n      : \"${ACTIONS_ID_TOKEN_REQUEST_URL:?the job needs permissions: id-token: write}\"\n      ID_TOKEN=$(curl -fsS -H \"Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN\" \\\n        \"$ACTIONS_ID_TOKEN_REQUEST_URL&audience=cloop\" | jq -er .value)\n      RESP=$(curl -sS --fail-with-body -X POST https://demo.example.com/api/ci/token \\\n        -H 'content-type: application/json' \\\n        -d \"{\\\"token\\\":\\\"$ID_TOKEN\\\"}\") || {\n        echo \"::error::cloop issued no session: $(jq -r '.error | .message? // .' <<<\"$RESP\" 2>/dev/null)\"\n        exit 1\n      }\n      TOKEN=$(jq -er .token <<<\"$RESP\")\n      BASE_URL=$(jq -er .base_url <<<\"$RESP\")\n      echo \"::add-mask::$TOKEN\"\n      echo \"ANTHROPIC_BASE_URL=$BASE_URL\" >> \"$GITHUB_ENV\"\n      echo \"ANTHROPIC_AUTH_TOKEN=$TOKEN\" >> \"$GITHUB_ENV\"\n  - name: Run the agent\n    # a model the rule admits: Claude Code's own default can be one the allowlist refuses\n    run: npx -y @anthropic-ai/claude-code --model sonnet -p \"review the diff and fix any bug you find\""
+   "snippet": "permissions:\n  id-token: write   # required: lets the job mint an OIDC token\n  contents: read\n\nsteps:\n  - uses: actions/checkout@v5\n  - name: Federate with cloop\n    run: |\n      set -euo pipefail\n      : \"${ACTIONS_ID_TOKEN_REQUEST_URL:?the job needs permissions: id-token: write}\"\n      ID_TOKEN=$(curl -fsS -H \"Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN\" \\\n        \"$ACTIONS_ID_TOKEN_REQUEST_URL&audience=cloop\" | jq -er .value)\n      RESP=$(curl -sS --fail-with-body -X POST https://demo.example.com/api/ci/token \\\n        -H 'content-type: application/json' \\\n        -d \"{\\\"token\\\":\\\"$ID_TOKEN\\\"}\") || {\n        echo \"::error::cloop issued no session: $(jq -r '.error | .message? // .' <<<\"$RESP\" 2>/dev/null)\"\n        exit 1\n      }\n      TOKEN=$(jq -er .token <<<\"$RESP\")\n      BASE_URL=$(jq -er .base_url <<<\"$RESP\")\n      echo \"::add-mask::$TOKEN\"\n      echo \"ANTHROPIC_BASE_URL=$BASE_URL\" >> \"$GITHUB_ENV\"\n      echo \"ANTHROPIC_AUTH_TOKEN=$TOKEN\" >> \"$GITHUB_ENV\"\n  - name: Run the agent\n    # a model the rule admits: Claude Code's own default can be one the allowlist refuses\n    run: npx -y @anthropic-ai/claude-code --model sonnet -p \"review the diff and fix any bug you find\"",
+   "runs_snippet": "permissions:\n  id-token: write   # required: lets the job mint an OIDC token\n  contents: read\n\nsteps:\n  - name: Run the agent in a cloop sandbox\n    run: |\n      set -euo pipefail\n      : \"${ACTIONS_ID_TOKEN_REQUEST_URL:?the job needs permissions: id-token: write}\"\n      ID_TOKEN=$(curl -fsS -H \"Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN\" \\\n        \"$ACTIONS_ID_TOKEN_REQUEST_URL&audience=cloop\" | jq -er .value)\n      RESP=$(curl -sS --fail-with-body -X POST https://demo.example.com/api/ci/token \\\n        -H 'content-type: application/json' \\\n        -d \"{\\\"token\\\":\\\"$ID_TOKEN\\\",\\\"runs\\\":true}\") || {\n        echo \"::error::cloop issued no session: $(jq -r '.error | .message? // .' <<<\"$RESP\" 2>/dev/null)\"\n        exit 1\n      }\n      TOKEN=$(jq -er .token <<<\"$RESP\")\n      echo \"::add-mask::$TOKEN\"\n      TASK=$(jq -n --arg title \"Review $GITHUB_SHA\" \\\n        --arg description \"review the diff and fix any bug you find\" '{title: $title, description: $description}')\n      RUN=$(curl -sS --fail-with-body -X POST https://demo.example.com/api/ci/runs \\\n        -H \"Authorization: Bearer $TOKEN\" -H 'content-type: application/json' -d \"$TASK\") || {\n        echo \"::error::cloop started no run: $(jq -r '.error | .message? // .' <<<\"$RUN\" 2>/dev/null)\"\n        exit 1\n      }\n      echo \"cloop: $(jq -r '.run + \" on \" + (.executor_id // \"?\") + (if .reason then \": \" + .reason else \"\" end)' <<<\"$RUN\")\"\n      STATUS_URL=$(jq -er .status_url <<<\"$RUN\")\n      while :; do\n        VIEW=$(curl -fsS --retry 3 -H \"Authorization: Bearer $TOKEN\" \"$STATUS_URL\")\n        [ \"$(jq -r .finished <<<\"$VIEW\")\" = true ] && break\n        sleep 15\n      done\n      jq -r '.result // \"\"' <<<\"$VIEW\"\n      [ \"$(jq -r .status <<<\"$VIEW\")\" = done ] || { echo \"::error::the task ended $(jq -r .status <<<\"$VIEW\")\"; exit 1; }"
   }
  },
  {
   "request": "GET /api/ci/exchanges",
   "body": {
    "exchanges": []
+  }
+ },
+ {
+  "request": "GET /api/ci/pipeline-runs",
+  "body": {
+   "runs": []
   }
  },
  {
@@ -41,7 +48,8 @@
      ],
      "effective_ttl_seconds": 3600,
      "effective_max_requests": 500,
-     "live_sessions": 0
+     "live_sessions": 0,
+     "sandboxes": []
     }
    ],
    "default_models": [

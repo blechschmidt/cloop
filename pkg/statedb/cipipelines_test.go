@@ -72,6 +72,7 @@ func TestCIPipelineRule_RoundTrip(t *testing.T) {
 		MaxOutputTokens: 8000,
 		TTLSeconds:      1800,
 		Project:         "tool",
+		Sandboxed:       true,
 		CreatedBy:       "dana@example.com",
 		CreatedAt:       created,
 		UpdatedAt:       created,
@@ -104,6 +105,9 @@ func TestCIPipelineRule_RoundTrip(t *testing.T) {
 	}
 	if got.Project != "tool" || got.CreatedBy != "dana@example.com" {
 		t.Errorf("provenance did not round-trip: %+v", got)
+	}
+	if !got.Sandboxed {
+		t.Error("sandboxed did not round-trip")
 	}
 	if !got.CreatedAt.Equal(created) {
 		t.Errorf("CreatedAt = %v, want %v", got.CreatedAt, created)

@@ -549,6 +549,10 @@ const (
 	ActionCIRuleDeleted Action = "ci.rule.deleted"
 	// ActionCIConfigUpdated records the relay's own settings changing.
 	ActionCIConfigUpdated Action = "ci.config.updated"
+	// ActionCIRunRequested records a pipeline handing its rule's project a task to run in a sandbox.
+	ActionCIRunRequested Action = "ci.run.requested"
+	// ActionCIRunDecided records what became of a pipeline's run: started, joined, handed to another member, held or refused.
+	ActionCIRunDecided Action = "ci.run.decided"
 
 	// ── model_relay ────────────────────────────────────────────────────────
 

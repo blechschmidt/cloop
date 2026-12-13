@@ -21,6 +21,92 @@ package authz
 
 import "strings"
 
+// ClaimPipeline is the kind of an access-list entry that names a CI/CD pipeline
+// rule instead of a person (Task 20548): the executor runs the payload of the
+// pipelines that rule admits.
+//
+// No sign-in carries it, which is the point. Admits never matches it, so such
+// an entry never lets a person in, while it still counts as an entry: an
+// executor whose list names only pipelines is closed to everyone else.
+// AdmitsPipeline is the only question it answers. It is not in AllClaimKinds,
+// so no role mapping can bind on it.
+const ClaimPipeline ClaimKind = "pipeline"
+
+// PipelineEntryPrefix is how a pipeline entry is stored: kind "user", value
+// this prefix and the rule's id.
+//
+// Stored as a user so that a hub build from before Task 20548, sharing the
+// database during a rolling upgrade, reads it as a person whose identity
+// provider subject is "ci-pipeline:<id>". No provider issues that subject, so
+// that build keeps the executor closed to everyone the list does not name, as
+// this one does, instead of dropping an entry it cannot read and finding the
+// list empty, which would open the executor to the whole hub.
+const PipelineEntryPrefix = "ci-pipeline:"
+
+// maxPipelineRuleIDLen bounds a pipeline rule id on an access list. The hub
+// mints 24 hexadecimal characters; the bound only refuses junk.
+const maxPipelineRuleIDLen = 64
+
+// ValidPipelineRuleID reports whether id can name a CI/CD pipeline rule on an
+// access list: lower-case letters, digits, '-' and '_', at most 64 of them.
+func ValidPipelineRuleID(id string) bool {
+	if id == "" || len(id) > maxPipelineRuleIDLen {
+		return false
+	}
+	for _, c := range id {
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// PipelineEntryValue is the stored value of an entry naming rule ruleID.
+func PipelineEntryValue(ruleID string) string {
+	return PipelineEntryPrefix + strings.TrimSpace(ruleID)
+}
+
+// PipelineRuleOf reports which CI/CD pipeline rule a stored entry (kind,
+// value) names, if it names one: kind "user" with PipelineEntryPrefix, or kind
+// "pipeline" with the bare id, as the API spells it.
+func PipelineRuleOf(kind, value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "user":
+		id, ok := strings.CutPrefix(value, PipelineEntryPrefix)
+		if !ok || !ValidPipelineRuleID(id) {
+			return "", false
+		}
+		return id, true
+	case string(ClaimPipeline):
+		if !ValidPipelineRuleID(value) {
+			return "", false
+		}
+		return value, true
+	}
+	return "", false
+}
+
+// AdmitsPipeline reports whether the list names CI/CD pipeline rule ruleID.
+//
+// Unlike Admits, an empty list admits no pipeline: an executor runs a
+// pipeline's payload only where an administrator named that pipeline, never
+// because nobody restricted it.
+func AdmitsPipeline(members []AudienceMember, ruleID string) bool {
+	ruleID = strings.TrimSpace(ruleID)
+	if ruleID == "" {
+		return false
+	}
+	for _, m := range members {
+		if m.Kind == ClaimPipeline && m.Value == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
 // AudienceMember is one entry in an executor's allowlist.
 //
 // Kind is deliberately the same ClaimKind the binding model uses rather than a
@@ -52,6 +138,17 @@ type AudienceMember struct {
 func AudienceMemberFor(kind, value string) AudienceMember {
 	value = strings.TrimSpace(value)
 	if value == "" {
+		return AudienceMember{}
+	}
+	// A pipeline entry, stored as a user or named as one by the API (Task
+	// 20548). A user value carrying the prefix is never compared as a
+	// subject: whatever an identity provider calls somebody, a person is not a
+	// pipeline.
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == string(ClaimPipeline) || (k == "user" && strings.HasPrefix(value, PipelineEntryPrefix)) {
+		if id, ok := PipelineRuleOf(kind, value); ok {
+			return AudienceMember{Kind: ClaimPipeline, Value: id}
+		}
 		return AudienceMember{}
 	}
 	switch strings.ToLower(strings.TrimSpace(kind)) {

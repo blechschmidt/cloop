@@ -278,18 +278,37 @@ func describeCeiling(c executor.ResourceCeiling) string {
 
 // executorAudienceRequest is the POST/DELETE body: one principal.
 type executorAudienceRequest struct {
-	// Kind is "user" or "group". A "user" value containing "@" is matched
-	// against the email claim and anything else against the subject — see
-	// authz.AudienceMemberFor, which owns that rule so this gate and the role
-	// model cannot disagree about what an admin typed.
+	// Kind is "user", "group", "role" or "pipeline". A "user" value
+	// containing "@" is matched against the email claim and anything else
+	// against the subject — see authz.AudienceMemberFor, which owns that rule
+	// so this gate and the role model cannot disagree about what an admin
+	// typed. A "pipeline" value is the id of a CI/CD pipeline rule (Task
+	// 20548).
 	Kind  string `json:"kind"`
 	Value string `json:"value"`
+	// Reserve confirms that putting a pipeline on an executor nobody
+	// restricted reserves it: from then on it runs what the pipeline starts
+	// and nothing else.
+	Reserve bool `json:"reserve,omitempty"`
+}
+
+// executorAudienceMember is one entry as the panel shows it: a CI/CD
+// pipeline's (Task 20548) under kind "pipeline", its value the rule's id and
+// RuleName its name, as the panel names a rule.
+type executorAudienceMember struct {
+	statedb.ExecutorAudienceEntry
+	RuleName string `json:"rule_name,omitempty"`
+	// RuleMissing: the rule was deleted. The entry keeps the executor closed
+	// until it is removed.
+	RuleMissing bool `json:"rule_missing,omitempty"`
+	// RuleDisabled: the rule exists and admits no pipeline now.
+	RuleDisabled bool `json:"rule_disabled,omitempty"`
 }
 
 // executorAudienceView is the GET body and the answer to every write.
 type executorAudienceView struct {
-	ExecutorID string                          `json:"executor_id"`
-	Members    []statedb.ExecutorAudienceEntry `json:"members"`
+	ExecutorID string                   `json:"executor_id"`
+	Members    []executorAudienceMember `json:"members"`
 	// Restricted is len(Members) > 0, sent explicitly because it is the field
 	// the panel keys its wording off and "unrestricted" is not an obvious
 	// reading of an empty array.
@@ -299,6 +318,9 @@ type executorAudienceView struct {
 	// and using are separate rights — and the panel says so rather than letting
 	// them find out at the next run.
 	CallerAdmitted bool `json:"caller_admitted"`
+	// PipelinesOnly: the list names CI/CD pipelines and nobody else, so the
+	// executor runs what they start and nothing else (Task 20548).
+	PipelinesOnly bool `json:"pipelines_only,omitempty"`
 }
 
 // handleExecutorAudience serves GET, POST and DELETE
@@ -342,15 +364,45 @@ func (s *Server) renderExecutorAudience(w http.ResponseWriter, r *http.Request, 
 		jsonErr(w, "read access list: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if members == nil {
-		members = []statedb.ExecutorAudienceEntry{}
+	view := make([]executorAudienceMember, 0, len(members))
+	var rules map[string]statedb.CIPipelineRuleRow
+	for _, e := range members {
+		m := executorAudienceMember{ExecutorAudienceEntry: e}
+		if ruleID, ok := e.PipelineRule(); ok {
+			if rules == nil {
+				rules = ciRuleRowsByID(db)
+			}
+			m.Kind, m.Value = string(authz.ClaimPipeline), ruleID
+			if row, found := rules[ruleID]; found {
+				m.RuleName, m.RuleDisabled = row.Name, !row.Enabled
+			} else {
+				m.RuleMissing = true
+			}
+		}
+		view = append(view, m)
 	}
+	audience := audienceMembers(members)
 	jsonOK(w, executorAudienceView{
 		ExecutorID:     id,
-		Members:        members,
+		Members:        view,
 		Restricted:     len(members) > 0,
-		CallerAdmitted: authz.Admits(audienceMembers(members), s.callerSubject(r)),
+		CallerAdmitted: authz.Admits(audience, s.callerSubject(r)),
+		PipelinesOnly:  pipelineOnly(audience),
 	})
+}
+
+// ciRuleRowsByID is every CI/CD pipeline rule by id, empty when they cannot
+// be read: a name to show beside an entry, never a decision.
+func ciRuleRowsByID(db *statedb.DB) map[string]statedb.CIPipelineRuleRow {
+	out := map[string]statedb.CIPipelineRuleRow{}
+	rows, err := db.ListCIPipelineRules()
+	if err != nil {
+		return out
+	}
+	for _, row := range rows {
+		out[row.ID] = row
+	}
+	return out
 }
 
 func (s *Server) serveExecutorAudienceWrite(w http.ResponseWriter, r *http.Request, id string) {
@@ -365,6 +417,21 @@ func (s *Server) serveExecutorAudienceWrite(w http.ResponseWriter, r *http.Reque
 			http.StatusBadRequest)
 		return
 	}
+	// A CI/CD pipeline (Task 20548), named as one or as the user it is
+	// stored as: removing it is a removal like any other, and putting one on
+	// goes through the pipeline's own checks.
+	if ruleID, ok := authz.PipelineRuleOf(kind, value); ok || kind == string(authz.ClaimPipeline) {
+		if !ok {
+			jsonErr(w, fmt.Sprintf("%q is not a CI/CD pipeline rule id", req.Value), http.StatusBadRequest)
+			return
+		}
+		if r.Method == http.MethodPost && kind != string(authz.ClaimPipeline) {
+			jsonErr(w, "name a CI/CD pipeline with kind \"pipeline\" and its rule's id", http.StatusBadRequest)
+			return
+		}
+		s.serveExecutorPipelineWrite(w, r, id, ruleID, req.Reserve)
+		return
+	}
 	// The two validations below apply to an admit and deliberately not to a
 	// withdrawal. A row naming a kind this binary does not recognise is
 	// reachable — a newer binary sharing this control plane could have written
@@ -376,7 +443,7 @@ func (s *Server) serveExecutorAudienceWrite(w http.ResponseWriter, r *http.Reque
 		// Rejected here rather than only in statedb, so the admin is told which
 		// kinds exist instead of receiving a storage error.
 		if kind != "user" && kind != "group" && kind != "role" {
-			jsonErr(w, fmt.Sprintf("principal kind %q is not one of user, group, role", req.Kind),
+			jsonErr(w, fmt.Sprintf("principal kind %q is not one of user, group, role, pipeline", req.Kind),
 				http.StatusBadRequest)
 			return
 		}
@@ -415,6 +482,22 @@ func (s *Server) serveExecutorAudienceWrite(w http.ResponseWriter, r *http.Reque
 		// executor is already restricted has already been through this, and
 		// refusing every subsequent edit would make a restricted executor
 		// un-editable by anyone outside its own access list.
+		// An executor reserved for CI/CD pipelines (Task 20548) is not shared
+		// with people: their runs would carry the pipelines' tasks out on
+		// their own accounts. The pipelines come off first.
+		if cur, err := db.ExecutorAudience(id); err != nil {
+			jsonErr(w, "check access list: "+err.Error(), http.StatusInternalServerError)
+			return
+		} else if pipelineOnly(audienceMembers(cur)) {
+			writeJSONStatus(w, http.StatusConflict, map[string]any{
+				"error": fmt.Sprintf("executor %q is reserved for CI/CD pipelines; take them off its access list "+
+					"before admitting people", id),
+				"code":        "executor_reserved_for_pipelines",
+				"executor_id": id,
+				"remediation": "remove the CI/CD pipelines from this list, or give the people another executor",
+			})
+			return
+		}
 		if locked, err := s.audienceAddWouldLockOutCaller(r, db, id, kind, value); err != nil {
 			jsonErr(w, "check access list: "+err.Error(), http.StatusInternalServerError)
 			return

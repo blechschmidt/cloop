@@ -62,11 +62,16 @@ type ciExchangeRequest struct {
 	// several CI helper actions name their output.
 	Token   string `json:"token"`
 	IDToken string `json:"id_token"`
+	// Runs asks for a session that starts runs in the cloop sandboxes the
+	// pipeline's rule names (Task 20548) rather than one that relays to
+	// Anthropic. Each kind of rule mints only its own kind, and refuses the
+	// other with a sentence saying which the pipeline should ask for.
+	Runs bool `json:"runs"`
 }
 
 type ciExchangeResponse struct {
 	Token     string    `json:"token"`
-	BaseURL   string    `json:"base_url"`
+	BaseURL   string    `json:"base_url,omitempty"`
 	SessionID string    `json:"session_id"`
 	ExpiresAt time.Time `json:"expires_at"`
 	ExpiresIn int       `json:"expires_in"`
@@ -78,7 +83,13 @@ type ciExchangeResponse struct {
 
 	// Env is the exact environment a pipeline needs, so a workflow step is a
 	// loop over a map rather than a list of names the author has to know.
-	Env map[string]string `json:"env"`
+	// None for a runs session, which relays nothing.
+	Env map[string]string `json:"env,omitempty"`
+
+	// RunsURL is where a runs session starts runs (Task 20548), and
+	// Sandboxes the executors they may land on.
+	RunsURL   string   `json:"runs_url,omitempty"`
+	Sandboxes []string `json:"sandboxes,omitempty"`
 }
 
 // handleCIExchange serves POST /api/ci/token.
@@ -187,9 +198,49 @@ func (s *Server) handleCIExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Whether the rule's pipelines run their agent in cloop sandboxes (Task
+	// 20548) decides which kind of session it mints, and the pipeline must
+	// have asked for that kind: a relay workflow pointed at a sandboxed rule,
+	// or a runs workflow at one with no sandbox, is told so here rather than
+	// failing one step later with an error about something else.
+	if sandboxed := res.Rule.Sandboxed; sandboxed != req.Runs {
+		msg := "this pipeline's rule runs its agent in a cloop sandbox: exchange with {\"runs\": true} and start " +
+			"a run at " + s.ciRunsURL(r) + " instead of relaying"
+		reason := "wants_relay"
+		if !sandboxed {
+			msg = "this pipeline's rule relays: exchange without \"runs\" and call Anthropic through " +
+				"ANTHROPIC_BASE_URL; the rule starts no runs"
+			reason = "wants_runs"
+		}
+		s.recordCIExchange(r, statedb.CIExchangeRow{RuleID: res.Rule.ID, RuleName: res.Rule.Name,
+			Reason: reason, Detail: msg}, claims)
+		writeJSONStatus(w, http.StatusConflict, map[string]any{"error": msg, "code": "ci_session_kind"})
+		return
+	}
+
+	if !req.Runs && svc.proxy == nil {
+		// The operator's problem, not the pipeline's, as a build failure was
+		// before the service could run without a relay.
+		s.recordCIExchange(r, statedb.CIExchangeRow{RuleID: res.Rule.ID, RuleName: res.Rule.Name,
+			Reason: "misconfigured", Detail: svc.noRelay}, claims)
+		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, "CI federation is not available on this hub"))
+		return
+	}
+
 	models := res.Rule.Policy.Models
 	if len(models) == 0 {
 		models = svc.models
+	}
+	policy := claudeproxy.Policy{
+		Models:          models,
+		MaxOutputTokens: res.Rule.Policy.MaxOutputTokens,
+		MaxRequests:     res.Rule.Policy.Requests(),
+	}
+	if req.Runs {
+		// Relays nothing; no models either, so a build that predates RunsOnly
+		// refuses its messages as well.
+		models = nil
+		policy = claudeproxy.Policy{RunsOnly: true, MaxRequests: res.Rule.Policy.Requests()}
 	}
 	// The verified claims are recorded with the session (Task 20390), so a
 	// hub process that restores it after this one stops can hold it to its
@@ -199,11 +250,7 @@ func (s *Server) handleCIExchange(w http.ResponseWriter, r *http.Request) {
 		claimsDoc = nil
 	}
 	minted, err := svc.reg.Mint(claudeproxy.MintRequest{
-		Policy: claudeproxy.Policy{
-			Models:          models,
-			MaxOutputTokens: res.Rule.Policy.MaxOutputTokens,
-			MaxRequests:     res.Rule.Policy.Requests(),
-		},
+		Policy:     policy,
 		RuleID:     res.Rule.ID,
 		RuleName:   res.Rule.Name,
 		Project:    res.Rule.Project,
@@ -228,20 +275,22 @@ func (s *Server) handleCIExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	baseURL := s.ciBaseURL(r)
+	kind := "session"
+	if req.Runs {
+		kind = "runs session"
+	}
 	s.recordCIExchange(r, statedb.CIExchangeRow{
 		Accepted: true, RuleID: res.Rule.ID, RuleName: res.Rule.Name,
 		SessionID: minted.Session.ID,
-		Detail: fmt.Sprintf("session for %s, %d requests, expires %s",
+		Detail: fmt.Sprintf("%s for %s, %d requests, expires %s", kind,
 			claims.Label(), minted.Session.Policy.MaxRequests,
 			minted.Session.ExpiresAt.UTC().Format(time.RFC3339))}, claims)
 	s.touchCIRule(res.Rule.ID)
 
 	// The one place the session token is written out. It is returned over the
 	// same TLS connection the assertion arrived on and is never stored.
-	jsonOK(w, ciExchangeResponse{
+	resp := ciExchangeResponse{
 		Token:       minted.Token,
-		BaseURL:     baseURL,
 		SessionID:   minted.Session.ID,
 		ExpiresAt:   minted.Session.ExpiresAt,
 		ExpiresIn:   int(time.Until(minted.Session.ExpiresAt).Seconds()),
@@ -249,11 +298,23 @@ func (s *Server) handleCIExchange(w http.ResponseWriter, r *http.Request) {
 		MaxRequests: minted.Session.Policy.MaxRequests,
 		Rule:        res.Rule.Name,
 		Pipeline:    claims.Label(),
-		Env: map[string]string{
+	}
+	if req.Runs {
+		resp.RunsURL, resp.Models = s.ciRunsURL(r), []string{}
+		// Where its runs may land, for the job's log; a read error leaves it
+		// out and decides nothing.
+		if ids, err := s.ciRuleSandboxIDs(res.Rule.ID); err == nil {
+			resp.Sandboxes = ids
+		}
+	} else {
+		baseURL := s.ciBaseURL(r)
+		resp.BaseURL = baseURL
+		resp.Env = map[string]string{
 			"ANTHROPIC_BASE_URL":   baseURL,
 			"ANTHROPIC_AUTH_TOKEN": minted.Token,
-		},
-	})
+		}
+	}
+	jsonOK(w, resp)
 }
 
 // handleCIRelay serves the Anthropic relay subtree.
@@ -273,6 +334,17 @@ func (s *Server) handleCIRelay(w http.ResponseWriter, r *http.Request) {
 				"type":    "api_error",
 				"message": "CI federation is not available on this hub",
 			},
+		})
+		return
+	}
+	if svc.proxy == nil {
+		// No credential to relay with (Task 20548: the service runs for the
+		// pipelines whose rule names sandboxes). Said as the exchange says it.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type":  "error",
+			"error": map[string]any{"type": "api_error", "message": "CI federation is not available on this hub"},
 		})
 		return
 	}
@@ -326,6 +398,7 @@ func ciRuleFromRow(row statedb.CIPipelineRuleRow) ciauth.Rule {
 			TTLSeconds:      row.TTLSeconds,
 		},
 		Project:       row.Project,
+		Sandboxed:     row.Sandboxed,
 		CreatedBy:     row.CreatedBy,
 		CreatedAt:     row.CreatedAt,
 		UpdatedAt:     row.UpdatedAt,
@@ -350,6 +423,7 @@ func ciRowFromRule(r ciauth.Rule) statedb.CIPipelineRuleRow {
 		MaxOutputTokens: r.Policy.MaxOutputTokens,
 		TTLSeconds:      r.Policy.TTLSeconds,
 		Project:         r.Project,
+		Sandboxed:       r.Sandboxed,
 		CreatedBy:       r.CreatedBy,
 		CreatedAt:       r.CreatedAt,
 		UpdatedAt:       r.UpdatedAt,
@@ -369,6 +443,10 @@ type ciRuleView struct {
 	EffectiveMax    int      `json:"effective_max_requests"`
 	// LiveSessions counts sessions currently minted under this rule.
 	LiveSessions int `json:"live_sessions"`
+	// Sandboxes are the executors whose access list names the rule (Task
+	// 20548): its pipelines run their payload there and get no relay of their
+	// own.
+	Sandboxes []ciSandboxView `json:"sandboxes"`
 }
 
 type ciRulesResponse struct {
@@ -412,6 +490,20 @@ func (s *Server) handleCIRulesList(w http.ResponseWriter, r *http.Request) {
 		enabled = cfg.UI.CI.Enabled
 	}
 
+	// A rule's sandboxes are read or the list is refused: an empty list in
+	// their place would read as "none", and a form saved from it would take
+	// the rule off every executor (Task 20548).
+	cp, err := s.controlPlaneDB()
+	if err != nil {
+		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, err.Error()))
+		return
+	}
+	defer cp.Close() //nolint:errcheck
+	sandboxes, err := cp.AllPipelineSandboxes()
+	if err != nil {
+		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, "read the rules' sandboxes: "+err.Error()))
+		return
+	}
 	views := make([]ciRuleView, 0, len(rows))
 	for _, row := range rows {
 		rule := ciRuleFromRow(row)
@@ -426,6 +518,7 @@ func (s *Server) handleCIRulesList(w http.ResponseWriter, r *http.Request) {
 			EffectiveTTL:      int(rule.Policy.TTL().Seconds()),
 			EffectiveMax:      rule.Policy.Requests(),
 			LiveSessions:      live[row.ID],
+			Sandboxes:         ciSandboxViews(cp, sandboxes[row.ID]),
 		})
 	}
 	jsonOK(w, ciRulesResponse{Rules: views, DefaultModels: defaults, Enabled: enabled})
@@ -449,6 +542,16 @@ type ciRuleRequest struct {
 	MaxOutputTokens int      `json:"max_output_tokens"`
 	TTLSeconds      int      `json:"ttl_seconds"`
 	Project         string   `json:"project"`
+
+	// Sandboxes are the executors the rule's pipelines run their payload in
+	// (Task 20548): absent leaves them as they are, empty takes the rule off
+	// every executor's access list.
+	Sandboxes *[]string `json:"sandboxes"`
+	// ConfirmReserve confirms reserving, for CI/CD pipelines, an executor
+	// nobody had restricted; ConfirmOpen, opening to everyone one whose only
+	// entry the rule was.
+	ConfirmReserve bool `json:"confirm_reserve"`
+	ConfirmOpen    bool `json:"confirm_open"`
 }
 
 func (req ciRuleRequest) toRule(id string) ciauth.Rule {
@@ -507,12 +610,75 @@ func (s *Server) handleCIRuleCreate(w http.ResponseWriter, r *http.Request) {
 	rule.CreatedAt, rule.UpdatedAt = now, now
 	rule.CreatedBy = s.grantFor(r).subjectLabel()
 
-	if err := s.putCIRule(rule); err != nil {
-		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, err.Error()))
+	change, ok := s.writeCIRule(w, r, &rule, req, false)
+	if !ok {
 		return
 	}
-	s.auditCIRule(r, auditaction.ActionCIRuleCreated, rule, "")
-	jsonOK(w, map[string]any{"ok": true, "id": id})
+	s.auditCIRule(r, auditaction.ActionCIRuleCreated, rule, ciSandboxNote(change))
+	jsonOK(w, map[string]any{"ok": true, "id": id, "sandboxes": change})
+}
+
+// writeCIRule stores rule and, when req names them, its sandboxes (Task
+// 20548), in one transaction, having answered the request itself when it is
+// refused. The access lists it changed are audited and announced as an edit
+// from each executor's Access dialog would be.
+func (s *Server) writeCIRule(w http.ResponseWriter, r *http.Request, rule *ciauth.Rule, req ciRuleRequest,
+	wasSandboxed bool) (statedb.PipelineSandboxChange, bool) {
+	var change statedb.PipelineSandboxChange
+	db, err := s.controlPlaneDB()
+	if err != nil {
+		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, err.Error()))
+		return change, false
+	}
+	defer db.Close() //nolint:errcheck
+	sandboxes, ok := s.planCIRuleSandboxes(w, r, db, rule, ciSandboxPlan{requested: req.Sandboxes,
+		wasSandboxed: wasSandboxed, confirmReserve: req.ConfirmReserve, confirmOpen: req.ConfirmOpen})
+	if !ok {
+		return change, false
+	}
+	change, err = db.PutCIPipelineRuleSandboxes(ciRowFromRule(*rule), sandboxes, s.auditActor(r))
+	if err != nil {
+		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, err.Error()))
+		return change, false
+	}
+	s.announcePipelineSandboxChange(r, db, rule.ID, rule.Name, change)
+	return change, true
+}
+
+// announcePipelineSandboxChange audits and broadcasts each executor whose
+// access list a rule write changed.
+func (s *Server) announcePipelineSandboxChange(r *http.Request, db *statedb.DB, ruleID, ruleName string, change statedb.PipelineSandboxChange) {
+	for _, step := range []struct {
+		action string
+		ids    []string
+	}{{"admit", change.Added}, {"withdraw", change.Removed}} {
+		for _, id := range step.ids {
+			after, _ := db.ExecutorAudience(id)
+			s.auditExecutorAction(r, "audience", id, map[string]any{
+				"action":          step.action,
+				"principal_kind":  "pipeline",
+				"principal_value": ruleID,
+				"rule_name":       ruleName,
+				"restricted":      len(after) > 0,
+				"members":         len(after),
+				"pipelines_only":  pipelineOnly(audienceMembers(after)),
+				"via":             "ci_rule",
+			})
+			s.broadcastExecutorUpdate("audience", id)
+		}
+	}
+}
+
+// ciSandboxNote is the audit detail of a rule write's sandboxes.
+func ciSandboxNote(change statedb.PipelineSandboxChange) string {
+	var parts []string
+	if len(change.Added) > 0 {
+		parts = append(parts, "reserved for its pipelines: "+strings.Join(change.Added, ", "))
+	}
+	if len(change.Removed) > 0 {
+		parts = append(parts, "no longer theirs: "+strings.Join(change.Removed, ", "))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // handleCIRuleUpdate serves PUT /api/ci/rules/{id}.
@@ -544,16 +710,22 @@ func (s *Server) handleCIRuleUpdate(w http.ResponseWriter, r *http.Request) {
 	rule.CreatedBy = existing.CreatedBy
 	rule.UpdatedAt = time.Now().UTC()
 
-	if err := s.putCIRule(rule); err != nil {
-		apierror.WriteError(w, apierror.New(apierror.CodeUnavailable, err.Error()))
+	change, ok := s.writeCIRule(w, r, &rule, req, existing.Sandboxed)
+	if !ok {
 		return
 	}
 	// An edit narrows as often as it widens, and a session minted under the
 	// old text would keep spending under a policy that no longer exists. The
-	// pipeline re-federates on its next run at the cost of one request.
+	// pipeline re-federates on its next run at the cost of one request. That
+	// includes its sandboxes (Task 20548): they decide whether it may relay
+	// from the runner at all.
 	closed := s.closeCISessionsForRule(id, "rule edited")
-	s.auditCIRule(r, auditaction.ActionCIRuleUpdated, rule, fmt.Sprintf("%d live sessions revoked", closed))
-	jsonOK(w, map[string]any{"ok": true, "revoked_sessions": closed})
+	note := fmt.Sprintf("%d live sessions revoked", closed)
+	if sb := ciSandboxNote(change); sb != "" {
+		note += "; " + sb
+	}
+	s.auditCIRule(r, auditaction.ActionCIRuleUpdated, rule, note)
+	jsonOK(w, map[string]any{"ok": true, "revoked_sessions": closed, "sandboxes": change})
 }
 
 // handleCIRuleDelete serves DELETE /api/ci/rules/{id}.
@@ -674,15 +846,6 @@ func (s *Server) getCIRule(id string) (statedb.CIPipelineRuleRow, error) {
 	}
 	defer db.Close() //nolint:errcheck
 	return db.GetCIPipelineRule(id)
-}
-
-func (s *Server) putCIRule(rule ciauth.Rule) error {
-	db, err := s.controlPlaneDB()
-	if err != nil {
-		return err
-	}
-	defer db.Close() //nolint:errcheck
-	return db.PutCIPipelineRule(ciRowFromRule(rule))
 }
 
 func (s *Server) touchCIRule(id string) {
@@ -926,6 +1089,9 @@ type ciSettingsView struct {
 
 	// Snippet is a ready-to-paste workflow step.
 	Snippet string `json:"snippet"`
+	// RunsSnippet is the workflow for a rule with sandboxes (Task 20548): the
+	// job hands the hub a task to run in the sandbox and waits for it.
+	RunsSnippet string `json:"runs_snippet"`
 }
 
 // handleCISettings serves GET /api/ci/config.
@@ -966,8 +1132,11 @@ func (s *Server) ciSettings(r *http.Request) ciSettingsView {
 	}
 	if p := s.ci.lastErr.Load(); p != nil {
 		view.Error = *p
+	} else if svc := s.ci.svc.Load(); svc != nil && svc.noRelay != "" {
+		view.Error = svc.noRelay
 	}
 	view.Snippet = ciWorkflowSnippet(view.BaseURL, view.Audience)
+	view.RunsSnippet = ciRunsWorkflowSnippet(view.BaseURL, view.Audience)
 	return view
 }
 
@@ -1138,6 +1307,55 @@ steps:
   - name: Run the agent
     # a model the rule admits: Claude Code's own default can be one the allowlist refuses
     run: npx -y @anthropic-ai/claude-code --model sonnet -p "review the diff and fix any bug you find"`
+}
+
+// ciRunsWorkflowSnippet renders the GitHub Actions job for a rule with
+// sandboxes (Task 20548): the job federates for a runs session, hands the hub
+// the agent's task, and waits for it to finish in the sandbox. It holds no
+// Anthropic credential and runs no agent itself.
+//
+// Each step fails the way the relay snippet's does (ciWorkflowSnippet): a
+// refused exchange or run prints the hub's sentence, and the job fails unless
+// the task ends done. The wait polls the task's status every fifteen seconds;
+// it ends when the task does, or when the session's lifetime runs out and the
+// hub stops answering it.
+func ciRunsWorkflowSnippet(baseURL, audience string) string {
+	hub := strings.TrimSuffix(baseURL, ciMountPath)
+	return `permissions:
+  id-token: write   # required: lets the job mint an OIDC token
+  contents: read
+
+steps:
+  - name: Run the agent in a cloop sandbox
+    run: |
+      set -euo pipefail
+      : "${ACTIONS_ID_TOKEN_REQUEST_URL:?the job needs permissions: id-token: write}"
+      ID_TOKEN=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+        "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=` + audience + `" | jq -er .value)
+      RESP=$(curl -sS --fail-with-body -X POST ` + hub + `/api/ci/token \
+        -H 'content-type: application/json' \
+        -d "{\"token\":\"$ID_TOKEN\",\"runs\":true}") || {
+        echo "::error::cloop issued no session: $(jq -r '.error | .message? // .' <<<"$RESP" 2>/dev/null)"
+        exit 1
+      }
+      TOKEN=$(jq -er .token <<<"$RESP")
+      echo "::add-mask::$TOKEN"
+      TASK=$(jq -n --arg title "Review $GITHUB_SHA" \
+        --arg description "review the diff and fix any bug you find" '{title: $title, description: $description}')
+      RUN=$(curl -sS --fail-with-body -X POST ` + hub + `/api/ci/runs \
+        -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -d "$TASK") || {
+        echo "::error::cloop started no run: $(jq -r '.error | .message? // .' <<<"$RUN" 2>/dev/null)"
+        exit 1
+      }
+      echo "cloop: $(jq -r '.run + " on " + (.executor_id // "?") + (if .reason then ": " + .reason else "" end)' <<<"$RUN")"
+      STATUS_URL=$(jq -er .status_url <<<"$RUN")
+      while :; do
+        VIEW=$(curl -fsS --retry 3 -H "Authorization: Bearer $TOKEN" "$STATUS_URL")
+        [ "$(jq -r .finished <<<"$VIEW")" = true ] && break
+        sleep 15
+      done
+      jq -r '.result // ""' <<<"$VIEW"
+      [ "$(jq -r .status <<<"$VIEW")" = done ] || { echo "::error::the task ended $(jq -r .status <<<"$VIEW")"; exit 1; }`
 }
 
 // ---------------------------------------------------------------------------

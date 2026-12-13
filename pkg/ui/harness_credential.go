@@ -350,6 +350,18 @@ type harnessWho struct {
 	// are not put in the host sandbox under executors.host_sandbox.mode auto
 	// (Task 20480).
 	hubAdmin bool
+	// pipeline is the CI/CD pipeline rule the dispatch acts for (Task 20548),
+	// "" for every other: a run a pipeline started acts for no person, so
+	// identity is "" and every personal credential is withheld from it, and
+	// it may land only on an isolating executor whose access list names the
+	// rule (checkPipelineReservation).
+	pipeline string
+}
+
+// harnessWhoForPipeline is a dispatch acting for CI/CD pipeline rule ruleID
+// and no person.
+func (s *Server) harnessWhoForPipeline(ruleID string) harnessWho {
+	return harnessWho{personal: s.oidcEnabled(), pipeline: ruleID}
 }
 
 // harnessWhoFor resolves whom r's dispatch acts for while the request is still
@@ -396,6 +408,11 @@ type harnessInitiator struct {
 	// the hub carried on by itself, the basis that dispatch had, carried
 	// forward so a guess is never promoted to a fact (newResumeClearance).
 	Basis string `json:"basis"`
+	// Pipeline is the CI/CD pipeline rule the run was started for (Task
+	// 20548), with Identity "": what its resume acts for, and the rule the
+	// executor's access list must still name. A build that predates it reads
+	// a run started acting for no one, which a restricted executor refuses.
+	Pipeline string `json:"pipeline,omitempty"`
 	// RunID is the run the record describes; At, when it was dispatched.
 	RunID string    `json:"run_id,omitempty"`
 	At    time.Time `json:"at,omitempty"`
@@ -1225,6 +1242,15 @@ func (c *harnessClearance) actsFor() string {
 	return c.who.actsFor()
 }
 
+// pipeline is the CI/CD pipeline rule dispatch c acts for, "" for none (Task
+// 20548).
+func (c *harnessClearance) pipeline() string {
+	if c == nil {
+		return ""
+	}
+	return c.who.pipeline
+}
+
 // newHarnessClearance prepares the preflight for a harness dispatched to
 // workDir acting for who. provider is "" for the project's own.
 func newHarnessClearance(workDir string, who harnessWho, provider string) *harnessClearance {
@@ -1377,11 +1403,16 @@ func pinCopilotHome(spec executor.Spec, pin []string) executor.Spec {
 // (newResumeClearance), never more: an owner fallback stays one, and nobody
 // nameable stays unknown.
 func (c *harnessClearance) started(runID string) {
-	if c == nil || !c.check || !c.who.personal {
+	if c == nil || !c.check {
+		return
+	}
+	// A pipeline's run is recorded on any hub (Task 20548): its resume must
+	// act for the pipeline, or the executor reserved for it refuses it.
+	if !c.who.personal && c.who.pipeline == "" {
 		return
 	}
 	recordHarnessInitiator(c.workDir, harnessInitiator{
-		Identity: c.who.identity, Basis: c.basis, RunID: runID, At: time.Now().UTC(),
+		Identity: c.who.identity, Basis: c.basis, Pipeline: c.who.pipeline, RunID: runID, At: time.Now().UTC(),
 	})
 }
 

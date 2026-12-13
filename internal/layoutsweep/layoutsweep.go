@@ -95,6 +95,8 @@ var DashboardScrollAllowlist = []ScrollAllowed{
 		"width so that a bar stays wide enough to read; on a narrow screen the chart scrolls."},
 	{Selector: "#ciSnippet", MaxWidth: 768, Reason: "a workflow file to copy verbatim: wrapping its lines " +
 		"would show YAML indentation that is not in the file."},
+	{Selector: "#ciRunsSnippet", MaxWidth: 768, Reason: "the workflow for a rule with sandboxes, copied " +
+		"verbatim like #ciSnippet, for the same reason (Task 20548)."},
 }
 
 // ── What the probe reports ───────────────────────────────────────────────────

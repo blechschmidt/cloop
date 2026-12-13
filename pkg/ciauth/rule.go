@@ -143,8 +143,15 @@ type Rule struct {
 	Policy GrantPolicy `json:"policy"`
 
 	// Project optionally binds sessions minted under this rule to a cloop
-	// project, so the spend shows up against it.
+	// project, so the spend shows up against it. A sandboxed rule's
+	// pipelines add their tasks to it.
 	Project string `json:"project,omitempty"`
+
+	// Sandboxed says the rule's pipelines run their agent in the cloop
+	// sandboxes whose access lists name the rule, and get no relay to
+	// Anthropic: the hub mints them sessions that start runs and relay
+	// nothing.
+	Sandboxed bool `json:"sandboxed,omitempty"`
 
 	CreatedBy string    `json:"created_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
