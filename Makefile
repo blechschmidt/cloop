@@ -1,4 +1,4 @@
-.PHONY: build test test-unit test-e2e test-e2e-update test-isolation test-egressinject test-demo test-projectmove test-serviceprovider e2e-stack fuzz bench lint lint-tool lint-version clean \
+.PHONY: build test test-unit test-e2e test-e2e-update test-isolation test-egressinject test-demo test-projectmove test-serviceprovider test-schedule e2e-stack fuzz bench lint lint-tool lint-version clean \
         docs-api docs-audit docs-credentials docs-check docs-stage docs-site docs-demo demo-fixtures docs-serve docs-freshness \
         release-dist changelog-check requirements-check \
         terraform-test terraform-validate
@@ -62,8 +62,8 @@ icons:
 	@./scripts/build-icons.sh
 
 ## test: run all tests (unit + e2e + the hostile-run suite + the proxy-only
-##       credential suite + the docs demo)
-test: test-unit test-e2e test-isolation test-egressinject test-demo
+##       credential suite + the schedules suite + the docs demo)
+test: test-unit test-e2e test-isolation test-egressinject test-schedule test-demo
 
 ## test-unit: run unit tests with race detector and coverage, the packages
 ##            CI's race step tests in the order it tests them (longest first;
@@ -117,6 +117,21 @@ test-demo:
 ##                   CLOOP_PROJECTMOVE_BIN names one.
 test-projectmove:
 	CLOOP_PROJECTMOVE_E2E=1 $(GO) test ./tests/projectmove/ -count=1 -v -timeout 20m
+
+## test-schedule: a project's schedules end to end (tests/schedule), on hub
+##                processes with single sign-on that fire schedules by a clock
+##                the suite moves: a firing on time creates one task, whose run
+##                finishes on the project's executor acting for the schedule's
+##                owner; a firing while that task runs is skipped; a hub
+##                stopped across two firings creates one catch-up task; an
+##                owner removed from the project turns the schedule off; a
+##                held customer and a spent budget skip a firing with that
+##                reason; two members never fire twice, with the leader killed
+##                or frozen mid-firing. Needs sh and Landlock (Linux 6.2 or
+##                later); builds the suite's cloop unless CLOOP_SCHEDULE_BIN
+##                names one.
+test-schedule:
+	CLOOP_SCHEDULE_E2E=1 $(GO) test ./tests/schedule/ -run '^TestSchedulesEndToEnd$$' -count=1 -v -timeout 15m
 
 ## test-serviceprovider: a hub one provider runs for two customers, end to end
 ##                       (tests/serviceprovider): each customer's runs on its

@@ -1158,6 +1158,8 @@ func NewInCluster(workdir string, port int, token string, node *hubcluster.Node)
 	// A test build of the CLI may run billing on a clock of its own
 	// (SetBillingClock); cloop itself never sets one.
 	srv.billing.now = billingClockDefault()
+	// And its schedules (SetScheduleClock): tests/schedule's build only.
+	srv.schedules.now = scheduleClockDefault()
 	// The process-wide supervisor hands each failover to the Server that
 	// follows the run, or serves this control plane (Task 20396).
 	registerRunServer(srv)

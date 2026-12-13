@@ -2504,6 +2504,77 @@ jobs:
         timeout-minutes: 10
         run: bash scripts/ci-step.sh --why
 
+  schedules:
+    name: Schedules end to end (firing, overlap, downtime, owner, budgets, two members)
+    runs-on: ubuntu-latest
+    # tests/schedule: a project's schedules on real hub processes with single
+    # sign-on (a fake identity provider on loopback) and a stand-in claude.
+    # The scenes: a firing on time creates one task, whose run finishes on the
+    # project's executor acting for the schedule's owner; a firing while that
+    # task runs is skipped; a hub stopped across two firings creates one
+    # catch-up task under run_once and none under skip; a schedule whose
+    # owner was removed from the project fires nothing and is turned off; a
+    # held customer, a spent owner's budget and a spent project budget each
+    # skip a firing with that reason; and two members never fire twice, with
+    # the leader killed, then frozen, in the middle of a firing.
+    #
+    # The hubs are tests/schedule/schedhub, cloop's CLI with one difference:
+    # schedules fire by a clock the suite moves (ui.SetScheduleClock), so the
+    # five-minute floor and the ten-minute grace cost nothing. No container
+    # runtime or credential; CLOOP_SECRET_KEY is unset. Built with -race, like
+    # the cluster job: the dispatcher's hand-over between members is where a
+    # race would hide. About a minute of the run is the frozen leader's lease
+    # running out.
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build the suite's cloop with the race detector
+        timeout-minutes: 10
+        run: go build -race -o /tmp/cloop-schedule-bin ./tests/schedule/schedhub
+
+      - name: Fire schedules on hub processes
+        timeout-minutes: 10 # observed locally: ~140s with a plain binary
+        env:
+          CLOOP_SCHEDULE_E2E: "1"
+          CLOOP_SCHEDULE_BIN: /tmp/cloop-schedule-bin
+          # Kept so the members' logs can be searched for race reports below.
+          CLOOP_SCHEDULE_KEEP: "1"
+          TMPDIR: /tmp/cloop-schedule-e2e
+        run: |
+          set -euo pipefail
+          mkdir -p "$TMPDIR"
+          go test ./tests/schedule/ -run '^TestSchedulesEndToEnd$' -count=1 -v -timeout 9m 2>&1 | tee /tmp/schedule.log
+          # A skip is a pass to go test; here it would mean nothing was proven.
+          # Every scene is named, so one that is renamed or dropped fails too.
+          for scene in on-time overlap downtime owner-removed held-and-spent two-members; do
+            grep -qE "^    --- PASS: TestSchedulesEndToEnd/$scene \(" /tmp/schedule.log || {
+              echo "::error::scene $scene of TestSchedulesEndToEnd did not pass — skipped, or gone"
+              exit 1
+            }
+          done
+          if races=$(grep -rl "WARNING: DATA RACE" "$TMPDIR" --include='*.log'); then
+            echo "$races"
+            echo "::error::a hub member reported a data race (files above)"
+            # shellcheck disable=SC2086 # one word per file
+            go run ./scripts/ci-annotate $races
+            exit 1
+          fi
+
+      - name: Say why the job failed
+        # Annotates each failed step with its cause; see `defaults` above.
+        if: failure() || cancelled()
+        timeout-minutes: 10
+        run: bash scripts/ci-step.sh --why
+
   upgrade-rehearsal:
     name: Upgrade rehearsal (latest release → this commit)
     runs-on: ubuntu-latest

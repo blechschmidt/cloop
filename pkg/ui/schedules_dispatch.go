@@ -91,6 +91,9 @@ type scheduleState struct {
 	// tune, when set before the dispatcher is made, adjusts its options: a
 	// test's clock, poll and start delay.
 	tune func(*scheduler.Options)
+	// now, set when the server is made, is the clock a test build of the CLI
+	// fires schedules by (SetScheduleClock); nil is the server's own.
+	now func() time.Time
 }
 
 // scheduleDispatcher returns this member's dispatcher.
@@ -114,6 +117,9 @@ func (s *Server) scheduleDispatcher() *scheduler.Dispatcher {
 			s.log().Warn(logger.EventStep, 0, fmt.Sprintf(format, args...),
 				map[string]interface{}{"component": "schedules"})
 		},
+	}
+	if st.now != nil {
+		opts.Clock = movableClock{now: st.now}
 	}
 	if st.tune != nil {
 		st.tune(&opts)

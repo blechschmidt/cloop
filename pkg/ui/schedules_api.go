@@ -246,7 +246,7 @@ func (s *Server) handleSchedules(w http.ResponseWriter, r *http.Request) {
 		writeScheduleError(w, err)
 		return
 	}
-	now := s.clock()
+	now := s.scheduleNow()
 	for _, sc := range list {
 		v := scheduleViewOf(sc, caller, now)
 		if f, ok := last[sc.ID]; ok {
@@ -278,7 +278,7 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		writeScheduleError(w, err)
 		return
 	}
-	v := scheduleViewOf(sc, s.scheduleCaller(r), s.clock())
+	v := scheduleViewOf(sc, s.scheduleCaller(r), s.scheduleNow())
 	if fs, err := cp.ScheduleFirings(path, id, 1); err == nil && len(fs) == 1 {
 		fv := scheduleFiringViewOf(fs[0], sc)
 		v.Last = &fv
@@ -313,7 +313,7 @@ func (s *Server) handleScheduleCreate(w http.ResponseWriter, r *http.Request) {
 		defer pdb.Close() //nolint:errcheck
 	}
 	sc, err := cp.CreateSchedule(path, owner, req.Spec, statedb.ScheduleChange{
-		Actor: s.auditActor(r), Limits: scheduleLimits(), ProjectDB: pdb, Now: s.clock()})
+		Actor: s.auditActor(r), Limits: scheduleLimits(), ProjectDB: pdb, Now: s.scheduleNow()})
 	if err != nil {
 		writeScheduleError(w, err)
 		return
@@ -321,7 +321,7 @@ func (s *Server) handleScheduleCreate(w http.ResponseWriter, r *http.Request) {
 	s.afterScheduleChange(entry, sc.ID, "created", auditaction.ActionScheduleCreate)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]any{"schedule": scheduleViewOf(sc, s.scheduleCaller(r), s.clock())})
+	_ = json.NewEncoder(w).Encode(map[string]any{"schedule": scheduleViewOf(sc, s.scheduleCaller(r), s.scheduleNow())})
 }
 
 // handleScheduleUpdate serves PUT /api/projects/{idx}/schedules/{id}.
@@ -358,7 +358,7 @@ func (s *Server) handleScheduleUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.afterScheduleChange(entry, sc.ID, "updated", auditaction.ActionScheduleUpdate)
-	jsonOK(w, map[string]any{"schedule": scheduleViewOf(sc, s.scheduleCaller(r), s.clock())})
+	jsonOK(w, map[string]any{"schedule": scheduleViewOf(sc, s.scheduleCaller(r), s.scheduleNow())})
 }
 
 // handleScheduleDelete serves DELETE /api/projects/{idx}/schedules/{id}.
@@ -373,7 +373,7 @@ func (s *Server) handleScheduleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer cp.Close() //nolint:errcheck
-	gone, err := cp.DeleteSchedule(path, id, statedb.ScheduleChange{Actor: s.auditActor(r), Now: s.clock()})
+	gone, err := cp.DeleteSchedule(path, id, statedb.ScheduleChange{Actor: s.auditActor(r), Now: s.scheduleNow()})
 	if err != nil {
 		writeScheduleError(w, err)
 		return
@@ -412,7 +412,7 @@ func (s *Server) handleScheduleDisable(w http.ResponseWriter, r *http.Request) {
 	if !jsonbody.Decode(w, r, &req, jsonbody.Options{Limit: 4 << 10, Optional: true}) {
 		return
 	}
-	s.setScheduleEnabled(w, r, entry, path, id, false, statedb.ScheduleChange{Actor: s.auditActor(r), Now: s.clock()})
+	s.setScheduleEnabled(w, r, entry, path, id, false, statedb.ScheduleChange{Actor: s.auditActor(r), Now: s.scheduleNow()})
 }
 
 func (s *Server) setScheduleEnabled(w http.ResponseWriter, r *http.Request, entry multiui.ProjectEntry, path, id string,
@@ -434,7 +434,7 @@ func (s *Server) setScheduleEnabled(w http.ResponseWriter, r *http.Request, entr
 		change = "enabled"
 	}
 	s.afterScheduleChange(entry, sc.ID, change, auditaction.ActionScheduleUpdate)
-	jsonOK(w, map[string]any{"schedule": scheduleViewOf(sc, s.scheduleCaller(r), s.clock())})
+	jsonOK(w, map[string]any{"schedule": scheduleViewOf(sc, s.scheduleCaller(r), s.scheduleNow())})
 }
 
 // handleScheduleRunNow serves POST /api/projects/{idx}/schedules/{id}/run: a
@@ -472,7 +472,7 @@ func (s *Server) handleScheduleRunNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := s.auditActor(r)
-	claim, err := cp.FireNow(path, id, inst, statedb.RunNowOptions{Now: s.clock(), ClaimedBy: s.scheduleMemberID(),
+	claim, err := cp.FireNow(path, id, inst, statedb.RunNowOptions{Now: s.scheduleNow(), ClaimedBy: s.scheduleMemberID(),
 		RequestedBy: requester, Actor: actor, DecideRun: true})
 	if err != nil {
 		writeScheduleError(w, err)
@@ -574,7 +574,7 @@ func (s *Server) handleSchedulePreview(w http.ResponseWriter, r *http.Request) {
 		writeScheduleError(w, err)
 		return
 	}
-	next := scheduleTimes(c, c.NextTimes(s.clock(), scheduleNextShown))
+	next := scheduleTimes(c, c.NextTimes(s.scheduleNow(), scheduleNextShown))
 	jsonOK(w, map[string]any{"cron": c.Spec.Cron, "tz": c.Spec.TZ, "describe": c.Describe(), "next": next,
 		"min_interval_minutes": int(floor / time.Minute)})
 }
@@ -673,7 +673,7 @@ func (s *Server) scheduleOwnerOrRefuse(w http.ResponseWriter, r *http.Request) (
 // — an edit, an enabling: made by the caller, who must own the schedule or
 // take it over. On a hub without sign-in nobody owns anything.
 func (s *Server) scheduleFiringChange(w http.ResponseWriter, r *http.Request, takeOver bool) (statedb.ScheduleChange, bool) {
-	ch := statedb.ScheduleChange{Actor: s.auditActor(r), Limits: scheduleLimits(), Now: s.clock()}
+	ch := statedb.ScheduleChange{Actor: s.auditActor(r), Limits: scheduleLimits(), Now: s.scheduleNow()}
 	if !s.oidcEnabled() {
 		return ch, true
 	}
