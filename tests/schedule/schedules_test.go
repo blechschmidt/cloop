@@ -432,7 +432,7 @@ func (w *world) twoMembers(admin *person, first *hub) {
 	if st.Leader == second.id {
 		leader, follower = second, first
 	}
-	t.Logf("leader %s, follower %s", leader, follower)
+	t.Logf("leader %s (%s), follower %s (%s)", leader, leader.id, follower, follower.id)
 
 	// A schedule made on the follower is fired by the leader.
 	s := admin.schedulesOf(follower.url(), projCluster)
@@ -480,6 +480,7 @@ func (w *world) twoMembers(admin *person, first *hub) {
 		return s.live() == 2
 	})
 	back.id = st.memberOn(t, back.port)
+	t.Logf("%s came back as %s", back, back.id)
 	leader, follower = follower, back
 	if st.Leader != leader.id {
 		t.Fatalf("the member that came back took the lead from %s: %+v", leader, st)
@@ -719,9 +720,21 @@ func (s clusterStatus) memberOn(t *testing.T, port int) string {
 func (w *world) waitCluster(p *person, h *hub, what string, timeout time.Duration,
 	cond func(clusterStatus) bool) clusterStatus {
 	w.t.Helper()
-	var last clusterStatus
+	var (
+		last clusterStatus
+		// answered is what h said last, for a wait that times out: which
+		// members it saw alive and whom it took for the leader.
+		answered string
+		done     bool
+	)
+	defer func() {
+		if !done {
+			w.t.Logf("%s last answered /api/cluster with %s", h, answered)
+		}
+	}()
 	w.eventually(what, timeout, func() bool {
 		r := p.call(h.url(), http.MethodGet, "/api/cluster", nil)
+		answered = fmt.Sprintf("HTTP %d %s", r.status, r.body)
 		if r.status != http.StatusOK {
 			return false
 		}
@@ -732,5 +745,6 @@ func (w *world) waitCluster(p *person, h *hub, what string, timeout time.Duratio
 		last = st
 		return cond(st)
 	})
+	done = true
 	return last
 }
