@@ -326,8 +326,10 @@ async function main() {
     results.section_reopened = await cdp.eval(`!document.getElementById('schedBody').hidden`);
     results.focused_card = await cdp.eval(`!!document.querySelector('#schedBody .sc-card.sc-focus')`);
     await click(cdp, '#schedBody [data-act="hist"]');
-    await waitFor(cdp, `${text('#schedBody .sc-firings')}.includes('Created task #2')`, 'the history', text('#schedBody'));
-    results.history = await cdp.eval(`document.querySelector('#schedBody .sc-firings').innerText`);
+    // Read in the step that waits for it: a push may redraw the section at
+    // any moment.
+    results.history = await waitFor(cdp, `(() => { const e = document.querySelector('#schedBody .sc-firings');
+      return e && e.innerText.includes('Created task #2') ? e.innerText : ''; })()`, 'the history', text('#schedBody'));
 
     // Pause it here.
     await click(cdp, '#schedBody [data-act="flip"]');

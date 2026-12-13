@@ -41,6 +41,7 @@
     let pushTimer = 0;     // a push's read, a moment after it
     let focusID = '';      // a schedule to bring into view once drawn
     const histOpen = {};   // the ids whose history is shown
+    const histHTML = {};   // each one's history as last drawn, kept across redraws
 
     let editing = null;    // the schedule the dialog edits; null for a new one
     let previewSeq = 0;
@@ -116,6 +117,8 @@
     function reset() {
       list = null;
       shown = null;
+      Object.keys(histHTML).forEach(k => { delete histHTML[k]; delete histOpen[k]; });
+      Object.keys(histOpen).forEach(k => { delete histOpen[k]; });
       drawn = ++reads;
       const b = el('schedBody');
       if (b) b.innerHTML = '';
@@ -201,7 +204,9 @@
           '<button class="btn" data-act="hist" data-arg="' + id + '" aria-expanded="' + (histOpen[s.id] ? 'true' : 'false') + '">History</button>' +
           (manage ? '<button class="btn danger" data-act="del" data-arg="' + id + '">Delete</button>' : '') +
         '</div>' +
-        '<div class="sc-hist" id="sch-' + id + '"' + (histOpen[s.id] ? '' : ' hidden') + '></div>' +
+        // An open history keeps what it last showed while it is read again:
+        // a push redraws the list, and the history must not blink.
+        '<div class="sc-hist" id="sch-' + id + '"' + (histOpen[s.id] ? '>' + (histHTML[s.id] || '') : ' hidden>') + '</div>' +
       '</div>';
     }
 
@@ -265,7 +270,7 @@
         if (!now || !histOpen[id]) return;
         if (!d || d.error) { now.innerHTML = '<p class="form-hint" role="alert">' + esc(why(d) || 'The history could not be read') + '</p>'; return; }
         const fs = d.firings || [];
-        now.innerHTML = fs.length
+        now.innerHTML = histHTML[id] = fs.length
           ? '<ol class="sc-firings">' + fs.map(f => '<li><span class="sc-when">' + esc(f.fire_at_zone || '') +
               '<span class="sc-muted"> (' + esc(local(f.fire_at)) + ')</span></span>' + firingLine(f) + '</li>').join('') + '</ol>'
           : '<p class="form-hint">It has not fired yet.</p>';
