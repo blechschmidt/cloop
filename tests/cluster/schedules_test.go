@@ -62,6 +62,11 @@ func TestAScheduleFiresOnceWhenItsLeaderDiesOrStalls(t *testing.T) {
 	release()
 	w.waitClusterVia(follower, "the follower to lead", func(s clusterStatus) bool { return s.Leader == follower.id })
 	w.waitFiredOnce(sc, "the dead leader's firing")
+	// The run the firing started ends before the next scene, which freezes
+	// a leader: a run frozen in the middle of saving its plan, and resumed
+	// with it, writes over tasks added meanwhile — a hazard of every task
+	// added beside a run, not of the dispatcher.
+	w.waitNoRun("the first firing's run to end")
 
 	// ── 2. A leader stalls between the claim and the task, and resumes ─────
 	third := w.startHub()
@@ -75,11 +80,17 @@ func TestAScheduleFiresOnceWhenItsLeaderDiesOrStalls(t *testing.T) {
 	if by := w.waitPendingClaim(sc2.ID); by != stalled.id {
 		t.Fatalf("the firing was claimed by %s, want the leader %s", short(by), short(stalled.id))
 	}
-	w.kill(stalled, syscall.SIGSTOP)
+	// The hub process alone — a leader stalled, not the runs it started.
+	freeze := func(sig syscall.Signal) {
+		if stalled.cmd != nil && stalled.cmd.Process != nil {
+			_ = syscall.Kill(stalled.cmd.Process.Pid, sig)
+		}
+	}
+	freeze(syscall.SIGSTOP)
 	stopped := true
 	defer func() {
 		if stopped {
-			w.kill(stalled, syscall.SIGCONT)
+			freeze(syscall.SIGCONT)
 		}
 	}()
 	release()
@@ -92,7 +103,7 @@ func TestAScheduleFiresOnceWhenItsLeaderDiesOrStalls(t *testing.T) {
 	task := w.waitFiredOnce(sc2, "the stalled leader's firing")
 	// The stalled leader runs again, in the middle of creating the task the
 	// third member has created since. It finds it, and creates none.
-	w.kill(stalled, syscall.SIGCONT)
+	freeze(syscall.SIGCONT)
 	stopped = false
 	w.eventually("the resumed member to serve again", 2*time.Minute, func() bool {
 		s, ok := w.status(stalled.url())
@@ -215,4 +226,13 @@ func (w *world) waitFiredOnce(sc statedb.Schedule, what string) int {
 		w.t.Fatalf("%s: %s ledger rows (%v), want one", what, rows, err)
 	}
 	return task
+}
+
+// waitNoRun waits until no member holds a run of the project.
+func (w *world) waitNoRun(what string) {
+	w.t.Helper()
+	w.eventually(what, 3*time.Minute, func() bool {
+		n, err := w.queryControlPlane(`SELECT COUNT(*) FROM hub_owners WHERE kind = 'run' AND key = ?`, w.projDir)
+		return err == nil && n == "0"
+	})
 }
