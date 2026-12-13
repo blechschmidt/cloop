@@ -2524,8 +2524,8 @@ jobs:
     # runtime or credential; CLOOP_SECRET_KEY is unset. Built with -race, like
     # the cluster job: the dispatcher's hand-over between members is where a
     # race would hide. About a minute of the run is the frozen leader's lease
-    # running out.
-    timeout-minutes: 25
+    # running out; with -race the suite takes several times its ~140s.
+    timeout-minutes: 35
 
     steps:
       - name: Checkout code
@@ -2542,7 +2542,7 @@ jobs:
         run: go build -race -o /tmp/cloop-schedule-bin ./tests/schedule/schedhub
 
       - name: Fire schedules on hub processes
-        timeout-minutes: 10 # observed locally: ~140s with a plain binary
+        timeout-minutes: 20 # observed locally: ~140s with a plain binary, ~8 min with -race on a busy host
         env:
           CLOOP_SCHEDULE_E2E: "1"
           CLOOP_SCHEDULE_BIN: /tmp/cloop-schedule-bin
@@ -2552,7 +2552,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$TMPDIR"
-          go test ./tests/schedule/ -run '^TestSchedulesEndToEnd$' -count=1 -v -timeout 9m 2>&1 | tee /tmp/schedule.log
+          go test ./tests/schedule/ -run '^TestSchedulesEndToEnd$' -count=1 -v -timeout 18m 2>&1 | tee /tmp/schedule.log
           # A skip is a pass to go test; here it would mean nothing was proven.
           # Every scene is named, so one that is renamed or dropped fails too.
           for scene in on-time overlap downtime owner-removed held-and-spent two-members; do

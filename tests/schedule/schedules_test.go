@@ -504,13 +504,13 @@ func (w *world) twoMembers(admin *person, first *hub) {
 	})
 	stalled := leader
 	freeze := func(sig syscall.Signal) { _ = syscall.Kill(stalled.cmd.Process.Pid, sig) }
-	freeze(syscall.SIGSTOP)
 	frozen := true
 	defer func() {
 		if frozen {
 			freeze(syscall.SIGCONT)
 		}
 	}()
+	w.freezeOutsideAWrite(stalled)
 	release()
 	w.waitCluster(admin, follower, "the other member to lead once the frozen leader's lease runs out", 3*time.Minute,
 		func(s clusterStatus) bool { return s.Leader == follower.id })
@@ -588,6 +588,65 @@ func (w *world) claimant(scheduleID string, at time.Time) string {
 		}
 	}
 	return ""
+}
+
+// freezeOutsideAWrite stops the hub process h with SIGSTOP at a moment it
+// holds no write lock on the control plane. Every member writes there to take
+// the lead, and a process frozen inside a write transaction would hold the
+// lock, and the whole cluster, until it ran again: SQLite's behaviour, not
+// the dispatcher's. So the freeze is tried again until the control plane is
+// writable with h stopped.
+func (w *world) freezeOutsideAWrite(h *hub) {
+	w.t.Helper()
+	pid := h.cmd.Process.Pid
+	for attempt := 1; ; attempt++ {
+		_ = syscall.Kill(pid, syscall.SIGSTOP)
+		w.eventually(fmt.Sprintf("%s to stop", h), 10*time.Second, func() bool { return processStopped(pid) })
+		if w.controlPlaneWritable() {
+			return
+		}
+		_ = syscall.Kill(pid, syscall.SIGCONT)
+		if attempt == 30 {
+			w.t.Fatalf("%s held the control plane's write lock each of %d times it was stopped", h, attempt)
+		}
+		time.Sleep(time.Duration(100+50*attempt) * time.Millisecond)
+	}
+}
+
+// processStopped reports whether pid is stopped by a signal.
+func processStopped(pid int) bool {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	// pid (comm) state …: the comm may hold spaces, so read after its ")".
+	rest := string(b)
+	if i := strings.LastIndexByte(rest, ')'); i >= 0 {
+		rest = rest[i+1:]
+	}
+	fields := strings.Fields(rest)
+	return len(fields) > 0 && (fields[0] == "T" || fields[0] == "t")
+}
+
+// controlPlaneWritable reports whether a write transaction on the control
+// plane can begin within a few seconds.
+func (w *world) controlPlaneWritable() bool {
+	db, err := sql.Open("sqlite", "file:"+w.controlPlane()+"?_pragma=busy_timeout(3000)")
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return false
+	}
+	_, _ = conn.ExecContext(ctx, "ROLLBACK")
+	return true
 }
 
 // lockProject takes the project database's write lock and returns what
