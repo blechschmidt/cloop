@@ -252,6 +252,11 @@ func (n *needles) inTree(root string) ([]leak, int, error) {
 		}
 		fh, err := os.Open(path)
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				// Gone since it was listed: a database's -shm or -wal file,
+				// removed as its last connection closed.
+				return nil
+			}
 			return err
 		}
 		defer fh.Close()
