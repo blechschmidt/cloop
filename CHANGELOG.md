@@ -607,6 +607,27 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **An end-to-end suite proves a project's schedules on real hub processes,
+  and a guide explains them.** `tests/schedule` (`make test-schedule`, and
+  CI's schedules job) starts hubs with single sign-on and a stand-in claude,
+  and fires schedules by a clock the suite moves: its build of cloop,
+  `tests/schedule/schedhub`, sets `ui.SetScheduleClock`, which cloop itself
+  never calls and `tests/arch` lets nothing else call. A firing on time
+  creates one task, whose run finishes on the executor the project is bound
+  to, on the schedule owner's Claude login. A firing while that task runs is
+  skipped. A hub stopped across two firings creates one catch-up task under
+  `run_once` and none under `skip`. A schedule whose owner was removed from
+  the project fires nothing and is turned off. A held customer, the owner's
+  spent daily budget and the project's spent daily budget each skip a firing
+  with that reason. Two hub members create one task per fire time, also when
+  the leader is killed, or frozen, between recording a firing and creating
+  its task. Requirement R-52 in `.cloop/requirements.yaml` holds the
+  guarantee to the suite and to the package tests. The new guide,
+  `docs/guides/schedules.md`, covers cron expressions and time zones, the
+  overlap and missed-run policies, whom a scheduled run acts for, worked
+  examples for a weekly security scan, monthly patching and a gated update
+  deployment, and what happens while the hub is down. (Task 20547)
+
 - **Projects have schedules: a cron expression in a time zone that creates a
   new task at every firing.** A schedule lives in the hub's control plane,
   keyed by the project's path, and records whom it acts for, so a run that can

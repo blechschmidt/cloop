@@ -1240,3 +1240,45 @@ requirements:
       - name: the hub gives a binding project's run a session and nothing more, or refuses it
         command: go test ./pkg/ui -run '^(TestARunOfABindingProjectGetsOnlyWhatItNeedsToUseTheProxy|TestABindingRunIsRefusedWhereItCannotBeGivenThem)$'
         timeout: 20m
+  - id: R-52
+    title: A project's schedule shall create one task per fire time, start runs only as its owner within the owner's access and budgets, and never fire twice.
+    status: approved
+    priority: must
+    tags: [correctness, security, schedules]
+    details: |-
+      Each time a schedule comes due, the hub records the firing by schedule
+      and fire time before it creates the task, and only one hub process can
+      record it, so a fire time creates at most one task: also when the leader
+      that recorded it dies before the task exists, or stalls and comes back
+      after another member has created it. A firing while an earlier task of
+      the schedule is unfinished follows the overlap policy, and the fire
+      times a stopped hub missed come to one firing when it starts again,
+      which creates one task under run_once and none under skip. Before each
+      firing the hub checks that it may still act for the schedule's owner on
+      the project; an owner who was offboarded, denied or removed from it gets
+      no task, and the schedule is turned off. A firing that would start a run
+      asks every check the Run button asks, for the owner: a held customer,
+      the owner's daily budget and quotas, the project's and the host's
+      budgets, the owner's Claude or Copilot credential and the executor's
+      access list each skip it with that reason. A run a firing starts acts
+      for the owner, on their own Claude login, on the executor the project
+      is bound to. The end-to-end suite proves this on real hub processes
+      with single sign-on and a stand-in harness, moving the clock the hubs
+      fire schedules by; it needs Landlock and skips without it, and the
+      package tests below carry the guarantee there. Promised in
+      docs/guides/schedules.md.
+    tests:
+      - name: end to end, on hub processes with single sign-on, one and two members
+        command: make test-schedule
+        timeout: 20m
+      - name: the dispatcher fires each firing once, for its owner, through every gate
+        command: go test ./pkg/scheduler -run '^(TestAFiringCreatesItsTaskAndStartsARun|TestOverlapSkipsWhileTheLastTaskIsUnfinished|TestCatchUpAfterDowntimeFiresOnce|TestAGateRefusalSkipsTheFiringAndCreatesNothing|TestOwnerLossDisablesTheScheduleAndNotifies|TestADeadClaimantsFiringIsFinishedOnce|TestTwoDispatchersRacingCreateOneTaskPerFiring|TestDispatchersThatTakeEachOtherForGoneStillFireOnce)$'
+      - name: the ledger records a firing once and its task is created once
+        command: go test ./pkg/statedb -run '^(TestRacingHubsCreateExactlyOneTask|TestOverlapPolicies|TestMissedPolicies|TestRecoverInstancesFinishesAnAbandonedClaim|TestMaterializeInstanceIsIdempotent|TestALostOwnerDisablesTheScheduleWithItsNoticeInOneTransaction|TestFiringsOutOfTurnKeepToTheOverlapPolicyWhenRacing|TestAChangeThatMakesAScheduleFireIsItsOwners)$'
+      - name: a firing's run acts for the owner and meets the owner's access
+        command: go test ./pkg/ui -run '^(TestAFiringStartsARunActingForItsOwner|TestAnOwnerWhoIsNoLongerAMaintainerLosesTheSchedule|TestAnOffboardedOwnersScheduleIsDisabled|TestAFiringWithoutTheOwnersClaudeLoginIsRefused|TestAScheduledRunMeetsTheExecutorsAccessList|TestAFiringNeverStartsAHarnessOnAHubThatRefusesHostProcesses|TestSchedules_OwnershipSudoAndRunNow)$'
+        timeout: 20m
+      - name: every time an expression names fires once, daylight saving included
+        command: go test ./pkg/schedule -run '^(TestDecide|TestDecideGrace|TestNextAcrossDaylightSaving|TestNextIsDeterministicThroughATransition)$'
+      - name: only the suite's build moves the clock schedules fire by
+        command: go test ./tests/arch -run '^(TestTheClockHooksAreCalledOnlyByTheirTestBuilds|TestTheClockHookGateFlagsACallElsewhere)$'

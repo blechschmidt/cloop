@@ -367,7 +367,8 @@ project.
 A schedule adds a task to a project at set times: a security scan every
 Monday, a dependency update every Tuesday. The hub that serves the project
 fires it and starts a run for the task when none is going, acting for the
-schedule's owner.
+schedule's owner. The [Scheduled tasks guide](../guides/schedules.md) explains
+the expressions, the policies and worked examples.
 
 ```bash
 cloop schedule add --preset security-scan --tz Europe/Berlin

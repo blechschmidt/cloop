@@ -131,6 +131,13 @@ creative ideas and new capabilities. The new tasks are added to the plan like
 any other task, so you can review or delete them. In the dashboard, the Evolve
 Mode and Innovate Mode badges on the Overview tab switch the same options.
 
+**It does routine work on a schedule.** A schedule adds a task to a project at
+set times, such as a security scan every Monday night or a dependency update on
+the first of each month. The hub creates the task and starts a run for it,
+acting for the person who owns the schedule.
+[Scheduled tasks](docs/guides/schedules.md) explains cron expressions, time
+zones, and what happens when the hub was down at the time.
+
 **It picks up where it left off.** The plan and every task's result are stored
 in `.cloop/state.db`. If you stop a run with Ctrl+C, the next `cloop run`
 continues from the task it was working on.

@@ -177,6 +177,11 @@ Seven pages, best read in order. They are also listed on the
   people to look at (reports, charts, exports, logs). Uploading input files,
   where an agent finds them and puts its own, `cloop task attachments`, and how
   they appear in the dashboard.
+- **[Scheduled tasks](guides/schedules.md)**: adding a task to a project at set
+  times, such as a weekly security scan, monthly patching or a deployment that
+  waits for approval. Cron expressions and time zones, what a firing does while
+  an earlier task is still running or after the hub was down, and whom a
+  scheduled run acts for.
 - **[Stopping a run for review](guides/human-review-gates.md)**: human review
   gates in the task list. A run stops at one until someone approves it, so you
   can check the work above it and add or change tasks before the run goes on.
