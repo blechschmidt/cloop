@@ -195,6 +195,7 @@ func runReproducePrompt(ctx context.Context, workdir string) error {
 		OpenAIAPIKey:     cfg.OpenAI.APIKey,
 		OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 		OllamaBaseURL:    cfg.Ollama.BaseURL,
+		OpenRouter:       cfg.OpenRouter.Settings(),
 	})
 	if err != nil {
 		return fmt.Errorf("build provider %q: %w", name, err)

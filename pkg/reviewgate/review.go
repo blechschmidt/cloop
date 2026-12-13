@@ -46,6 +46,10 @@ type Round struct {
 	InputTokens  int
 	OutputTokens int
 	Model        string
+	// CostUSD is what the provider said the round cost, for one that reports
+	// it (OpenRouter); CostReported is false when it said nothing.
+	CostUSD      float64
+	CostReported bool
 }
 
 // Review runs one review round in workDir.
@@ -115,6 +119,10 @@ func (r *Round) add(res *provider.Result) {
 	}
 	r.InputTokens += res.InputTokens
 	r.OutputTokens += res.OutputTokens
+	if res.CostReported {
+		r.CostUSD += res.CostUSD
+		r.CostReported = true
+	}
 	if res.Model != "" {
 		r.Model = res.Model
 	}

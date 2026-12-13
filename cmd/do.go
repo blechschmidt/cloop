@@ -108,6 +108,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -193,7 +194,7 @@ func collectCommandNames(root *cobra.Command) []string {
 }
 
 func init() {
-	doCmd.Flags().StringVar(&doProvider, "provider", "", "AI provider to use for interpretation (anthropic, openai, ollama, claudecode)")
+	doCmd.Flags().StringVar(&doProvider, "provider", "", "AI provider to use for interpretation (anthropic, openai, openrouter, ollama, claudecode)")
 	doCmd.Flags().StringVar(&doModel, "model", "", "Model override for the AI provider")
 	doCmd.Flags().StringVar(&doTimeout, "timeout", "30s", "Timeout for the AI interpretation call")
 	doCmd.Flags().BoolVarP(&doYes, "yes", "y", false, "Skip confirmation prompt and execute immediately")

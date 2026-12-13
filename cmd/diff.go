@@ -188,6 +188,7 @@ func runDiffPlan(workdir string, args []string) error {
 		OpenAIAPIKey:     cfg.OpenAI.APIKey,
 		OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 		OllamaBaseURL:    cfg.Ollama.BaseURL,
+		OpenRouter:       cfg.OpenRouter.Settings(),
 	}
 	prov, err := provider.Build(provCfg)
 	if err != nil {
@@ -247,7 +248,7 @@ func init() {
 	diffCmd.Flags().BoolVar(&diffSession, "session", false, "Diff from when the cloop session was initialized")
 	diffCmd.Flags().BoolVar(&diffPlan, "plan", false, "Compare plan snapshots instead of git changes")
 	diffCmd.Flags().BoolVar(&diffNoAI, "no-ai", false, "Skip AI narrative and show only structural diff")
-	diffCmd.Flags().StringVar(&diffPlanProvider, "provider", "", "AI provider for narrative (anthropic, openai, ollama, claudecode)")
+	diffCmd.Flags().StringVar(&diffPlanProvider, "provider", "", "AI provider for narrative (anthropic, openai, openrouter, ollama, claudecode)")
 	diffCmd.Flags().StringVar(&diffPlanModel, "model", "", "Model override for narrative provider")
 	rootCmd.AddCommand(diffCmd)
 }

@@ -77,6 +77,7 @@ func runCompare(cmd *cobra.Command, args []string) error {
 		OpenAIAPIKey:     cfg.OpenAI.APIKey,
 		OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 		OllamaBaseURL:    cfg.Ollama.BaseURL,
+		OpenRouter:       cfg.OpenRouter.Settings(),
 	}
 
 	// Determine which providers to use
@@ -211,6 +212,10 @@ func configuredProviders(cfg *config.Config) []string {
 	}
 	if cfg.OpenAI.APIKey != "" || os.Getenv("OPENAI_API_KEY") != "" {
 		names = append(names, "openai")
+	}
+	// OpenRouter needs a model as well as a key: it has no default one.
+	if (cfg.OpenRouter.APIKey != "" || config.OpenRouterKeyFromEnv()) && cfg.OpenRouter.Model != "" {
+		names = append(names, "openrouter")
 	}
 	// Always include ollama if base URL is set (local, no auth needed)
 	if cfg.Ollama.BaseURL != "" {

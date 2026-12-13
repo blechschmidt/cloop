@@ -92,6 +92,7 @@ Use --apply to actually persist the mutation to the plan (with confirmation).`,
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -258,7 +259,7 @@ func printWhatIfTable(r *whatif.Report) {
 }
 
 func init() {
-	taskWhatIfCmd.Flags().StringVar(&whatifProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	taskWhatIfCmd.Flags().StringVar(&whatifProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	taskWhatIfCmd.Flags().StringVar(&whatifModel, "model", "", "Model override for the AI provider")
 	taskWhatIfCmd.Flags().StringVar(&whatifTimeout, "timeout", "5m", "Timeout for all AI calls (e.g. 90s, 5m)")
 	taskWhatIfCmd.Flags().BoolVar(&whatifApply, "apply", false, "Apply the mutation to the actual plan after analysis")

@@ -146,6 +146,7 @@ Examples:
 				OpenAIAPIKey:     cfg.OpenAI.APIKey,
 				OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 				OllamaBaseURL:    cfg.Ollama.BaseURL,
+				OpenRouter:       cfg.OpenRouter.Settings(),
 			}
 			prov, err = provider.Build(provCfg)
 			if err != nil {
@@ -320,7 +321,7 @@ func init() {
 	taskRelocateCmd.Flags().StringVar(&moveToDir, "to", "", "Destination project directory or workspace name (required)")
 	taskRelocateCmd.Flags().BoolVar(&moveAdapt, "adapt", false, "Use AI to rewrite the task for the destination project's context")
 	taskRelocateCmd.Flags().BoolVar(&moveYes, "yes", false, "Skip confirmation prompt and apply immediately")
-	taskRelocateCmd.Flags().StringVar(&moveProvider, "provider", "", "AI provider for --adapt (anthropic, openai, ollama, claudecode)")
+	taskRelocateCmd.Flags().StringVar(&moveProvider, "provider", "", "AI provider for --adapt (anthropic, openai, openrouter, ollama, claudecode)")
 	taskRelocateCmd.Flags().StringVar(&moveModel, "model", "", "Model override for the AI provider")
 	taskRelocateCmd.Flags().StringVar(&moveTimeout, "timeout", "5m", "Timeout for the AI call (e.g. 2m, 300s)")
 

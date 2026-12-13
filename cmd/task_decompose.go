@@ -149,6 +149,7 @@ Examples:
 			OpenAIAPIKey:      cfg.OpenAI.APIKey,
 			OpenAIBaseURL:     cfg.OpenAI.BaseURL,
 			OllamaBaseURL:     cfg.Ollama.BaseURL,
+			OpenRouter:        cfg.OpenRouter.Settings(),
 			MockResponsesFile: cfg.Mock.ResponsesFile,
 		}
 		prov, err := provider.Build(provCfg)
@@ -325,7 +326,7 @@ Examples:
 func init() {
 	taskDecomposeCmd.Flags().IntVar(&decomposeDepth, "depth", 1, "Number of decomposition levels (1 = single level, 2 = recursive)")
 	taskDecomposeCmd.Flags().BoolVar(&decomposeDryRun, "dry-run", false, "Print proposed sub-tasks without saving changes")
-	taskDecomposeCmd.Flags().StringVar(&decomposeProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskDecomposeCmd.Flags().StringVar(&decomposeProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskDecomposeCmd.Flags().StringVar(&decomposeModel, "model", "", "Model override for the AI provider")
 	taskDecomposeCmd.Flags().StringVar(&decomposeTimeout, "timeout", "5m", "Timeout per AI call (e.g. 2m, 300s)")
 	taskDecomposeCmd.Flags().BoolVar(&decomposeJSON, "json", false, "With --dry-run, report the proposal as framed JSON (for the hub)")

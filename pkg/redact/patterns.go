@@ -687,6 +687,20 @@ var specs = []spec{
 		keywords:   []string{"sk-ant-"},
 	},
 	{
+		name:  "openrouter-api-key",
+		label: "OpenRouter API key",
+		recognises: "`sk-or-v1-…` (any one- or two-digit version) with a body of 16 or more letters and digits; " +
+			"the keys OpenRouter issues have 64 hexadecimal digits. Not when `sk-or-` ends a longer word, nor " +
+			"the masked form OpenRouter shows as a key's label (`sk-or-v1-0e6...1c96`).",
+		pattern:  `(?P<kind>sk-or-v[0-9]{1,2}-)[0-9A-Za-z]{16,}`,
+		keywords: []string{"sk-or-v"},
+		before:   isWordByte,
+		// Rejected by its boundary or for a placeholder body. A candidate
+		// starting inside a rejected one follows a byte of it, which is a word
+		// byte, and is rejected the same way.
+		skipRejected: true,
+	},
+	{
 		name:  "openai-api-key",
 		label: "OpenAI API key",
 		recognises: "`sk-proj-…`, `sk-svcacct-…`, `sk-admin-…` and `sk-None-…` keys, and legacy `sk-` " +

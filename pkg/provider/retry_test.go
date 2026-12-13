@@ -163,14 +163,14 @@ func TestDoWithRetry_DefaultConfig(t *testing.T) {
 }
 
 func TestIsRetryableStatus(t *testing.T) {
-	retryable := []int{429, 500, 502, 503, 504}
+	retryable := []int{408, 429, 500, 502, 503, 504}
 	for _, code := range retryable {
 		if !IsRetryableStatus(code) {
 			t.Errorf("expected %d to be retryable", code)
 		}
 	}
 
-	notRetryable := []int{200, 201, 400, 401, 403, 404, 422}
+	notRetryable := []int{200, 201, 400, 401, 402, 403, 404, 422}
 	for _, code := range notRetryable {
 		if IsRetryableStatus(code) {
 			t.Errorf("expected %d to NOT be retryable", code)

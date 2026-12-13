@@ -89,6 +89,10 @@ func runBench(cmd *cobra.Command, args []string) error {
 			OpenAIAPIKey:  cfg.OpenAI.APIKey,
 			OpenAIBaseURL: cfg.OpenAI.BaseURL,
 		},
+		"openrouter": {
+			Name:       "openrouter",
+			OpenRouter: cfg.OpenRouter.Settings(),
+		},
 		"ollama": {
 			Name:          "ollama",
 			OllamaBaseURL: cfg.Ollama.BaseURL,
@@ -169,6 +173,9 @@ func runBench(cmd *cobra.Command, args []string) error {
 	}
 	if _, set := modelOverrides["openai"]; !set && cfg.OpenAI.Model != "" {
 		modelOverrides["openai"] = cfg.OpenAI.Model
+	}
+	if _, set := modelOverrides["openrouter"]; !set && cfg.OpenRouter.Model != "" {
+		modelOverrides["openrouter"] = cfg.OpenRouter.Model
 	}
 	if _, set := modelOverrides["ollama"]; !set && cfg.Ollama.Model != "" {
 		modelOverrides["ollama"] = cfg.Ollama.Model

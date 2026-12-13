@@ -160,6 +160,11 @@ type gateOutcome struct {
 	workIn, workOut, workThinking int
 	reviewIn, reviewOut           int
 	reviewerName, reviewerModel   string
+	// workCost and reviewCost are what the providers said the fix turns and
+	// the review rounds cost, for one that reports it (OpenRouter); the
+	// Reported flags are false when none said.
+	workCost, reviewCost                 float64
+	workCostReported, reviewCostReported bool
 
 	changes *reviewgate.Changes
 	snap    *reviewgate.Snapshot
@@ -223,6 +228,10 @@ func (o *Orchestrator) passGate(ctx context.Context, g *gateRun, in gateInput) *
 		rec.Rounds++
 		out.reviewIn += round.InputTokens
 		out.reviewOut += round.OutputTokens
+		if round.CostReported {
+			out.reviewCost += round.CostUSD
+			out.reviewCostReported = true
+		}
 		if round.Model != "" && rec.Model == "" {
 			rec.Model = round.Model
 		}
@@ -262,6 +271,10 @@ func (o *Orchestrator) passGate(ctx context.Context, g *gateRun, in gateInput) *
 		out.workIn += res.InputTokens
 		out.workOut += res.OutputTokens
 		out.workThinking += res.ThinkingTokens
+		if res.CostReported {
+			out.workCost += res.CostUSD
+			out.workCostReported = true
+		}
 		out.output, out.background = res.Output, res.Background
 		out.signal = pm.CheckTaskSignal(res.Output)
 		if res.SessionID != "" {
@@ -469,7 +482,7 @@ func (o *Orchestrator) recordReviewCost(task *pm.Task, out *gateOutcome) {
 	if out == nil || (out.reviewIn == 0 && out.reviewOut == 0) {
 		return
 	}
-	usd, _ := cost.Estimate(strings.ToLower(out.reviewerModel), out.reviewIn, out.reviewOut)
+	usd, _ := callCost(out.reviewerModel, out.reviewIn, out.reviewOut, out.reviewCost, out.reviewCostReported)
 	err := cost.AppendLedger(o.config.WorkDir, cost.LedgerEntry{
 		TaskID:       task.ID,
 		TaskTitle:    task.Title + " (review)",
@@ -520,4 +533,17 @@ func (o *Orchestrator) gateAllowsMergeOf(ctx context.Context, g *gateRun, out *g
 		return false, "the task's changes did not pass the review gate"
 	}
 	return gateAllowsMerge(ctx, out, dir, commit)
+}
+
+// callCost is what a call, or a task's calls, cost: what the provider
+// reported, when it reported anything, and otherwise pkg/cost's price for the
+// tokens. A router's provider reports the charge for every call (OpenRouter,
+// Task 20549), and the price table knows few of the models it serves, so
+// without the report its spend would be booked as nothing and no budget would
+// ever bind on it.
+func callCost(model string, inputTokens, outputTokens int, reported float64, reportedOK bool) (float64, bool) {
+	if reportedOK {
+		return reported, true
+	}
+	return cost.Estimate(strings.ToLower(model), inputTokens, outputTokens)
 }

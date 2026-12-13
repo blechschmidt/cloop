@@ -120,6 +120,7 @@ Examples:
 				OpenAIAPIKey:     appCfg.OpenAI.APIKey,
 				OpenAIBaseURL:    appCfg.OpenAI.BaseURL,
 				OllamaBaseURL:    appCfg.Ollama.BaseURL,
+				OpenRouter:       appCfg.OpenRouter.Settings(),
 			}
 			prov, err := provider.Build(provCfg)
 			if err != nil {

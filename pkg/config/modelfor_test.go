@@ -9,6 +9,7 @@ func TestModelForReadsEachProvidersOwnKey(t *testing.T) {
 	cfg := &Config{
 		Anthropic:  AnthropicConfig{Model: "a-model"},
 		OpenAI:     OpenAIConfig{Model: "o-model"},
+		OpenRouter: OpenRouterConfig{Model: "r/model"},
 		Ollama:     OllamaConfig{Model: "l-model"},
 		ClaudeCode: ClaudeCodeConfig{Model: "c-model"},
 		Copilot:    CopilotConfig{Model: "g-model"},
@@ -16,6 +17,7 @@ func TestModelForReadsEachProvidersOwnKey(t *testing.T) {
 	for provider, want := range map[string]string{
 		"anthropic":    "a-model",
 		"openai":       "o-model",
+		"openrouter":   "r/model",
 		"ollama":       "l-model",
 		"claudecode":   "c-model",
 		" ClaudeCode ": "c-model",

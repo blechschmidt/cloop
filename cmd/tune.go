@@ -12,7 +12,7 @@ import (
 )
 
 var tuneCmd = &cobra.Command{
-	Use:   "tune [anthropic|openai|ollama|all]",
+	Use:   "tune [anthropic|openai|openrouter|ollama|all]",
 	Short: "Interactively configure model inference parameters per provider",
 	Long: `Tune lets you set model inference parameters (temperature, top-p, max-tokens,
 frequency-penalty) for each provider. Values are stored in .cloop/config.yaml
@@ -25,6 +25,7 @@ Examples:
   cloop tune              # tune the active provider
   cloop tune anthropic    # tune Anthropic parameters only
   cloop tune openai       # tune OpenAI parameters
+  cloop tune openrouter   # tune OpenRouter parameters
   cloop tune ollama       # tune Ollama parameters
   cloop tune all          # tune all providers`,
 	Args: cobra.MaximumNArgs(1),
@@ -55,14 +56,17 @@ Examples:
 			tuneAnthropic(scanner, cfg)
 		case "openai":
 			tuneOpenAI(scanner, cfg)
+		case "openrouter":
+			tuneOpenRouter(scanner, cfg)
 		case "ollama":
 			tuneOllama(scanner, cfg)
 		case "all":
 			tuneAnthropic(scanner, cfg)
 			tuneOpenAI(scanner, cfg)
+			tuneOpenRouter(scanner, cfg)
 			tuneOllama(scanner, cfg)
 		default:
-			return fmt.Errorf("unknown provider %q — valid options: anthropic, openai, ollama, all", target)
+			return fmt.Errorf("unknown provider %q — valid options: anthropic, openai, openrouter, ollama, all", target)
 		}
 
 		if err := config.Save(workdir, cfg); err != nil {
@@ -106,6 +110,22 @@ func tuneOpenAI(scanner *bufio.Scanner, cfg *config.Config) {
 	cfg.OpenAI.MaxTokens = promptInt(scanner, "max-tokens",
 		cfg.OpenAI.MaxTokens, 0, 128000,
 		"Maximum output tokens per response. 0 = provider default.")
+}
+
+func tuneOpenRouter(scanner *bufio.Scanner, cfg *config.Config) {
+	fmt.Println("\n=== OpenRouter inference parameters ===")
+	fmt.Println("These apply when using --provider openrouter, whichever model it routes to.")
+	fmt.Println()
+
+	cfg.OpenRouter.Temperature = promptFloatPtr(scanner, "temperature",
+		cfg.OpenRouter.Temperature, 0, 2,
+		"Controls randomness. 0 = deterministic, 2 = most creative.")
+	cfg.OpenRouter.TopP = promptFloatPtr(scanner, "top-p",
+		cfg.OpenRouter.TopP, 0, 1,
+		"Nucleus sampling. 1 = consider all tokens, 0.9 = top 90%.")
+	cfg.OpenRouter.MaxTokens = promptInt(scanner, "max-tokens",
+		cfg.OpenRouter.MaxTokens, 0, 1000000,
+		"Maximum output tokens per response. 0 = the model's default.")
 }
 
 func tuneOllama(scanner *bufio.Scanner, cfg *config.Config) {

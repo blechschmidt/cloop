@@ -634,6 +634,7 @@ func runDaemonCycle(ctx context.Context, workdir string, s *daemon.State, cfg *c
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 	} else {
 		provCfg = provider.ProviderConfig{Name: providerName}

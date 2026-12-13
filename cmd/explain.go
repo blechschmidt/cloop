@@ -99,6 +99,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -152,7 +153,7 @@ Examples:
 }
 
 func init() {
-	explainCmd.Flags().StringVar(&explainProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	explainCmd.Flags().StringVar(&explainProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	explainCmd.Flags().StringVar(&explainModel, "model", "", "Model override for the AI provider")
 	explainCmd.Flags().StringVar(&explainTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 2m, 90s)")
 	explainCmd.Flags().BoolVar(&explainConfirm, "confirm", false, "Prompt for approval and hand off to 'cloop run' if approved")

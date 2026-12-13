@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -88,4 +89,49 @@ func NewStreamScanner(r io.Reader) *bufio.Scanner {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64<<10), MaxStreamLineBytes)
 	return scanner
+}
+
+// sseDone is the data payload the OpenAI chat-completions protocol, and every
+// API that speaks it, ends a stream with.
+const sseDone = "[DONE]"
+
+// ReadSSEData reads a server-sent-event stream and calls fn with the payload
+// of each "data:" line, in order, until the body ends, fn returns an error, or
+// a "data: [DONE]" line arrives. done reports the last case. It is how a caller
+// tells a stream that finished from one that was cut off.
+//
+// Everything else in the stream is skipped: comment lines, which start with
+// ":" (OpenRouter sends ": OPENROUTER PROCESSING" while a request waits for a
+// model), and the event, id and retry fields. One space after "data:" is
+// dropped, as the SSE specification says, so "data:{…}" and "data: {…}" carry
+// the same payload. Each line is one payload. The APIs that use this send each
+// event on one line, and joining lines up to a blank one would turn a server
+// that leaves out the blank lines into one unreadable payload.
+//
+// Lines are read with NewStreamScanner, so a line over MaxStreamLineBytes ends
+// the read with an error wrapping bufio.ErrTooLong. A body read that fails,
+// including one cut short by the request's context, is returned as it is. The
+// slice passed to fn is valid only during the call.
+func ReadSSEData(r io.Reader, fn func(data []byte) error) (done bool, err error) {
+	scanner := NewStreamScanner(r)
+	for scanner.Scan() {
+		payload, ok := bytes.CutPrefix(scanner.Bytes(), []byte("data:"))
+		if !ok {
+			continue
+		}
+		payload = bytes.TrimPrefix(payload, []byte(" "))
+		if string(bytes.TrimSpace(payload)) == sseDone {
+			return true, nil
+		}
+		if err := fn(payload); err != nil {
+			return false, err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			return false, fmt.Errorf("stream event exceeded the %d-byte cap: %w", MaxStreamLineBytes, err)
+		}
+		return false, err
+	}
+	return false, nil
 }

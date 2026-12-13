@@ -88,6 +88,7 @@ func runTrace(cmd *cobra.Command, args []string) error {
 		OpenAIAPIKey:     cfg.OpenAI.APIKey,
 		OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 		OllamaBaseURL:    cfg.Ollama.BaseURL,
+		OpenRouter:       cfg.OpenRouter.Settings(),
 	}
 	// No model asked, no provider built: the subjects that name their task
 	// are all --no-model links.

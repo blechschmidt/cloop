@@ -95,6 +95,7 @@ Examples:
 				OpenAIAPIKey:     cfg.OpenAI.APIKey,
 				OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 				OllamaBaseURL:    cfg.Ollama.BaseURL,
+				OpenRouter:       cfg.OpenRouter.Settings(),
 			}
 			prov, perr := provider.Build(provCfg)
 			if perr != nil {

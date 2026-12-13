@@ -88,6 +88,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -222,7 +223,7 @@ func renderProgressBar(pct, width int) string {
 }
 
 func init() {
-	planEpicCmd.Flags().StringVar(&epicProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	planEpicCmd.Flags().StringVar(&epicProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	planEpicCmd.Flags().StringVar(&epicModel, "model", "", "Model override")
 	planEpicCmd.Flags().BoolVar(&epicApply, "apply", false, "Apply epic:name tags to tasks in state")
 	planEpicCmd.Flags().StringVar(&epicTimeout, "timeout", "3m", "Timeout for AI call (e.g. 2m, 90s)")

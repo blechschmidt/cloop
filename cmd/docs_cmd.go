@@ -353,6 +353,7 @@ func buildDocsProvider(cfg *config.Config, s *state.ProjectState) (provider.Prov
 		OpenAIAPIKey:     cfg.OpenAI.APIKey,
 		OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 		OllamaBaseURL:    cfg.Ollama.BaseURL,
+		OpenRouter:       cfg.OpenRouter.Settings(),
 	}
 
 	prov, err := provider.Build(provCfg)

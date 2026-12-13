@@ -90,6 +90,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -226,7 +227,7 @@ Examples:
 func init() {
 	taskAutoDepsCmd.Flags().BoolVar(&autoDepsDryRun, "dry-run", false, "Print suggested dependencies without saving (default when --apply is not set)")
 	taskAutoDepsCmd.Flags().BoolVar(&autoDepsApply, "apply", false, "Apply inferred dependencies to the plan and save")
-	taskAutoDepsCmd.Flags().StringVar(&autoDepsProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskAutoDepsCmd.Flags().StringVar(&autoDepsProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskAutoDepsCmd.Flags().StringVar(&autoDepsModel, "model", "", "Model override for the AI provider")
 	taskAutoDepsCmd.Flags().StringVar(&autoDepsTimeout, "timeout", "5m", "Timeout for the AI call (e.g. 2m, 300s)")
 

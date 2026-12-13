@@ -195,7 +195,7 @@ func maskKey(key string) string {
 }
 
 func init() {
-	profileCreateCmd.Flags().StringVar(&profileProvider, "provider", "", "Provider name (anthropic, openai, ollama, claudecode)")
+	profileCreateCmd.Flags().StringVar(&profileProvider, "provider", "", "Provider name (anthropic, openai, openrouter, ollama, claudecode, copilot)")
 	profileCreateCmd.Flags().StringVar(&profileModel, "model", "", "Model name")
 	profileCreateCmd.Flags().StringVar(&profileBaseURL, "base-url", "", "Custom base URL for the provider API")
 	profileCreateCmd.Flags().StringVar(&profileAPIKey, "api-key", "", "API key (stored in plain text in ~/.cloop/profiles.yaml)")

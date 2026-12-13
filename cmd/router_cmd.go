@@ -21,6 +21,7 @@ Examples:
   cloop router set backend anthropic      # use Claude for backend tasks
   cloop router set frontend openai        # use GPT-4o for frontend tasks
   cloop router set testing ollama         # use Ollama for test writing
+  cloop router set docs openrouter        # use openrouter.model for docs
   cloop router set security anthropic     # use Claude for security tasks
   cloop router list                       # show current routing table
   cloop router clear backend              # remove a route
@@ -33,7 +34,7 @@ var routerSetCmd = &cobra.Command{
 	Long: `Set routes a task role to a specific provider.
 
 Valid roles: backend, frontend, testing, security, devops, data, docs, review
-Valid providers: anthropic, openai, ollama, claudecode
+Valid providers: anthropic, openai, openrouter, ollama, claudecode, copilot
 
 Example:
   cloop router set backend anthropic
@@ -58,7 +59,7 @@ Example:
 		}
 
 		// Validate provider
-		validProviders := []string{"anthropic", "openai", "ollama", "claudecode", "copilot"}
+		validProviders := []string{"anthropic", "openai", "openrouter", "ollama", "claudecode", "copilot"}
 		provValid := false
 		for _, p := range validProviders {
 			if p == provName {

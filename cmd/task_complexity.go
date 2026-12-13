@@ -125,6 +125,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -324,7 +325,7 @@ func wrapLines(text string, width int) []string {
 }
 
 func init() {
-	taskComplexityCmd.Flags().StringVar(&complexityProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	taskComplexityCmd.Flags().StringVar(&complexityProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	taskComplexityCmd.Flags().StringVar(&complexityModel, "model", "", "Model override for the AI provider")
 	taskComplexityCmd.Flags().StringVar(&complexityTimeout, "timeout", "2m", "Timeout for the AI call (e.g. 90s, 3m)")
 	taskComplexityCmd.Flags().BoolVar(&complexityApply, "apply", false, "Write complexity size and story points back to the task")

@@ -558,7 +558,31 @@ func positives(r *rand.Rand) []Positive {
 		Text:    `{"scope":"https://uri.paypal.com/services/invoicing","access_token":"` + ppTok2 + `","token_type":"Bearer","expires_in":32400}`,
 		Secrets: []string{ppTok2}, Keep: []string{`"token_type":"Bearer","expires_in":32400}`}})
 
+	// OpenRouter's keys (Task 20549): sk-or-v1- and 64 hexadecimal digits, in
+	// an env file, in config.yaml, and in an error a gateway in front of
+	// OpenRouter echoed it into.
+	orKey := OpenRouterKey(r)
+	add(Positive{Name: "openrouter-api-key/dotenv", Detector: "openrouter-api-key",
+		Text:    "OPENROUTER_API_KEY=" + orKey + "\nOPENROUTER_MODEL=anthropic/claude-opus-5.5",
+		Secrets: []string{orKey}, Keep: []string{"OPENROUTER_API_KEY=", "OPENROUTER_MODEL=anthropic/claude-opus-5.5"}})
+	orKey2 := OpenRouterKey(r)
+	add(Positive{Name: "openrouter-api-key/config-yaml", Detector: "openrouter-api-key",
+		Text:    "openrouter:\n  api_key: " + orKey2 + "\n  model: openai/gpt-5",
+		Secrets: []string{orKey2}, Keep: []string{"openrouter:", "  model: openai/gpt-5"}})
+	orKey3 := OpenRouterKey(r)
+	add(Positive{Name: "openrouter-api-key/echoed-in-an-error", Detector: "openrouter-api-key",
+		Text:    `{"error":{"code":401,"message":"No auth credentials found for key ` + orKey3 + `."}}`,
+		Secrets: []string{orKey3}, Keep: []string{`{"error":{"code":401,"message":"No auth credentials found for key `, `."}}`}})
+
 	return out
+}
+
+// OpenRouterKey returns an OpenRouter API key's shape: sk-or-v1- and 64
+// lowercase hexadecimal digits, 73 characters, as the keys OpenRouter issues
+// are. Tests elsewhere build their stand-in keys with it, so no key-shaped
+// literal is ever written into the source.
+func OpenRouterKey(r *rand.Rand) string {
+	return "sk-or-v1-" + pick(r, hexChars, 64)
 }
 
 // AtlassianAPIToken returns an Atlassian Cloud API token's shape: ATATT3, 177
@@ -713,5 +737,11 @@ func negatives(r *rand.Rand) []Negative {
 		"invoice INV2-Z56S-5LLA-Q52L-CPZ5 numbered CLOOP-2611-K3J9X2Q8ZD; subscription I-BW452GLLEP1G of plan "+
 			"P-5ML4271244454362WXNWU5NQ; event WH-2WR32451HC0233532-67976317FL4543714 [debug f1b3e2c41a8b2]; "+
 			"KA21AA is no token")
+
+	// What OpenRouter shows of a key, and model slugs (Task 20549): the key
+	// endpoint's masked label, and the names of models and their routes.
+	add("openrouter key label and model slugs",
+		`{"data":{"label":"sk-or-v1-0e6...1c96","limit":25,"usage":3.17}} model anthropic/claude-opus-5.5 `+
+			"fell back to openai/gpt-5:nitro; ask-or-v1-team about deepinfra/turbo; sk-or-v1- keys are 73 characters")
 	return out
 }

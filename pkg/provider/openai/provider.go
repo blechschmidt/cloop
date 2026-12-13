@@ -3,11 +3,9 @@
 package openai
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -64,61 +62,36 @@ func New(apiKey, baseURL string) *Provider {
 func (p *Provider) Name() string         { return ProviderName }
 func (p *Provider) DefaultModel() string { return DefaultModel }
 
-type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+type requestBody struct {
+	Model               string    `json:"model"`
+	MaxTokens           int       `json:"max_tokens,omitempty"`
+	MaxCompletionTokens int       `json:"max_completion_tokens,omitempty"`
+	Messages            []Message `json:"messages"`
+	Stream              bool      `json:"stream,omitempty"`
+	Temperature         *float64  `json:"temperature,omitempty"`
+	TopP                *float64  `json:"top_p,omitempty"`
+	FrequencyPenalty    *float64  `json:"frequency_penalty,omitempty"`
+	ReasoningEffort     string    `json:"reasoning_effort,omitempty"`
 }
 
-type requestBody struct {
-	Model               string        `json:"model"`
-	MaxTokens           int           `json:"max_tokens,omitempty"`
-	MaxCompletionTokens int           `json:"max_completion_tokens,omitempty"`
-	Messages            []chatMessage `json:"messages"`
-	Stream              bool          `json:"stream,omitempty"`
-	Temperature         *float64      `json:"temperature,omitempty"`
-	TopP                *float64      `json:"top_p,omitempty"`
-	FrequencyPenalty    *float64      `json:"frequency_penalty,omitempty"`
-	ReasoningEffort     string        `json:"reasoning_effort,omitempty"`
+// apiError is the error object OpenAI puts in a failed response, and in a
+// stream chunk when a stream fails part-way.
+type apiError struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
 }
 
 type responseBody struct {
-	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
-	} `json:"choices"`
-	Usage *struct {
-		PromptTokens            int `json:"prompt_tokens"`
-		CompletionTokens        int `json:"completion_tokens"`
-		CompletionTokensDetails *struct {
-			ReasoningTokens int `json:"reasoning_tokens"`
-		} `json:"completion_tokens_details"`
-	} `json:"usage"`
-	Error *struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
-	} `json:"error"`
+	Choices []Choice  `json:"choices"`
+	Usage   *Usage    `json:"usage"`
+	Error   *apiError `json:"error"`
 }
 
 // streamChunk is a single SSE data chunk from OpenAI's streaming API.
 type streamChunk struct {
-	Choices []struct {
-		Delta struct {
-			Content string `json:"content"`
-		} `json:"delta"`
-		FinishReason string `json:"finish_reason"`
-	} `json:"choices"`
-	Usage *struct {
-		PromptTokens            int `json:"prompt_tokens"`
-		CompletionTokens        int `json:"completion_tokens"`
-		CompletionTokensDetails *struct {
-			ReasoningTokens int `json:"reasoning_tokens"`
-		} `json:"completion_tokens_details"`
-	} `json:"usage"`
-	Error *struct {
-		Message string `json:"message"`
-		Type    string `json:"type"`
-	} `json:"error"`
+	Choices []Choice  `json:"choices"`
+	Usage   *Usage    `json:"usage"`
+	Error   *apiError `json:"error"`
 }
 
 func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Options) (*provider.Result, error) {
@@ -140,12 +113,8 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 
 	reasoning := isReasoningModel(model)
 
-	messages := []chatMessage{}
 	// o-series models do not support the system role — omit the system prompt.
-	if opts.SystemPrompt != "" && !reasoning {
-		messages = append(messages, chatMessage{Role: "system", Content: opts.SystemPrompt})
-	}
-	messages = append(messages, chatMessage{Role: "user", Content: prompt})
+	messages := Messages(opts.SystemPrompt, prompt, !reasoning)
 
 	useStream := opts.OnToken != nil
 
@@ -225,13 +194,7 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 			Provider: ProviderName,
 			Model:    model,
 		}
-		if body.Usage != nil {
-			result.InputTokens = body.Usage.PromptTokens
-			result.OutputTokens = body.Usage.CompletionTokens
-			if body.Usage.CompletionTokensDetails != nil {
-				result.ThinkingTokens = body.Usage.CompletionTokensDetails.ReasoningTokens
-			}
-		}
+		body.Usage.ApplyTo(result)
 		return resp.StatusCode, nil
 	})
 	return result, retryErr
@@ -262,26 +225,20 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 	}
 
 	var sb strings.Builder
-	var inputTokens, outputTokens, reasoningTokens int
+	result := &provider.Result{Provider: ProviderName, Model: model}
 
-	scanner := provider.NewStreamScanner(resp.Body)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-		payload := strings.TrimPrefix(line, "data: ")
-		if payload == "[DONE]" {
-			break
-		}
-
+	// streamErr is an error the API sent in the stream, which is returned as
+	// it is; any other error ending the read is the transport's.
+	var streamErr error
+	_, err = provider.ReadSSEData(resp.Body, func(data []byte) error {
 		var chunk streamChunk
-		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-			continue
+		if err := json.Unmarshal(data, &chunk); err != nil {
+			return nil
 		}
 
 		if chunk.Error != nil {
-			return nil, fmt.Errorf("openai stream error (%s): %s", chunk.Error.Type, chunk.Error.Message)
+			streamErr = fmt.Errorf("openai stream error (%s): %s", chunk.Error.Type, chunk.Error.Message)
+			return streamErr
 		}
 
 		for _, choice := range chunk.Choices {
@@ -293,29 +250,17 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 
 		// OpenAI can include usage in the final chunk when stream_options.include_usage is set,
 		// but by default it's not included. We capture it if present.
-		if chunk.Usage != nil {
-			inputTokens = chunk.Usage.PromptTokens
-			outputTokens = chunk.Usage.CompletionTokens
-			if chunk.Usage.CompletionTokensDetails != nil {
-				reasoningTokens = chunk.Usage.CompletionTokensDetails.ReasoningTokens
-			}
-		}
+		chunk.Usage.ApplyTo(result)
+		return nil
+	})
+	if streamErr != nil {
+		return nil, streamErr
 	}
-
-	if err := scanner.Err(); err != nil {
-		if errors.Is(err, bufio.ErrTooLong) {
-			return nil, fmt.Errorf("openai: stream event exceeded %d-byte cap: %w", provider.MaxStreamLineBytes, err)
-		}
+	if err != nil {
 		return nil, fmt.Errorf("openai: reading stream: %w", err)
 	}
 
-	return &provider.Result{
-		Output:         sb.String(),
-		Duration:       time.Since(start),
-		Provider:       ProviderName,
-		Model:          model,
-		InputTokens:    inputTokens,
-		OutputTokens:   outputTokens,
-		ThinkingTokens: reasoningTokens,
-	}, nil
+	result.Output = sb.String()
+	result.Duration = time.Since(start)
+	return result, nil
 }

@@ -220,6 +220,7 @@ func completeTask(ctx context.Context, p provider.Provider, prompt string, opts 
 		more.InputTokens += result.InputTokens
 		more.OutputTokens += result.OutputTokens
 		more.ThinkingTokens += result.ThinkingTokens
+		more.AddCost(result)
 		more.Duration += result.Duration
 		result = more
 	}

@@ -93,6 +93,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -246,7 +247,7 @@ func wrapCoachText(text string, width int) []string {
 }
 
 func init() {
-	taskCoachCmd.Flags().StringVar(&coachProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	taskCoachCmd.Flags().StringVar(&coachProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	taskCoachCmd.Flags().StringVar(&coachModel, "model", "", "Model override for the AI provider")
 	taskCoachCmd.Flags().StringVar(&coachTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 90s, 3m)")
 

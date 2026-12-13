@@ -10,7 +10,7 @@ import (
 // --- applyConfigKey ---
 
 func TestApplyConfigKey_Provider_Valid(t *testing.T) {
-	for _, prov := range []string{"anthropic", "openai", "ollama", "claudecode"} {
+	for _, prov := range []string{"anthropic", "openai", "openrouter", "ollama", "claudecode", "copilot"} {
 		cfg := config.Default()
 		if err := applyConfigKey(cfg, "provider", prov); err != nil {
 			t.Errorf("provider %q: unexpected error: %v", prov, err)

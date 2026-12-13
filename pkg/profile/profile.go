@@ -190,6 +190,16 @@ func Apply(p Profile, cfg *config.Config) {
 		if p.APIKey != "" {
 			cfg.OpenAI.APIKey = p.APIKey
 		}
+	case "openrouter":
+		if p.Model != "" {
+			cfg.OpenRouter.Model = p.Model
+		}
+		if p.BaseURL != "" {
+			cfg.OpenRouter.BaseURL = p.BaseURL
+		}
+		if p.APIKey != "" {
+			cfg.OpenRouter.APIKey = p.APIKey
+		}
 	case "ollama":
 		if p.Model != "" {
 			cfg.Ollama.Model = p.Model

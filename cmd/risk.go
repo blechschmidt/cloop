@@ -97,6 +97,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -247,7 +248,7 @@ func categoryLabel(cat risk.Category) string {
 }
 
 func init() {
-	riskCmd.Flags().StringVar(&riskProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	riskCmd.Flags().StringVar(&riskProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	riskCmd.Flags().StringVar(&riskModel, "model", "", "Model override for the AI provider")
 	riskCmd.Flags().StringVar(&riskTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 2m, 90s)")
 	riskCmd.Flags().BoolVar(&riskJSON, "json", false, "Output findings as JSON")

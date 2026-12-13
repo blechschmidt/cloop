@@ -178,6 +178,7 @@ plain-English narrative explaining what the changes mean for the project directi
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -296,7 +297,7 @@ func printPlanDiff(snap1, snap2 *pm.Snapshot, diff pm.PlanDiff) {
 
 func init() {
 	planDiffCmd.Flags().BoolVar(&planDiffNoAI, "no-ai", false, "Skip AI narrative and show only structural diff")
-	planDiffCmd.Flags().StringVar(&planDiffProvider, "provider", "", "AI provider for narrative (anthropic, openai, ollama, claudecode)")
+	planDiffCmd.Flags().StringVar(&planDiffProvider, "provider", "", "AI provider for narrative (anthropic, openai, openrouter, ollama, claudecode)")
 	planDiffCmd.Flags().StringVar(&planDiffModel, "model", "", "Model override for narrative provider")
 	planCmd.AddCommand(planHistoryCmd)
 	planCmd.AddCommand(planDiffCmd)

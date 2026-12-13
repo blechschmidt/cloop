@@ -1130,6 +1130,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -1288,6 +1289,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -1541,6 +1543,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -1810,18 +1813,18 @@ func init() {
 
 	taskSplitCmd.Flags().StringVar(&splitReason, "reason", "", "Reason for splitting (e.g. 'too complex, keeps failing')")
 	taskSplitCmd.Flags().BoolVar(&splitAuto, "auto", false, "Skip confirmation prompt and apply the split immediately")
-	taskSplitCmd.Flags().StringVar(&splitProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskSplitCmd.Flags().StringVar(&splitProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskSplitCmd.Flags().StringVar(&splitModel, "model", "", "Model override for the AI provider")
 	taskSplitCmd.Flags().StringVar(&splitTimeout, "timeout", "5m", "Timeout for the AI call (e.g. 2m, 300s)")
 
 	taskMergeCmd.Flags().BoolVar(&mergeYes, "yes", false, "Skip confirmation prompt and apply the merge immediately")
-	taskMergeCmd.Flags().StringVar(&mergeProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskMergeCmd.Flags().StringVar(&mergeProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskMergeCmd.Flags().StringVar(&mergeModel, "model", "", "Model override for the AI provider")
 	taskMergeCmd.Flags().StringVar(&mergeTimeout, "timeout", "5m", "Timeout for the AI call (e.g. 2m, 300s)")
 
 	taskCloneCmd.Flags().StringVar(&cloneAdapt, "adapt", "", "New context for AI-driven title/description adaptation")
 	taskCloneCmd.Flags().BoolVar(&cloneYes, "yes", false, "Skip confirmation prompt and apply immediately")
-	taskCloneCmd.Flags().StringVar(&cloneProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskCloneCmd.Flags().StringVar(&cloneProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskCloneCmd.Flags().StringVar(&cloneModel, "model", "", "Model override for the AI provider")
 	taskCloneCmd.Flags().StringVar(&cloneTimeout, "timeout", "5m", "Timeout for the AI call (e.g. 2m, 300s)")
 

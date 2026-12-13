@@ -115,6 +115,7 @@ Claude Desktop configuration example (~/.claude/claude_desktop_config.json):
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 
 		prov, err := provider.Build(provCfg)
@@ -136,7 +137,7 @@ Claude Desktop configuration example (~/.claude/claude_desktop_config.json):
 }
 
 func init() {
-	mcpCmd.Flags().StringVar(&mcpProvider, "provider", "", "AI provider to use for run_task (anthropic, openai, ollama, claudecode)")
+	mcpCmd.Flags().StringVar(&mcpProvider, "provider", "", "AI provider to use for run_task (anthropic, openai, openrouter, ollama, claudecode)")
 	mcpCmd.Flags().StringVar(&mcpModel, "model", "", "Model to use for run_task")
 	mcpCmd.Flags().BoolVar(&mcpKnowledgeOnly, "knowledge", false,
 		"Offer only the knowledge tools of a run's knowledge session (CLOOP_KNOWLEDGE_URL and CLOOP_KNOWLEDGE_TOKEN)")

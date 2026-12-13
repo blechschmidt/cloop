@@ -4,6 +4,7 @@ package doctor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/diskusage"
 	"github.com/blechschmidt/cloop/pkg/provider"
 	"github.com/blechschmidt/cloop/pkg/provider/copilot"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
 
@@ -459,6 +461,9 @@ func checkEnvVars(cfg *config.Config, add addFn) {
 		}
 	}
 
+	// OpenRouter: a key, and the model it has no default for.
+	checkOpenRouterSettings(cfg, add)
+
 	// GitHub token: needed if GitHub sync is configured
 	if cfg.GitHub.Repo != "" || cfg.GitHub.Token != "" {
 		token := cfg.GitHub.Token
@@ -518,8 +523,96 @@ func checkEnvVars(cfg *config.Config, add addFn) {
 	}
 }
 
+// usesOpenRouter reports whether the config runs anything on OpenRouter or
+// holds a key for it.
+func usesOpenRouter(cfg *config.Config) bool {
+	if cfg.Provider == openrouter.ProviderName || openrouter.ResolveAPIKey(cfg.OpenRouter.APIKey) != "" {
+		return true
+	}
+	for _, p := range cfg.Router.Routes {
+		if p == openrouter.ProviderName {
+			return true
+		}
+	}
+	return false
+}
+
+// checkOpenRouterSettings reports on the OpenRouter key without contacting
+// OpenRouter. The key is never printed, not even in part.
+func checkOpenRouterSettings(cfg *config.Config, add addFn) {
+	if !usesOpenRouter(cfg) {
+		return
+	}
+	const name = "OPENROUTER_API_KEY"
+	key := openrouter.ResolveAPIKey(cfg.OpenRouter.APIKey)
+	switch {
+	case key == "":
+		add(Result{
+			Name:    name,
+			Level:   Fail,
+			Message: "OpenRouter is used but no key is set",
+			Fix:     "Set env var OPENROUTER_API_KEY or run: cloop config set openrouter.api_key <key>",
+		})
+	case !strings.HasPrefix(key, "sk-or-"):
+		add(Result{
+			Name:    name,
+			Level:   Warn,
+			Message: "an OpenRouter key is set, but it does not start with sk-or- as the keys OpenRouter issues do",
+			Fix:     "Check that openrouter.api_key holds the key from https://openrouter.ai/settings/keys",
+		})
+	default:
+		add(Result{Name: name, Level: Pass, Message: "OpenRouter API key is set"})
+	}
+	// The section's values and its missing model are config validate's
+	// findings, which checkConfigValidate reports.
+}
+
+// checkOpenRouterKey asks OpenRouter about the key (GET /api/v1/key). It
+// proves the key works and the API is reachable without a completion, which
+// would cost money and need a model.
+func checkOpenRouterKey(ctx context.Context, cfg *config.Config, add addFn) {
+	const name = "openrouter connectivity"
+	p, err := openrouter.New(cfg.OpenRouter.Settings())
+	if err != nil {
+		add(Result{Name: name, Level: Fail, Message: fmt.Sprintf("failed to build provider: %v", err)})
+		return
+	}
+	tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	info, err := p.CheckKey(tctx)
+	switch {
+	case errors.Is(err, openrouter.ErrUnauthorized):
+		add(Result{Name: name, Level: Fail, Message: err.Error(),
+			Fix: "Create a key at https://openrouter.ai/settings/keys and set it with cloop config set openrouter.api_key"})
+		return
+	case err != nil:
+		add(Result{Name: name, Level: Fail, Message: fmt.Sprintf("key check failed: %v", err),
+			Fix: "Check the network, openrouter.base_url, and https://status.openrouter.ai"})
+		return
+	}
+	spent := fmt.Sprintf("$%.2f spent", info.Usage)
+	if info.Remaining != nil && *info.Remaining <= 0 {
+		add(Result{Name: name, Level: Warn,
+			Message: "OpenRouter accepted the key, but its credit limit is used up (" + spent + "): calls fail with HTTP 402",
+			Fix:     "Raise the key's limit or add credits at https://openrouter.ai/settings/credits"})
+		return
+	}
+	detail := spent + ", no credit limit on the key"
+	if info.Limit != nil && info.Remaining != nil {
+		detail = fmt.Sprintf("%s, $%.2f of its $%.2f limit left", spent, *info.Remaining, *info.Limit)
+	}
+	if info.FreeTier {
+		detail += "; free tier, so only :free models answer"
+	}
+	add(Result{Name: name, Level: Pass, Message: "OpenRouter accepted the key (" + detail + ")"})
+}
+
 // checkProviders tests connectivity for each configured provider.
 func checkProviders(ctx context.Context, cfg *config.Config, add addFn) {
+	if usesOpenRouter(cfg) {
+		checkOpenRouterKey(ctx, cfg, add)
+	}
+
 	type provCheck struct {
 		name    string
 		enabled bool

@@ -292,6 +292,7 @@ Press Ctrl+C to pause gracefully.`,
 			OpenAIAPIKey:      cfg.OpenAI.APIKey,
 			OpenAIBaseURL:     cfg.OpenAI.BaseURL,
 			OllamaBaseURL:     cfg.Ollama.BaseURL,
+			OpenRouter:        cfg.OpenRouter.Settings(),
 			MockResponsesFile: cfg.Mock.ResponsesFile,
 			ClaudeCodeBackground: provider.BackgroundPolicyConfig{
 				Disabled:     cfg.ClaudeCode.Background.Disabled,
@@ -349,6 +350,8 @@ Press Ctrl+C to pause gracefully.`,
 				effectiveMaxTokens = cfg.Anthropic.MaxTokens
 			case "openai":
 				effectiveMaxTokens = cfg.OpenAI.MaxTokens
+			case "openrouter":
+				effectiveMaxTokens = cfg.OpenRouter.MaxTokens
 			case "ollama":
 				effectiveMaxTokens = cfg.Ollama.MaxTokens
 			}
@@ -578,6 +581,7 @@ Press Ctrl+C to pause gracefully.`,
 			ProviderModels: map[string]string{
 				"anthropic":  cfg.Anthropic.Model,
 				"openai":     cfg.OpenAI.Model,
+				"openrouter": cfg.OpenRouter.Model,
 				"ollama":     cfg.Ollama.Model,
 				"claudecode": cfg.ClaudeCode.Model,
 				"copilot":    cfg.Copilot.Model,
@@ -602,6 +606,7 @@ Press Ctrl+C to pause gracefully.`,
 					OpenAIAPIKey:     cfg.OpenAI.APIKey,
 					OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 					OllamaBaseURL:    cfg.Ollama.BaseURL,
+					OpenRouter:       cfg.OpenRouter.Settings(),
 				}
 				routeProv, err := provider.Build(routeProvCfg)
 				if err != nil {
@@ -678,13 +683,17 @@ Press Ctrl+C to pause gracefully.`,
 }
 
 // autoSelectProvider picks a provider based on available environment variables.
-// Priority: anthropic > openai > claudecode (always available as fallback).
+// Priority: anthropic > openai > openrouter > claudecode (always available as
+// fallback).
 func autoSelectProvider() string {
 	if os.Getenv("ANTHROPIC_API_KEY") != "" || os.Getenv("CLOOP_ANTHROPIC_API_KEY") != "" {
 		return "anthropic"
 	}
 	if os.Getenv("OPENAI_API_KEY") != "" || os.Getenv("CLOOP_OPENAI_API_KEY") != "" {
 		return "openai"
+	}
+	if config.OpenRouterKeyFromEnv() {
+		return "openrouter"
 	}
 	return "claudecode"
 }
@@ -722,6 +731,9 @@ func preferProjectChoice(cfg *config.Config, st *state.ProjectState, workdir, fl
 //	CLOOP_OPENAI_API_KEY      → config.OpenAI.APIKey
 //	CLOOP_OPENAI_BASE_URL     → config.OpenAI.BaseURL
 //	CLOOP_OLLAMA_BASE_URL     → config.Ollama.BaseURL
+//
+// CLOOP_OPENROUTER_API_KEY and OPENROUTER_API_KEY are not here: config.Load
+// applies them, for every command, and keeps them out of the file on save.
 func applyEnvOverrides(cfg *config.Config) {
 	if v := os.Getenv("CLOOP_PROVIDER"); v != "" {
 		cfg.Provider = v
@@ -758,6 +770,8 @@ func resolveFloatParam(flagVal float64, providerName string, cfg *config.Config,
 			return cfg.Anthropic.Temperature
 		case "openai":
 			return cfg.OpenAI.Temperature
+		case "openrouter":
+			return cfg.OpenRouter.Temperature
 		case "ollama":
 			return cfg.Ollama.Temperature
 		}
@@ -767,6 +781,8 @@ func resolveFloatParam(flagVal float64, providerName string, cfg *config.Config,
 			return cfg.Anthropic.TopP
 		case "openai":
 			return cfg.OpenAI.TopP
+		case "openrouter":
+			return cfg.OpenRouter.TopP
 		case "ollama":
 			return cfg.Ollama.TopP
 		}
@@ -803,6 +819,7 @@ func buildProviderWithFallback(primaryName string, primaryCfg provider.ProviderC
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		fb, err := provider.Build(fbCfg)
 		if err != nil {
@@ -820,18 +837,18 @@ func buildProviderWithFallback(primaryName string, primaryCfg provider.ProviderC
 
 func init() {
 	runCmd.Flags().StringVar(&runModel, "model", "", "Override model for this run")
-	runCmd.Flags().StringVar(&runEffort, "effort", "", "Model reasoning-effort level: low, medium, high, xhigh, max (claudecode and copilot; empty = provider default)")
+	runCmd.Flags().StringVar(&runEffort, "effort", "", "Model reasoning-effort level: low, medium, high, xhigh, max (claudecode, copilot and openrouter; empty = provider default)")
 	runCmd.Flags().StringVar(&stepTimeout, "step-timeout", "0", "Timeout per step (e.g. 10m, 30m); 0 = disabled (default)")
 	runCmd.Flags().StringVar(&runTimeout, "timeout", "", "Total session timeout (e.g. 30m, 2h); 0 = no limit")
 	runCmd.Flags().IntVar(&runMaxTokens, "max-tokens", 0, "Max output tokens per step (overrides config provider.max_tokens)")
-	runCmd.Flags().Float64Var(&runTemperature, "temperature", -1, "Sampling temperature override (0–1 for Anthropic/Ollama, 0–2 for OpenAI; -1 = use config/provider default)")
+	runCmd.Flags().Float64Var(&runTemperature, "temperature", -1, "Sampling temperature override (0–1 for Anthropic/Ollama, 0–2 for OpenAI/OpenRouter; -1 = use config/provider default)")
 	runCmd.Flags().Float64Var(&runTopP, "top-p", -1, "Top-p nucleus sampling override (0–1; -1 = use config/provider default)")
 	runCmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Verbose output")
 	runCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show prompts without running the provider")
 	runCmd.Flags().IntVar(&continueSteps, "add-steps", 0, "Add more steps to max before running")
 	runCmd.Flags().IntVar(&runStepsLimit, "steps", 0, "Run at most N steps this session (not persisted; 0 = no session limit)")
 	runCmd.Flags().BoolVar(&autoEvolve, "auto-evolve", false, "After goal completion, keep improving the project autonomously")
-	runCmd.Flags().StringVar(&runProvider, "provider", "", "AI provider: anthropic, openai, ollama, claudecode, copilot")
+	runCmd.Flags().StringVar(&runProvider, "provider", "", "AI provider: anthropic, openai, openrouter, ollama, claudecode, copilot")
 	runCmd.Flags().BoolVar(&planOnly, "plan-only", false, "Decompose goal into tasks but do not execute them")
 	runCmd.Flags().BoolVar(&retryFailed, "retry-failed", false, "Retry tasks that previously failed")
 	runCmd.Flags().BoolVar(&replan, "replan", false, "Discard the existing plan and re-decompose the goal")
@@ -855,7 +872,7 @@ func init() {
 	runCmd.Flags().StringSliceVar(&webhookEvents, "webhook-events", nil, "Comma-separated events to fire: task_done,task_failed,session_complete,... (default: all)")
 	runCmd.Flags().StringVar(&webhookSecret, "webhook-secret", "", "HMAC-SHA256 signing secret; sets X-Hub-Signature-256 on every request (overrides config webhook.secret)")
 	runCmd.Flags().StringSliceVar(&fallbackProviders, "fallback", nil, "Fallback provider chain (e.g. --fallback anthropic,openai). Tried in order after primary fails.")
-	runCmd.Flags().BoolVar(&streamOutput, "stream", false, "Stream tokens to the terminal as they are generated (anthropic, openai, ollama; ignored by claudecode)")
+	runCmd.Flags().BoolVar(&streamOutput, "stream", false, "Stream tokens to the terminal as they are generated (anthropic, openai, openrouter, ollama; ignored by claudecode)")
 	runCmd.Flags().BoolVar(&notifyEnabled, "notify", false, "Send OS desktop notifications on task done, task failed, and session complete (notify-send on Linux, osascript on macOS)")
 	runCmd.Flags().Float64Var(&costLimit, "cost-limit", 0, "Stop when estimated session cost reaches this USD amount (0 = unlimited); warns at 80%")
 	runCmd.Flags().BoolVar(&gitMode, "git", false, "Create a git branch per task, commit on done, leave branch on failure (sequential only)")

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/blechschmidt/cloop/pkg/provider"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 )
 
 // Result holds the values collected by the wizard.
@@ -59,12 +60,13 @@ func Run() (*Result, error) {
 
 	// ── Step 2: Provider ─────────────────────────────────────────────────────
 	printStep(2, 6, "AI Provider")
-	providers := []string{"claudecode", "copilot", "anthropic", "openai", "ollama", "mock"}
+	providers := []string{"claudecode", "copilot", "anthropic", "openai", "openrouter", "ollama", "mock"}
 	providerDesc := []string{
 		"Claude Code CLI (local, no API key needed)",
 		"GitHub Copilot CLI (local, uses your Copilot sign-in)",
 		"Anthropic API (claude-sonnet-4-6 etc.)",
 		"OpenAI API (gpt-4o etc.)",
+		"OpenRouter (many vendors' models with one key)",
 		"Ollama (local models, no API key needed)",
 		"Mock (offline deterministic, for CI/testing)",
 	}
@@ -74,12 +76,8 @@ func Run() (*Result, error) {
 
 	// ── Step 3: API Key (if needed) ─────────────────────────────────────────
 	printStep(3, 6, "API Key")
-	needsKey := res.Provider == "anthropic" || res.Provider == "openai"
+	envVar, needsKey := keyEnvVar(res.Provider)
 	if needsKey {
-		envVar := "ANTHROPIC_API_KEY"
-		if res.Provider == "openai" {
-			envVar = "OPENAI_API_KEY"
-		}
 		envVal := os.Getenv(envVar)
 		if envVal != "" {
 			fmt.Printf("  %s is already set in environment — leave blank to use it.\n", green(envVar))
@@ -114,6 +112,9 @@ func Run() (*Result, error) {
 		"claudecode": append([]string{"(provider default)"}, provider.ClaudeModelIDs()...),
 		"anthropic":  moveFirst("claude-sonnet-4-6", provider.ClaudeModelIDs()),
 		"openai":     {"gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "o1"},
+		// OpenRouter has no default model, so there is no "(provider
+		// default)" entry: a slug is required.
+		"openrouter": OpenRouterSampleModels(),
 		"ollama":     {"llama3.2", "mistral", "qwen2.5", "deepseek-r1"},
 		"mock":       {"(provider default)"},
 		// Copilot's catalog depends on the plan; `copilot` → /model lists it.
@@ -287,6 +288,36 @@ func chooseFromListWithCustom(scanner *bufio.Scanner, items []string, defaultIdx
 		}
 	}
 	return items[defaultIdx]
+}
+
+// keyEnvVar names the environment variable a provider's API key can come
+// from, for the providers that need a key.
+func keyEnvVar(providerName string) (string, bool) {
+	switch providerName {
+	case "anthropic":
+		return "ANTHROPIC_API_KEY", true
+	case "openai":
+		return "OPENAI_API_KEY", true
+	case openrouter.ProviderName:
+		return openrouter.EnvAPIKey, true
+	}
+	return "", false
+}
+
+// OpenRouterSampleModels are the model slugs the wizard offers for
+// OpenRouter, from OpenRouter's model list on 2026-12-13; any other slug can
+// be typed. OpenRouter writes Anthropic's versions with a dot
+// (anthropic/claude-opus-5.5), and has no default model, so the list has no
+// "(provider default)" entry.
+func OpenRouterSampleModels() []string {
+	return []string{
+		"anthropic/claude-opus-5.5",
+		"anthropic/claude-sonnet-5.5",
+		"openai/gpt-5",
+		"google/gemini-3.1-pro-preview",
+		"deepseek/deepseek-v4-pro",
+		"~anthropic/claude-opus-latest",
+	}
 }
 
 // moveFirst returns list with first moved to its front, or added there when

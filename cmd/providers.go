@@ -13,6 +13,7 @@ import (
 	mockprovider "github.com/blechschmidt/cloop/pkg/provider/mock"
 	"github.com/blechschmidt/cloop/pkg/provider/ollama"
 	"github.com/blechschmidt/cloop/pkg/provider/openai"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/provideraudit"
 	"github.com/blechschmidt/cloop/pkg/ratelimit"
 )
@@ -62,6 +63,18 @@ func init() {
 
 	provider.Register(openai.ProviderName, func(cfg provider.ProviderConfig) (provider.Provider, error) {
 		return openai.New(cfg.OpenAIAPIKey, cfg.OpenAIBaseURL), nil
+	})
+
+	// OpenRouter: many vendors' models behind one key, over the OpenAI
+	// protocol (Task 20549). New refuses settings it cannot use, a base URL
+	// that would send the key unencrypted off the machine among them.
+	provider.Register(openrouter.ProviderName, func(cfg provider.ProviderConfig) (provider.Provider, error) {
+		p, err := openrouter.New(cfg.OpenRouter)
+		if err != nil {
+			// Not a typed nil inside a non-nil interface.
+			return nil, err
+		}
+		return p, nil
 	})
 
 	provider.Register(ollama.ProviderName, func(cfg provider.ProviderConfig) (provider.Provider, error) {

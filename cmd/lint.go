@@ -94,6 +94,7 @@ Examples:
 				OpenAIAPIKey:     cfg.OpenAI.APIKey,
 				OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 				OllamaBaseURL:    cfg.Ollama.BaseURL,
+				OpenRouter:       cfg.OpenRouter.Settings(),
 			}
 			prov, err = provider.Build(provCfg)
 			if err != nil {
@@ -274,7 +275,7 @@ func init() {
 	lintCmd.Flags().BoolVar(&lintFix, "fix", false, "Apply AI-generated rewrites for title/description issues to the plan state")
 	lintCmd.Flags().IntVar(&lintTaskID, "task", 0, "Lint only the specified task ID")
 	lintCmd.Flags().BoolVar(&lintSkipAI, "skip-ai", false, "Run static checks only (no provider call)")
-	lintCmd.Flags().StringVar(&lintProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	lintCmd.Flags().StringVar(&lintProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	lintCmd.Flags().StringVar(&lintModel, "model", "", "Model override for the AI provider")
 	lintCmd.Flags().StringVar(&lintTimeout, "timeout", "2m", "Timeout for the AI call (e.g. 90s, 3m)")
 	rootCmd.AddCommand(lintCmd)

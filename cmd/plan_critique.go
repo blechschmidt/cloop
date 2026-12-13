@@ -95,6 +95,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -207,7 +208,7 @@ func printCritiqueJSON(r *critique.CritiqueReport) error {
 }
 
 func init() {
-	planCritiqueCmd.Flags().StringVar(&critiqueProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	planCritiqueCmd.Flags().StringVar(&critiqueProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	planCritiqueCmd.Flags().StringVar(&critiqueModel, "model", "", "Model override for the AI provider")
 	planCritiqueCmd.Flags().StringVar(&critiqueTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 2m, 90s)")
 	planCritiqueCmd.Flags().BoolVar(&critiqueJSON, "json", false, "Output critique as JSON")

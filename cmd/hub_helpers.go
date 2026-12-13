@@ -68,6 +68,7 @@ func helperProvider(workdir string, s *state.ProjectState, flagProvider, flagMod
 		OpenAIAPIKey:      cfg.OpenAI.APIKey,
 		OpenAIBaseURL:     cfg.OpenAI.BaseURL,
 		OllamaBaseURL:     cfg.Ollama.BaseURL,
+		OpenRouter:        cfg.OpenRouter.Settings(),
 		MockResponsesFile: cfg.Mock.ResponsesFile,
 	})
 	if err != nil {

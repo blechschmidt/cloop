@@ -148,6 +148,7 @@ Examples:
 				OpenAIAPIKey:     cfg.OpenAI.APIKey,
 				OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 				OllamaBaseURL:    cfg.Ollama.BaseURL,
+				OpenRouter:       cfg.OpenRouter.Settings(),
 			}
 			prov, err = provider.Build(provCfg)
 			if err != nil {
@@ -360,7 +361,7 @@ Examples:
 }
 
 func init() {
-	testCmd.Flags().StringVar(&testCmdProvider, "provider", "", "AI provider for diagnosis (anthropic, openai, ollama, claudecode)")
+	testCmd.Flags().StringVar(&testCmdProvider, "provider", "", "AI provider for diagnosis (anthropic, openai, openrouter, ollama, claudecode)")
 	testCmd.Flags().StringVar(&testCmdModel, "model", "", "Model override for the AI provider")
 	testCmd.Flags().StringVar(&testCmdTimeout, "timeout", "5m", "Timeout for test run + AI call combined (e.g. 5m, 300s)")
 	testCmd.Flags().BoolVar(&testCmdSave, "save", false, "Save test report to .cloop/tasks/<task-id>-test-report.md")

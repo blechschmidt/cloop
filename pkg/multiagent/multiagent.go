@@ -27,6 +27,10 @@ type Result struct {
 	InputTokens    int
 	OutputTokens   int
 	ThinkingTokens int
+	// CostUSD sums what the provider said the passes cost, for one that
+	// reports it (OpenRouter); CostReported is false when none said.
+	CostUSD      float64
+	CostReported bool
 	// Background is the background work the passes left behind (Task 20205):
 	// the first pass whose work did not drain, else the last that left any.
 	// The orchestrator judges the task by it exactly as it judges a single
@@ -145,6 +149,10 @@ func RunTask(ctx context.Context, prov provider.Provider, opts provider.Options,
 		res.InputTokens += r.InputTokens
 		res.OutputTokens += r.OutputTokens
 		res.ThinkingTokens += r.ThinkingTokens
+		if r.CostReported {
+			res.CostUSD += r.CostUSD
+			res.CostReported = true
+		}
 		if bg := r.Background; bg != nil && bg.Detected > 0 && !res.Background.Incomplete() {
 			res.Background = bg
 		}

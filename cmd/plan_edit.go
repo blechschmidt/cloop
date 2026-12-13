@@ -85,6 +85,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -233,7 +234,7 @@ func printEditDiff(original *pm.Plan, result *planedit.EditResult) {
 
 func init() {
 	planEditCmd.Flags().BoolVar(&planEditYes, "yes", false, "Skip confirmation prompt (task removals still require confirmation)")
-	planEditCmd.Flags().StringVar(&planEditProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	planEditCmd.Flags().StringVar(&planEditProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	planEditCmd.Flags().StringVar(&planEditModel, "model", "", "Model override for the AI provider")
 	planEditCmd.Flags().StringVar(&planEditTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 2m, 300s)")
 }

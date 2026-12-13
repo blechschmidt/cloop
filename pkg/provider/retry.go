@@ -43,10 +43,12 @@ func (c RetryConfig) withDefaults() RetryConfig {
 }
 
 // IsRetryableStatus returns true for HTTP status codes worth retrying.
-// 429 = rate limited, 500/502/503/504 = transient server errors.
+// 408 = the server timed out waiting on the request (OpenRouter's answer when
+// a model takes too long to start; Anthropic's and OpenAI's own clients retry
+// it too), 429 = rate limited, 500/502/503/504 = transient server errors.
 func IsRetryableStatus(code int) bool {
 	switch code {
-	case 429, 500, 502, 503, 504:
+	case 408, 429, 500, 502, 503, 504:
 		return true
 	}
 	return false

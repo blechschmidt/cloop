@@ -118,6 +118,7 @@ Examples:
 				OpenAIAPIKey:     cfg.OpenAI.APIKey,
 				OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 				OllamaBaseURL:    cfg.Ollama.BaseURL,
+				OpenRouter:       cfg.OpenRouter.Settings(),
 			}
 			prov, provErr := provider.Build(provCfg)
 			if provErr != nil {
@@ -184,7 +185,7 @@ Examples:
 }
 
 func init() {
-	taskRiskMatrixCmd.Flags().StringVar(&riskMatrixProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskRiskMatrixCmd.Flags().StringVar(&riskMatrixProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskRiskMatrixCmd.Flags().StringVar(&riskMatrixModel, "model", "", "Model override for the AI provider")
 	taskRiskMatrixCmd.Flags().StringVar(&riskMatrixTimeout, "timeout", "", fmt.Sprintf("Timeout for AI calls (default %s)", riskmatrix.DefaultTimeout))
 	taskRiskMatrixCmd.Flags().StringVar(&riskMatrixFormat, "format", "ascii", "Output format: ascii (default) or html")

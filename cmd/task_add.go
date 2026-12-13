@@ -122,6 +122,7 @@ the task is given a copy, named in the agent's prompt and in $CLOOP_TASK_INPUTS.
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -389,7 +390,7 @@ func init() {
 	taskAddCmd.Flags().BoolVar(&addNoAI, "no-ai", false, "Skip AI structuring; use description as task title directly")
 	taskAddCmd.Flags().BoolVar(&addAuto, "auto", false, "Skip confirmation prompt and add immediately")
 	taskAddCmd.Flags().StringArrayVar(&addInputFiles, "input-file", nil, "Attach a file to the task for its agent to work with (repeatable)")
-	taskAddCmd.Flags().StringVar(&addProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskAddCmd.Flags().StringVar(&addProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskAddCmd.Flags().StringVar(&addModel, "model", "", "Model override for the AI provider")
 	taskAddCmd.Flags().StringVar(&addTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 2m, 300s)")
 	taskAddCmd.Flags().StringArrayVar(&addReqs, "requirement", nil, requirementFlagUsage)

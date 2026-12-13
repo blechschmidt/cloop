@@ -9,6 +9,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/profile"
 	"github.com/blechschmidt/cloop/pkg/provider"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/state"
 	clooptemplate "github.com/blechschmidt/cloop/pkg/template"
 	"github.com/blechschmidt/cloop/pkg/wizard"
@@ -97,6 +98,10 @@ Examples:
 					case "openai":
 						if cfg.OpenAI.APIKey == "" {
 							cfg.OpenAI.APIKey = key
+						}
+					case "openrouter":
+						if cfg.OpenRouter.APIKey == "" {
+							cfg.OpenRouter.APIKey = key
 						}
 					}
 					_ = config.Save(workdir, cfg)
@@ -202,6 +207,16 @@ Examples:
 				cfg = config.Default()
 			}
 			cfg.Provider = initProvider
+			// OpenRouter has no default model, and `cloop config validate`
+			// and every one-off command read it from openrouter.model, so the
+			// model chosen here goes there too.
+			if initProvider == openrouter.ProviderName && model != "" && cfg.OpenRouter.Model == "" {
+				if err := openrouter.ValidateModel(model); err != nil {
+					color.Yellow("⚠ %v — set one with: cloop config set openrouter.model <slug>", err)
+				} else {
+					cfg.OpenRouter.Model = model
+				}
+			}
 			if err := config.Save(workdir, cfg); err != nil {
 				color.Yellow("⚠ Could not write config.yaml: %v", err)
 			}
@@ -277,7 +292,7 @@ func init() {
 	initCmd.Flags().StringVar(&instructions, "instructions", "", "Additional instructions/constraints for the AI")
 	initCmd.Flags().StringVar(&model, "model", "", "Model to use (provider-specific)")
 	initCmd.Flags().StringVar(&initEffort, "effort", "", "Model reasoning-effort level: low, medium, high, xhigh, max (claudecode and copilot; empty = provider default)")
-	initCmd.Flags().StringVar(&initProvider, "provider", "", "AI provider: anthropic, openai, ollama, claudecode (default), copilot")
+	initCmd.Flags().StringVar(&initProvider, "provider", "", "AI provider: anthropic, openai, openrouter, ollama, claudecode (default), copilot")
 	initCmd.Flags().StringVar(&initTemplate, "template", "", "Bootstrap from a built-in template ("+clooptemplate.NamesString()+")")
 	initCmd.Flags().StringVar(&initProfile, "profile", "", "Named configuration profile to apply (overrides the active profile)")
 	initCmd.Flags().IntVar(&initMaxMinutes, "max-minutes", 0, "Default per-task execution time budget in minutes for this project (0 = no limit)")

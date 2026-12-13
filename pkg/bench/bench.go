@@ -234,6 +234,10 @@ func benchmarkProvider(ctx context.Context, cfg RunConfig, name string, p provid
 		totalOutput += float64(result.OutputTokens)
 
 		usd, _ := cost.Estimate(strings.ToLower(model), result.InputTokens, result.OutputTokens)
+		if result.CostReported {
+			// What the provider charged (OpenRouter reports it).
+			usd = result.CostUSD
+		}
 		totalCost += usd
 
 		r.LastResponse = result.Output

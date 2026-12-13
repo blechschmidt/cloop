@@ -78,6 +78,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -106,7 +107,7 @@ Examples:
 }
 
 func init() {
-	taskQueryCmd.Flags().StringVar(&queryProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskQueryCmd.Flags().StringVar(&queryProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskQueryCmd.Flags().StringVar(&queryModel, "model", "", "Model override for the AI provider")
 	taskQueryCmd.Flags().StringVar(&queryTimeout, "timeout", "2m", "Timeout for the AI call (e.g. 1m, 90s)")
 

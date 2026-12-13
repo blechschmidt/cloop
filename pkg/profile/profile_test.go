@@ -299,3 +299,15 @@ func TestApply_EmptyFields(t *testing.T) {
 		t.Errorf("expected model to remain %s, got %s", original, cfg.Anthropic.Model)
 	}
 }
+
+func TestApplyOpenRouter(t *testing.T) {
+	cfg := config.Default()
+	profile.Apply(profile.Profile{Provider: "openrouter", Model: "openai/gpt-5", BaseURL: "https://gw.example/openrouter/v1", APIKey: "from-the-profile"}, cfg)
+	if cfg.Provider != "openrouter" || cfg.OpenRouter.Model != "openai/gpt-5" ||
+		cfg.OpenRouter.BaseURL != "https://gw.example/openrouter/v1" || cfg.OpenRouter.APIKey != "from-the-profile" {
+		t.Errorf("openrouter section after Apply: %+v", cfg.OpenRouter)
+	}
+	if cfg.OpenAI.Model == "openai/gpt-5" {
+		t.Error("the profile's model reached another provider's section")
+	}
+}

@@ -95,6 +95,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -263,7 +264,7 @@ func printSummaryTerminal(s *summarize.Summary) {
 }
 
 func init() {
-	taskSummarizeCmd.Flags().StringVar(&summarizeProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	taskSummarizeCmd.Flags().StringVar(&summarizeProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	taskSummarizeCmd.Flags().StringVar(&summarizeModel, "model", "", "Model override")
 	taskSummarizeCmd.Flags().StringVar(&summarizeFormat, "format", "markdown", "Output format: markdown (default), html, json")
 	taskSummarizeCmd.Flags().StringVar(&summarizeSince, "since", "", "Only summarize tasks completed after this snapshot version (e.g. --since 3)")

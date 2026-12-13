@@ -47,7 +47,8 @@ prompt-effectiveness changes against historical task outputs.
 Examples:
   cloop task replay 42 --provider anthropic --model claude-opus-4-5
   cloop task replay 7 --provider openai --model gpt-5 --judge anthropic:claude-opus-4-5
-  cloop task replay 11 --provider ollama --model llama3.2 --timeout 10m`,
+  cloop task replay 11 --provider ollama --model llama3.2 --timeout 10m
+  cloop task replay 12 --provider openrouter --model openai/gpt-5`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		workdir, _ := os.Getwd()
@@ -57,7 +58,7 @@ Examples:
 		}
 
 		if replayProvider == "" {
-			return fmt.Errorf("--provider is required (anthropic, openai, ollama, claudecode, mock)")
+			return fmt.Errorf("--provider is required (anthropic, openai, openrouter, ollama, claudecode, copilot, mock)")
 		}
 
 		cfg, err := config.Load(workdir)
@@ -338,27 +339,18 @@ func buildProviderForReplay(cfg *config.Config, name string) (provider.Provider,
 		OpenAIAPIKey:     cfg.OpenAI.APIKey,
 		OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 		OllamaBaseURL:    cfg.Ollama.BaseURL,
+		OpenRouter:       cfg.OpenRouter.Settings(),
 	}
 	return provider.Build(provCfg)
 }
 
 // defaultModelFor returns the per-provider default model from config.
 func defaultModelFor(cfg *config.Config, providerName string) string {
-	switch providerName {
-	case "anthropic":
-		return cfg.Anthropic.Model
-	case "openai":
-		return cfg.OpenAI.Model
-	case "ollama":
-		return cfg.Ollama.Model
-	case "claudecode":
-		return cfg.ClaudeCode.Model
-	}
-	return ""
+	return cfg.ModelFor(providerName)
 }
 
 func init() {
-	taskReplayCmd.Flags().StringVar(&replayProvider, "provider", "", "Target provider (anthropic, openai, ollama, claudecode, mock) — required")
+	taskReplayCmd.Flags().StringVar(&replayProvider, "provider", "", "Target provider (anthropic, openai, openrouter, ollama, claudecode, copilot, mock) — required")
 	taskReplayCmd.Flags().StringVar(&replayModel, "model", "", "Target model (defaults to per-provider config default)")
 	taskReplayCmd.Flags().StringVar(&replayJudge, "judge", "", "Optional judge as 'provider:model' for AI-graded equivalence (1-10)")
 	taskReplayCmd.Flags().StringVar(&replayTimeout, "timeout", "5m", "Per-call timeout (e.g. 2m, 10m)")

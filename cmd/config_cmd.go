@@ -30,6 +30,11 @@ Examples:
   cloop config set anthropic.model claude-opus-4-6
   cloop config set openai.api_key sk-...
   cloop config set openai.base_url http://localhost:8080/v1
+  cloop config set provider openrouter
+  cloop config set openrouter.api_key sk-or-v1-...
+  cloop config set openrouter.model anthropic/claude-opus-5.5
+  cloop config set openrouter.models openai/gpt-5,google/gemini-2.5-pro
+  cloop config set openrouter.provider_prefs.data_collection deny
   cloop config set ollama.base_url http://localhost:11434
   cloop config set ollama.model llama3.2
   cloop config set notify.slack_webhook https://hooks.slack.com/services/...
@@ -56,6 +61,9 @@ var configShowCmd = &cobra.Command{
 		}
 		if displayCfg.OpenAI.APIKey != "" {
 			displayCfg.OpenAI.APIKey = maskSecret(displayCfg.OpenAI.APIKey)
+		}
+		if displayCfg.OpenRouter.APIKey != "" {
+			displayCfg.OpenRouter.APIKey = maskSecret(displayCfg.OpenRouter.APIKey)
 		}
 		if displayCfg.GitHub.Token != "" {
 			displayCfg.GitHub.Token = maskSecret(displayCfg.GitHub.Token)
@@ -136,9 +144,9 @@ func reportOIDCKeyRBAC(w io.Writer, key string, oc config.OIDCConfig) {
 func applyConfigKey(cfg *config.Config, key, value string) error {
 	switch key {
 	case "provider":
-		validProviders := map[string]bool{"anthropic": true, "openai": true, "ollama": true, "claudecode": true, "copilot": true, "mock": true}
+		validProviders := map[string]bool{"anthropic": true, "openai": true, "openrouter": true, "ollama": true, "claudecode": true, "copilot": true, "mock": true}
 		if !validProviders[value] {
-			return fmt.Errorf("unknown provider %q — valid: anthropic, openai, ollama, claudecode, copilot, mock", value)
+			return fmt.Errorf("unknown provider %q — valid: anthropic, openai, openrouter, ollama, claudecode, copilot, mock", value)
 		}
 		cfg.Provider = value
 
@@ -155,6 +163,35 @@ func applyConfigKey(cfg *config.Config, key, value string) error {
 		cfg.OpenAI.Model = value
 	case "openai.base_url":
 		cfg.OpenAI.BaseURL = value
+
+	case "openrouter.api_key",
+		"openrouter.model",
+		"openrouter.base_url",
+		"openrouter.models",
+		"openrouter.referer",
+		"openrouter.title",
+		"openrouter.provider_prefs.order",
+		"openrouter.provider_prefs.only",
+		"openrouter.provider_prefs.ignore",
+		"openrouter.provider_prefs.allow_fallbacks",
+		"openrouter.provider_prefs.require_parameters",
+		"openrouter.provider_prefs.data_collection",
+		"openrouter.provider_prefs.zdr",
+		"openrouter.provider_prefs.sort",
+		"openrouter.provider_prefs.max_price.prompt",
+		"openrouter.provider_prefs.max_price.completion":
+		// The whole section is checked before anything is assigned, so a model
+		// that is not a slug, or a base URL that would send the key over plain
+		// http beyond this machine, is refused as it is typed rather than when
+		// the provider refuses to start.
+		next := cfg.OpenRouter
+		if err := applyOpenRouterKey(&next, key, value); err != nil {
+			return err
+		}
+		if err := config.ValidateOpenRouter(next); err != nil {
+			return err
+		}
+		cfg.OpenRouter = next
 
 	case "ollama.base_url":
 		cfg.Ollama.BaseURL = value
@@ -724,7 +761,109 @@ func applyConfigKey(cfg *config.Config, key, value string) error {
 		cfg.Executors.Container = next
 
 	default:
-		return fmt.Errorf("unknown config key %q\n\nValid keys:\n  provider\n  anthropic.api_key, anthropic.model, anthropic.base_url\n  openai.api_key, openai.model, openai.base_url\n  ollama.base_url, ollama.model\n  claudecode.model, claudecode.effort\n  copilot.model, copilot.effort\n  mock.responses_file, mock.default\n  webhook.url, webhook.events\n  notify.slack_webhook, notify.discord_webhook\n  github.token, github.repo, github.labels\n  sync.remote, sync.branch\n  tracing.enabled, tracing.endpoint, tracing.service_name\n  max_parallel\n  orchestrator.min_free_disk_mb\n  requirements.gate, requirements.assess\n  audit.checkpoints.interval, audit.checkpoints.file, audit.checkpoints.stderr\n  rate_limit.requests_per_second, rate_limit.burst\n  budget.monthly_usd, budget.daily_usd_limit, budget.daily_token_limit\n  budget.alert_threshold_pct, budget.global_usd_pct, budget.global_token_pct\n  ui.max_websocket_conns, ui.max_websocket_conns_per_ip\n  ui.oidc.enabled, ui.oidc.issuer, ui.oidc.client_id, ui.oidc.client_secret\n  ui.oidc.redirect_url, ui.oidc.admin_emails, ui.oidc.session_ttl_hours, ui.oidc.cookie_secure\n  executors.allow_host_process, executors.min_agent_build, executors.isolation_evidence\n  executors.failover.max_attempts\n  executors.remote.max_pinned_writeback_bytes, executors.remote.max_pinned_writeback_total_bytes\n  executors.container.enabled, executors.container.id, executors.container.runtime\n  executors.container.oci_runtime, executors.container.image, executors.container.cpus\n  executors.container.memory\n  executors.container.pids_limit, executors.container.network, executors.container.allow_hosts\n  executors.container.extra_args, executors.container.selinux_label", key)
+		return fmt.Errorf("unknown config key %q\n\nValid keys:\n  provider\n  anthropic.api_key, anthropic.model, anthropic.base_url\n  openai.api_key, openai.model, openai.base_url\n  openrouter.api_key, openrouter.model, openrouter.base_url, openrouter.models\n  openrouter.referer, openrouter.title\n  openrouter.provider_prefs.order, openrouter.provider_prefs.only, openrouter.provider_prefs.ignore\n  openrouter.provider_prefs.allow_fallbacks, openrouter.provider_prefs.require_parameters\n  openrouter.provider_prefs.data_collection, openrouter.provider_prefs.zdr, openrouter.provider_prefs.sort\n  openrouter.provider_prefs.max_price.prompt, openrouter.provider_prefs.max_price.completion\n  ollama.base_url, ollama.model\n  claudecode.model, claudecode.effort\n  copilot.model, copilot.effort\n  mock.responses_file, mock.default\n  webhook.url, webhook.events\n  notify.slack_webhook, notify.discord_webhook\n  github.token, github.repo, github.labels\n  sync.remote, sync.branch\n  tracing.enabled, tracing.endpoint, tracing.service_name\n  max_parallel\n  orchestrator.min_free_disk_mb\n  requirements.gate, requirements.assess\n  audit.checkpoints.interval, audit.checkpoints.file, audit.checkpoints.stderr\n  rate_limit.requests_per_second, rate_limit.burst\n  budget.monthly_usd, budget.daily_usd_limit, budget.daily_token_limit\n  budget.alert_threshold_pct, budget.global_usd_pct, budget.global_token_pct\n  ui.max_websocket_conns, ui.max_websocket_conns_per_ip\n  ui.oidc.enabled, ui.oidc.issuer, ui.oidc.client_id, ui.oidc.client_secret\n  ui.oidc.redirect_url, ui.oidc.admin_emails, ui.oidc.session_ttl_hours, ui.oidc.cookie_secure\n  executors.allow_host_process, executors.min_agent_build, executors.isolation_evidence\n  executors.failover.max_attempts\n  executors.remote.max_pinned_writeback_bytes, executors.remote.max_pinned_writeback_total_bytes\n  executors.container.enabled, executors.container.id, executors.container.runtime\n  executors.container.oci_runtime, executors.container.image, executors.container.cpus\n  executors.container.memory\n  executors.container.pids_limit, executors.container.network, executors.container.allow_hosts\n  executors.container.extra_args, executors.container.selinux_label", key)
+	}
+	return nil
+}
+
+// applyOpenRouterKey assigns one openrouter.* key into o. Parsing only: the
+// caller validates the resulting section as a whole.
+//
+// The list keys take a comma-separated value, as github.labels does, and the
+// true/false and price keys an empty value that clears them, so a preference
+// can be removed again without editing the file.
+func applyOpenRouterKey(o *config.OpenRouterConfig, key, value string) error {
+	list := func(v string) []string {
+		var out []string
+		for _, part := range strings.Split(v, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+		return out
+	}
+	optionalBool := func() (*bool, error) {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "":
+			return nil, nil
+		case "true", "1", "yes", "on":
+			b := true
+			return &b, nil
+		case "false", "0", "no", "off":
+			b := false
+			return &b, nil
+		}
+		return nil, fmt.Errorf("%s must be true or false, or empty to clear it (got %q)", key, value)
+	}
+	price := func() (*float64, error) {
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return nil, nil
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%s: expected US dollars per million tokens, got %q", key, value)
+		}
+		return &f, nil
+	}
+	prefs := &o.ProviderPrefs
+	switch key {
+	case "openrouter.api_key":
+		o.APIKey = strings.TrimSpace(value)
+	case "openrouter.model":
+		o.Model = strings.TrimSpace(value)
+	case "openrouter.base_url":
+		o.BaseURL = strings.TrimSpace(value)
+	case "openrouter.models":
+		o.Models = list(value)
+	case "openrouter.referer":
+		o.Referer = strings.TrimSpace(value)
+	case "openrouter.title":
+		o.Title = strings.TrimSpace(value)
+	case "openrouter.provider_prefs.order":
+		prefs.Order = list(value)
+	case "openrouter.provider_prefs.only":
+		prefs.Only = list(value)
+	case "openrouter.provider_prefs.ignore":
+		prefs.Ignore = list(value)
+	case "openrouter.provider_prefs.data_collection":
+		prefs.DataCollection = strings.ToLower(strings.TrimSpace(value))
+	case "openrouter.provider_prefs.sort":
+		prefs.Sort = strings.ToLower(strings.TrimSpace(value))
+	case "openrouter.provider_prefs.allow_fallbacks", "openrouter.provider_prefs.require_parameters",
+		"openrouter.provider_prefs.zdr":
+		b, err := optionalBool()
+		if err != nil {
+			return err
+		}
+		switch key {
+		case "openrouter.provider_prefs.allow_fallbacks":
+			prefs.AllowFallbacks = b
+		case "openrouter.provider_prefs.require_parameters":
+			prefs.RequireParameters = b
+		default:
+			prefs.ZDR = b
+		}
+	case "openrouter.provider_prefs.max_price.prompt", "openrouter.provider_prefs.max_price.completion":
+		f, err := price()
+		if err != nil {
+			return err
+		}
+		mp := provider.OpenRouterMaxPrice{}
+		if prefs.MaxPrice != nil {
+			mp = *prefs.MaxPrice
+		}
+		if key == "openrouter.provider_prefs.max_price.prompt" {
+			mp.Prompt = f
+		} else {
+			mp.Completion = f
+		}
+		prefs.MaxPrice = &mp
+		if mp.Prompt == nil && mp.Completion == nil {
+			prefs.MaxPrice = nil
+		}
+	default:
+		return fmt.Errorf("unknown config key %q", key)
 	}
 	return nil
 }

@@ -265,3 +265,49 @@ func TestNew_DefaultBaseURL(t *testing.T) {
 		t.Errorf("expected default base URL %q, got %q", defaultBaseURL, p.BaseURL)
 	}
 }
+
+// TestComplete_Streaming covers the stream path on the SSE reader it shares
+// with OpenRouter: tokens in order, usage from the final chunk, [DONE].
+func TestComplete_Streaming(t *testing.T) {
+	_, p := makeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept") != "text/event-stream" {
+			t.Errorf("Accept %q", r.Header.Get("Accept"))
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, e := range []string{
+			`data: {"choices":[{"delta":{"content":"Hel"}}]}`,
+			`data: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}`,
+			`data: {"choices":[],"usage":{"prompt_tokens":4,"completion_tokens":2,"completion_tokens_details":{"reasoning_tokens":1}}}`,
+			`data: [DONE]`,
+		} {
+			_, _ = w.Write([]byte(e + "\n\n"))
+			w.(http.Flusher).Flush()
+		}
+	})
+	var tokens []string
+	res, err := p.Complete(context.Background(), "hi", provider.Options{OnToken: func(s string) { tokens = append(tokens, s) }})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if res.Output != "Hello" || strings.Join(tokens, "|") != "Hel|lo" {
+		t.Errorf("output %q, tokens %q", res.Output, tokens)
+	}
+	if res.InputTokens != 4 || res.OutputTokens != 2 || res.ThinkingTokens != 1 {
+		t.Errorf("tokens %d/%d/%d", res.InputTokens, res.OutputTokens, res.ThinkingTokens)
+	}
+	if res.CostReported {
+		t.Error("OpenAI reports no cost")
+	}
+}
+
+func TestComplete_StreamingError(t *testing.T) {
+	_, p := makeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(`data: {"choices":[{"delta":{"content":"par"}}]}` + "\n\n" +
+			`data: {"error":{"message":"server overloaded","type":"server_error"}}` + "\n\n"))
+	})
+	_, err := p.Complete(context.Background(), "hi", provider.Options{OnToken: func(string) {}})
+	if err == nil || !strings.Contains(err.Error(), "openai stream error (server_error): server overloaded") {
+		t.Fatalf("err %v", err)
+	}
+}

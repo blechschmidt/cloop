@@ -97,6 +97,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -254,7 +255,7 @@ func wrapImpactText(s string, width int) string {
 }
 
 func init() {
-	taskImpactCmd.Flags().StringVar(&impactProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskImpactCmd.Flags().StringVar(&impactProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskImpactCmd.Flags().StringVar(&impactModel, "model", "", "Model override for the AI provider")
 	taskImpactCmd.Flags().StringVar(&impactTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 2m, 300s)")
 	taskImpactCmd.Flags().BoolVar(&impactApply, "apply", false, "Write impact scores back as annotations on each task")

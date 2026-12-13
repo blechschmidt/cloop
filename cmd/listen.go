@@ -187,6 +187,7 @@ func runListen(cmd *cobra.Command, args []string) error {
 		OpenAIAPIKey:     cfg.OpenAI.APIKey,
 		OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 		OllamaBaseURL:    cfg.Ollama.BaseURL,
+		OpenRouter:       cfg.OpenRouter.Settings(),
 	}
 	prov, err := provider.Build(provCfg)
 	if err != nil {
@@ -256,7 +257,7 @@ func init() {
 	listenCmd.Flags().StringVar(&listenSTTProvider, "stt-provider", "", "STT backend: whisper (default) or groq")
 	listenCmd.Flags().StringVar(&listenWhisperModel, "whisper-model", "", "Whisper model size: base (default), small, medium, large")
 	listenCmd.Flags().StringVar(&listenGroqAPIKey, "groq-api-key", "", "Groq API key for STT (or set GROQ_API_KEY env var)")
-	listenCmd.Flags().StringVar(&listenProvider, "provider", "", "AI provider for intent parsing (anthropic, openai, ollama, claudecode)")
+	listenCmd.Flags().StringVar(&listenProvider, "provider", "", "AI provider for intent parsing (anthropic, openai, openrouter, ollama, claudecode)")
 	listenCmd.Flags().StringVar(&listenModel, "model", "", "Model override for intent parsing")
 	listenCmd.Flags().StringVar(&listenTimeout, "timeout", "30s", "Timeout for AI intent parsing")
 	listenCmd.Flags().BoolVar(&listenDryRun, "dry-run", false, "Print the resolved command without executing it")
@@ -266,7 +267,7 @@ func init() {
 	voiceCmd.Flags().StringVar(&listenSTTProvider, "stt-provider", "", "STT backend: whisper (default) or groq")
 	voiceCmd.Flags().StringVar(&listenWhisperModel, "whisper-model", "", "Whisper model size: base (default), small, medium, large")
 	voiceCmd.Flags().StringVar(&listenGroqAPIKey, "groq-api-key", "", "Groq API key for STT (or set GROQ_API_KEY env var)")
-	voiceCmd.Flags().StringVar(&listenProvider, "provider", "", "AI provider for intent parsing (anthropic, openai, ollama, claudecode)")
+	voiceCmd.Flags().StringVar(&listenProvider, "provider", "", "AI provider for intent parsing (anthropic, openai, openrouter, ollama, claudecode)")
 	voiceCmd.Flags().StringVar(&listenModel, "model", "", "Model override for intent parsing")
 	voiceCmd.Flags().StringVar(&listenTimeout, "timeout", "30s", "Timeout for AI intent parsing")
 	voiceCmd.Flags().BoolVar(&listenDryRun, "dry-run", false, "Print the resolved command without executing it")

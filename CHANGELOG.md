@@ -607,6 +607,37 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **OpenRouter is a provider: `provider: openrouter` runs tasks on any model
+  OpenRouter serves, with one key.** Set `openrouter.api_key`, or
+  `OPENROUTER_API_KEY` or `CLOOP_OPENROUTER_API_KEY` in the environment (the
+  second wins when both are set, and neither is ever written into
+  config.yaml), and `openrouter.model` to a model slug such as
+  `anthropic/claude-opus-5.5`. OpenRouter has no default model, so `cloop
+  config validate` reports a missing one as an error. The `openrouter:`
+  section also takes `models`, fallback slugs OpenRouter tries in order when
+  the model fails; `provider_prefs`, OpenRouter's routing preferences (`order`,
+  `only`, `ignore`, `allow_fallbacks`, `require_parameters`, `data_collection:
+  deny`, `zdr`, `sort` and `max_price`); `base_url`; and `referer` and
+  `title`, sent as the `HTTP-Referer` and `X-Title` attribution headers.
+  `cloop config set`, `cloop config validate` and the provider itself check
+  every value: `base_url` must be https, or http to a loopback address,
+  because the key goes in every request, and slugs, routing values and prices
+  must be ones OpenRouter accepts. Streaming skips OpenRouter's `: OPENROUTER
+  PROCESSING` comments and fails on an error sent part-way through, and an
+  attempt is retried only while no token has reached the caller. HTTP 401, 402
+  (out of credits) and 403 (moderation, or a guardrail on the key) fail at once
+  with the reason and what to do; 408, 429, 502 and 503 are retried and count
+  against the circuit breaker. The cost OpenRouter reports for each call is
+  what the cost ledger, the metrics and the daily budget book (for a key the
+  account brought itself, OpenRouter's fee plus the provider's charge). Pricing
+  the tokens from cloop's own table would have booked most of OpenRouter's
+  models as free. `cloop doctor` checks the key with `GET /api/v1/key`, which
+  costs nothing, and reports the credit left. The setup wizard, `cloop
+  providers`, `cloop router`, `cloop tune`, `cloop compare`, `cloop bench`,
+  `cloop task replay`, profiles, the review gate and consensus voting all know
+  the provider. No error carries the key, and `sk-or-v1-…` keys are in the
+  credential registry every scanner uses (Task 20549).
+
 - **CI/CD pipelines can be tied to sandboxes: their agent runs only there,
   and those executors run only what the pipelines start.** A rule on Settings
   → CI/CD pipelines can name executors, its sandboxes, and a project. The
@@ -3029,6 +3060,12 @@ schema and the hub's HTTP API may change in any release.
   and then refused with the same sentence (Task 20452).
 
 ### Changed
+
+- **A model provider's HTTP 408 is retried.** The shared retry loop treated a
+  request timeout as final, like other 4xx answers. OpenRouter answers 408 when
+  a model takes too long to start, and Anthropic's and OpenAI's own clients
+  retry it, so cloop now retries it as it does a 429, and counts it against
+  the provider's circuit breaker (Task 20549).
 
 - **Recurring tasks become schedules.** `cloop task recurring` put a cron
   expression on a task, and a running orchestrator reset that one task to

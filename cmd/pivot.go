@@ -96,6 +96,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -190,7 +191,7 @@ Examples:
 }
 
 func init() {
-	pivotCmd.Flags().StringVar(&pivotProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	pivotCmd.Flags().StringVar(&pivotProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	pivotCmd.Flags().StringVar(&pivotModel, "model", "", "Model override for the AI provider")
 	pivotCmd.Flags().StringVar(&pivotTimeout, "timeout", "5m", "Timeout for the AI call (e.g. 3m, 90s)")
 	pivotCmd.Flags().BoolVarP(&pivotYes, "yes", "y", false, "Skip confirmation prompt")

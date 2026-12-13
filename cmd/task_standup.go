@@ -97,6 +97,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -255,7 +256,7 @@ Examples:
 }
 
 func init() {
-	taskStandupCmd.Flags().StringVar(&standupTaskProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	taskStandupCmd.Flags().StringVar(&standupTaskProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	taskStandupCmd.Flags().StringVar(&standupTaskModel, "model", "", "Model override for the AI provider")
 	taskStandupCmd.Flags().StringVar(&standupTaskTimeout, "timeout", "3m", "Timeout per AI call (e.g. 2m, 90s)")
 	taskStandupCmd.Flags().BoolVar(&standupTaskSlack, "slack", false, "Post standup card(s) to configured Slack webhook")

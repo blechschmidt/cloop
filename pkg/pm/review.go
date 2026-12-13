@@ -50,10 +50,10 @@ const (
 	MaxReviewInstructionsBytes = 4000
 )
 
-// reviewProviders are the providers a reviewer may use: the ones the
-// dashboard's provider picker offers for the work itself.
+// reviewProviders are the providers a reviewer may use: the ones the work
+// itself can run on, mock aside.
 var reviewProviders = map[string]bool{
-	"claudecode": true, "copilot": true, "anthropic": true, "openai": true, "ollama": true,
+	"claudecode": true, "copilot": true, "anthropic": true, "openai": true, "openrouter": true, "ollama": true,
 }
 
 // reviewModelRe bounds a reviewer model name. The value becomes an argument to
@@ -142,7 +142,7 @@ func (g *ReviewGate) Validate() error {
 		return nil
 	}
 	if g.Provider != "" && !reviewProviders[g.Provider] {
-		return fmt.Errorf("reviewer provider %q is not supported (use claudecode, anthropic, openai, ollama, or leave it empty for the project's provider)", g.Provider)
+		return fmt.Errorf("reviewer provider %q is not supported (use claudecode, copilot, anthropic, openai, openrouter, ollama, or leave it empty for the project's provider)", g.Provider)
 	}
 	if g.Model != "" && !reviewModelRe.MatchString(g.Model) {
 		return fmt.Errorf("reviewer model %q is not a model name (letters, digits and . _ : / @ [ ] -, up to 128 characters, not starting with a symbol)", g.Model)

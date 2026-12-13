@@ -104,6 +104,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -365,6 +366,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -496,11 +498,11 @@ func renderSimulationReport(report *simulate.SimulationReport) {
 }
 
 func init() {
-	simulateCmd.Flags().StringVar(&simulateProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	simulateCmd.Flags().StringVar(&simulateProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	simulateCmd.Flags().StringVar(&simulateModel, "model", "", "Model override")
 	simulateCmd.Flags().BoolVar(&simulateApply, "apply", false, "Apply recommended task changes to the project")
 	simulateCmd.Flags().BoolVar(&simulateQuick, "quick", false, "Print project snapshot only, no AI call")
-	simulatePlanCmd.Flags().StringVar(&simulateProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	simulatePlanCmd.Flags().StringVar(&simulateProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	simulatePlanCmd.Flags().StringVar(&simulateModel, "model", "", "Model override")
 	simulateCmd.AddCommand(simulatePlanCmd)
 	rootCmd.AddCommand(simulateCmd)

@@ -88,6 +88,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -206,7 +207,7 @@ Examples:
 func init() {
 	taskAINamingCmd.Flags().BoolVar(&aiNamingDryRun, "dry-run", false, "Print diff table without saving (default when --apply is not set)")
 	taskAINamingCmd.Flags().BoolVar(&aiNamingApply, "apply", false, "Write updated titles back to state")
-	taskAINamingCmd.Flags().StringVar(&aiNamingProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskAINamingCmd.Flags().StringVar(&aiNamingProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskAINamingCmd.Flags().StringVar(&aiNamingModel, "model", "", "Model override for the AI provider")
 	taskAINamingCmd.Flags().StringVar(&aiNamingTimeout, "timeout", "5m", "Timeout for the AI call (e.g. 2m, 300s)")
 

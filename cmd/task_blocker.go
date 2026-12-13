@@ -112,6 +112,7 @@ Examples:
 			OpenAIAPIKey:      cfg.OpenAI.APIKey,
 			OpenAIBaseURL:     cfg.OpenAI.BaseURL,
 			OllamaBaseURL:     cfg.Ollama.BaseURL,
+			OpenRouter:        cfg.OpenRouter.Settings(),
 			MockResponsesFile: cfg.Mock.ResponsesFile,
 		}
 		prov, err := provider.Build(provCfg)
@@ -378,7 +379,7 @@ func printBlockerReport(report *blocker.BlockerReport) {
 }
 
 func init() {
-	taskBlockerCmd.Flags().StringVar(&blockerProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	taskBlockerCmd.Flags().StringVar(&blockerProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	taskBlockerCmd.Flags().StringVar(&blockerModel, "model", "", "Model override for the AI provider")
 	taskBlockerCmd.Flags().StringVar(&blockerTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 90s, 3m)")
 	taskBlockerCmd.Flags().BoolVar(&blockerApply, "apply", false, "Auto-annotate the task with the AI recommendation")

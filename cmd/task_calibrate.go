@@ -90,6 +90,7 @@ Examples:
 				OpenAIAPIKey:     cfg.OpenAI.APIKey,
 				OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 				OllamaBaseURL:    cfg.Ollama.BaseURL,
+				OpenRouter:       cfg.OpenRouter.Settings(),
 			}
 			prov, err = provider.Build(provCfg)
 			if err != nil {
@@ -259,7 +260,7 @@ Examples:
 func init() {
 	taskCalibrateCmd.Flags().BoolVar(&calibrateApply, "apply", false, "Persist calibrated estimates to state and factor to config")
 	taskCalibrateCmd.Flags().BoolVar(&calibrateNoAI, "no-ai", false, "Skip AI suggestions — output statistics only")
-	taskCalibrateCmd.Flags().StringVar(&calibrateProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	taskCalibrateCmd.Flags().StringVar(&calibrateProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	taskCalibrateCmd.Flags().StringVar(&calibrateModel, "model", "", "Model override for the AI provider")
 	taskCalibrateCmd.Flags().StringVar(&calibrateTimeout, "timeout", "5m", "Timeout for the AI call (e.g. 2m, 300s)")
 }

@@ -2472,6 +2472,11 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 		// result for signal detection and artifact storage.
 		var taskOutput string
 		var taskInputTokens, taskOutputTokens, taskThinkingTokens int
+		// taskCost is what the provider said the task's calls cost, for one
+		// that reports it (OpenRouter); without a report the ledger prices
+		// the tokens instead. See callCost.
+		var taskCost float64
+		var taskCostReported bool
 		var taskProviderName, taskModelName string
 		var consensusReport *consensus.Report // non-nil when consensus was used
 		// taskBackground carries work the agent left running (Task 20205). It
@@ -2539,6 +2544,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 			taskBackground = maRes.Background
 			taskSessionID = maRes.SessionID
 			taskInputTokens, taskOutputTokens, taskThinkingTokens = maRes.InputTokens, maRes.OutputTokens, maRes.ThinkingTokens
+			taskCost, taskCostReported = maRes.CostUSD, maRes.CostReported
 			// Before the first line about the result (Task 20365).
 			o.noteEarlyVerdict(task.ID, task.StartedAt, maRes.ReviewerOutput, taskBackground, true)
 
@@ -2721,6 +2727,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 				taskInputTokens = result.InputTokens
 				taskOutputTokens = result.OutputTokens
 				taskThinkingTokens = result.ThinkingTokens
+				taskCost, taskCostReported = result.CostUSD, result.CostReported
 				taskProviderName = result.Provider
 				taskModelName = result.Model
 				// Before the first line about the result (Task 20365).
@@ -2781,7 +2788,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 		if o.metrics != nil {
 			o.metrics.RecordStep()
 			o.metrics.RecordTokens(taskProviderName, taskModelName, taskInputTokens, taskOutputTokens)
-			if usd, ok := cost.Estimate(strings.ToLower(taskModelName), taskInputTokens, taskOutputTokens); ok {
+			if usd, ok := callCost(taskModelName, taskInputTokens, taskOutputTokens, taskCost, taskCostReported); ok {
 				o.metrics.RecordCost(taskProviderName, taskModelName, usd)
 			}
 		}
@@ -3168,6 +3175,10 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 			taskInputTokens += gateOut.workIn
 			taskOutputTokens += gateOut.workOut
 			taskThinkingTokens += gateOut.workThinking
+			if gateOut.workCostReported {
+				taskCost += gateOut.workCost
+				taskCostReported = true
+			}
 			if len(gateOut.steps) > 0 {
 				// The fix turns' session is not kept: the gate was the last
 				// thing in this attempt that resumes one.
@@ -3660,7 +3671,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 
 		// Record task cost to ledger.
 		{
-			usd, _ := cost.Estimate(strings.ToLower(taskModelName), taskInputTokens, taskOutputTokens)
+			usd, _ := callCost(taskModelName, taskInputTokens, taskOutputTokens, taskCost, taskCostReported)
 			entry := cost.LedgerEntry{
 				TaskID:         task.ID,
 				TaskTitle:      task.Title,
@@ -4930,6 +4941,10 @@ func (o *Orchestrator) runPMParallel(ctx context.Context) error {
 							result.InputTokens += gateOut.workIn
 							result.OutputTokens += gateOut.workOut
 							result.ThinkingTokens += gateOut.workThinking
+							if gateOut.workCostReported {
+								result.CostUSD += gateOut.workCost
+								result.CostReported = true
+							}
 						}
 						if gateOut.requirements != nil || gateOut.reqInterrupted {
 							reqCheck, reqInterrupted = gateOut.requirements, gateOut.reqInterrupted
@@ -5214,7 +5229,7 @@ func (o *Orchestrator) runPMParallel(ctx context.Context) error {
 			if o.metrics != nil {
 				o.metrics.RecordStep()
 				o.metrics.RecordTokens(result.Provider, result.Model, result.InputTokens, result.OutputTokens)
-				if usd, ok := cost.Estimate(strings.ToLower(result.Model), result.InputTokens, result.OutputTokens); ok {
+				if usd, ok := callCost(result.Model, result.InputTokens, result.OutputTokens, result.CostUSD, result.CostReported); ok {
 					o.metrics.RecordCost(result.Provider, result.Model, usd)
 				}
 			}
@@ -5846,9 +5861,15 @@ func (o *Orchestrator) buildConsensusProviders(primary provider.Provider) []prov
 			OpenAIAPIKey: cfg.OpenAIAPIKey, OpenAIBaseURL: cfg.OpenAIBaseURL, OllamaBaseURL: cfg.OllamaBaseURL},
 		{Name: "claudecode", AnthropicAPIKey: cfg.AnthropicAPIKey, AnthropicBaseURL: cfg.AnthropicBaseURL,
 			OpenAIAPIKey: cfg.OpenAIAPIKey, OpenAIBaseURL: cfg.OpenAIBaseURL, OllamaBaseURL: cfg.OllamaBaseURL},
+		// Built only with a key and a model: without a key the factory
+		// refuses, and without a model every vote would fail.
+		{Name: "openrouter", OpenRouter: cfg.OpenRouter},
 	}
 	for _, c := range candidates {
 		if seen[c.Name] {
+			continue
+		}
+		if c.Name == "openrouter" && c.OpenRouter.Model == "" {
 			continue
 		}
 		p, err := provider.Build(c)

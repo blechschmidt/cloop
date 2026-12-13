@@ -113,6 +113,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -176,7 +177,7 @@ Examples:
 }
 
 func init() {
-	taskAICriteriaCmd.Flags().StringVar(&acProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	taskAICriteriaCmd.Flags().StringVar(&acProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	taskAICriteriaCmd.Flags().StringVar(&acModel, "model", "", "Model override for the AI provider")
 	taskAICriteriaCmd.Flags().StringVar(&acTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 2m, 90s)")
 	taskAICriteriaCmd.Flags().StringVar(&acFormat, "format", "gherkin", "Output format: gherkin or checklist")

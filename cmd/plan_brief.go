@@ -99,6 +99,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -215,7 +216,7 @@ func parseBriefFormat(s string) brief.Format {
 
 func init() {
 	planBriefCmd.Flags().StringVar(&briefFormat, "format", "markdown", "Output format: markdown, html, or slack")
-	planBriefCmd.Flags().StringVar(&briefProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	planBriefCmd.Flags().StringVar(&briefProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	planBriefCmd.Flags().StringVar(&briefModel, "model", "", "Model override for the AI provider")
 	planBriefCmd.Flags().StringVar(&briefTimeout, "timeout", "3m", "Timeout for AI call (e.g. 2m, 90s)")
 	planBriefCmd.Flags().BoolVar(&briefNoRetro, "no-retro", false, "Skip retrospective highlights")

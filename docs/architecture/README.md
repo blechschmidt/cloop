@@ -1050,7 +1050,8 @@ each one is for.
 | Package | Role |
 | --- | --- |
 | `pkg/orchestrator` | the task loop: pick a task, run the harness, read the outcome, save it, and evolve the plan |
-| `pkg/provider` | the provider interface, retries and circuit breaker; `anthropic`, `openai`, `ollama`, `claudecode`, `copilot`, `mock`, `cached`, `fallback` and `agentproc` beneath it |
+| `pkg/provider` | the provider interface, retries and circuit breaker; `anthropic`, `openai`, `openrouter`, `ollama`, `claudecode`, `copilot`, `mock`, `cached`, `fallback` and `agentproc` beneath it |
+| `pkg/provider/openrouter` | OpenRouter's API, which serves many vendors' models with one key: model slugs and the fallback models tried after them, provider-routing preferences, and the cost each call reports, which the cost ledger and budgets book |
 | `pkg/router` | which provider a task role uses |
 | `pkg/watchdog` | cancelling an in-flight task on demand |
 | `pkg/procgroup` | process groups a harness leaves behind |

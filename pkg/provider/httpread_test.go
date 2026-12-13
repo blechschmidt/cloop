@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // errReader returns the configured err on Read; used to confirm we propagate
@@ -213,5 +214,86 @@ func TestNewStreamScanner_HandlesShortLines(t *testing.T) {
 		if line != want[i] {
 			t.Fatalf("line %d: got %q, want %q", i, line, want[i])
 		}
+	}
+}
+
+func TestReadSSEData(t *testing.T) {
+	t.Parallel()
+	body := ": OPENROUTER PROCESSING\r\n\r\n" +
+		"event: message\nid: 7\nretry: 1000\n" +
+		"data: {\"a\":1}\n\n" +
+		": OPENROUTER PROCESSING\n\n" +
+		"data:{\"b\":2}\n\n" +
+		"data:  {\"c\":3}\r\n\r\n" +
+		"data: [DONE]\n\n" +
+		"data: {\"after\":\"done\"}\n\n"
+	var got []string
+	done, err := ReadSSEData(strings.NewReader(body), func(data []byte) error {
+		got = append(got, string(data))
+		return nil
+	})
+	if err != nil || !done {
+		t.Fatalf("done %v, err %v", done, err)
+	}
+	// One space after "data:" is dropped, and only one; nothing after [DONE]
+	// is read.
+	want := []string{`{"a":1}`, `{"b":2}`, ` {"c":3}`}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("payloads %q, want %q", got, want)
+	}
+}
+
+func TestReadSSEDataReportsAStreamWithoutDone(t *testing.T) {
+	t.Parallel()
+	done, err := ReadSSEData(strings.NewReader("data: {}\n\n"), func([]byte) error { return nil })
+	if err != nil || done {
+		t.Fatalf("done %v, err %v; want a clean end without [DONE]", done, err)
+	}
+}
+
+func TestReadSSEDataStopsOnTheCallersError(t *testing.T) {
+	t.Parallel()
+	stop := errors.New("stop")
+	calls := 0
+	done, err := ReadSSEData(strings.NewReader("data: 1\n\ndata: 2\n\ndata: [DONE]\n\n"), func([]byte) error {
+		calls++
+		return stop
+	})
+	if !errors.Is(err, stop) || done || calls != 1 {
+		t.Fatalf("err %v, done %v, calls %d", err, done, calls)
+	}
+}
+
+func TestReadSSEDataBoundsALine(t *testing.T) {
+	t.Parallel()
+	body := "data: " + strings.Repeat("x", MaxStreamLineBytes+1) + "\n\n"
+	_, err := ReadSSEData(strings.NewReader(body), func([]byte) error { return nil })
+	if !errors.Is(err, bufio.ErrTooLong) || !strings.Contains(err.Error(), "cap") {
+		t.Fatalf("err %v, want one wrapping bufio.ErrTooLong", err)
+	}
+}
+
+func TestReadSSEDataPassesOnAReadError(t *testing.T) {
+	t.Parallel()
+	broken := io.MultiReader(strings.NewReader("data: 1\n\n"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	n := 0
+	_, err := ReadSSEData(broken, func([]byte) error { n++; return nil })
+	if !errors.Is(err, io.ErrUnexpectedEOF) || n != 1 {
+		t.Fatalf("err %v after %d payloads", err, n)
+	}
+}
+
+func TestResultAddCost(t *testing.T) {
+	t.Parallel()
+	r := &Result{}
+	r.AddCost(&Result{})
+	if r.CostReported {
+		t.Fatal("a call that reported nothing made the sum reported")
+	}
+	r.AddCost(&Result{CostUSD: 0.25, CostReported: true})
+	r.AddCost(&Result{CostUSD: 0, CostReported: true})
+	r.AddCost(nil)
+	if !r.CostReported || r.CostUSD != 0.25 {
+		t.Fatalf("sum %v reported %v, want 0.25 reported", r.CostUSD, r.CostReported)
 	}
 }

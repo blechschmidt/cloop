@@ -73,6 +73,7 @@ value that ends that way (`GITHUB_TOKEN=ghp_xxxx…`) or is a template
 | `anthropic-api-key` | Anthropic API key | `sk-ant-api03-…` (any two-digit version). |
 | `anthropic-oauth-token` | Anthropic OAuth token | `sk-ant-oat01-…` access tokens and `sk-ant-ort01-…` refresh tokens — what a Claude subscription login holds. |
 | `anthropic-key` | Anthropic credential (other form) | Any other `sk-ant-…` credential with a body of 12 or more characters: admin keys, session keys, forms not yet issued. |
+| `openrouter-api-key` | OpenRouter API key | `sk-or-v1-…` (any one- or two-digit version) with a body of 16 or more letters and digits; the keys OpenRouter issues have 64 hexadecimal digits. Not when `sk-or-` ends a longer word, nor the masked form OpenRouter shows as a key's label (`sk-or-v1-0e6...1c96`). |
 | `openai-api-key` | OpenAI API key | `sk-proj-…`, `sk-svcacct-…`, `sk-admin-…` and `sk-None-…` keys, and legacy `sk-` followed by 20 or more letters and digits. Not when `sk-` ends a longer word: `task-…`, `risk-…`. |
 | `slack-token` | Slack token | `xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xoxs-`, `xoxo-`, `xoxe-` (and rotating `xoxe.xox?-`) and app-level `xapp-` tokens. |
 | `atlassian-api-token` | Atlassian API token | `ATATT` followed by 24 or more letters, digits, `_`, `-` and `=` — the API token an Atlassian account signs in to Confluence and Jira Cloud with (`ATATT3` and 186 more in practice, the last nine an `=` and a hexadecimal checksum). Not when `ATATT` ends a longer word, nor a short run such as an issue key (`ATATT-1234`). |

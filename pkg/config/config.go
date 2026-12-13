@@ -23,6 +23,7 @@ import (
 
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/kubernetes"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
 
@@ -300,7 +301,8 @@ var (
 
 // Config is the project configuration loaded from .cloop/config.yaml.
 type Config struct {
-	// Default provider: anthropic, openai, ollama, claudecode, copilot, mock
+	// Default provider: anthropic, openai, openrouter, ollama, claudecode,
+	// copilot, mock
 	Provider string `yaml:"provider"`
 
 	// loadRepairs records what validateAndClamp changed; see LoadRepairs.
@@ -309,6 +311,7 @@ type Config struct {
 
 	Anthropic  AnthropicConfig  `yaml:"anthropic"`
 	OpenAI     OpenAIConfig     `yaml:"openai"`
+	OpenRouter OpenRouterConfig `yaml:"openrouter,omitempty"`
 	Ollama     OllamaConfig     `yaml:"ollama"`
 	ClaudeCode ClaudeCodeConfig `yaml:"claudecode"`
 	Copilot    CopilotConfig    `yaml:"copilot,omitempty"`
@@ -3412,6 +3415,8 @@ func (c *Config) ModelFor(providerName string) string {
 		return c.Anthropic.Model
 	case "openai":
 		return c.OpenAI.Model
+	case openrouter.ProviderName:
+		return c.OpenRouter.Model
 	case "ollama":
 		return c.Ollama.Model
 	case "claudecode":
@@ -3665,8 +3670,9 @@ func WrittenYAML(workdir string) ([]byte, bool) {
 
 // Load reads config from .cloop/config.yaml. Returns defaults if missing.
 // Environment variables override file values: ANTHROPIC_API_KEY, OPENAI_API_KEY,
-// ANTHROPIC_BASE_URL, OPENAI_BASE_URL, OLLAMA_BASE_URL, CLOOP_PROVIDER,
-// GITHUB_TOKEN, CLOOP_OIDC_CLIENT_SECRET.
+// OPENROUTER_API_KEY, CLOOP_OPENROUTER_API_KEY, ANTHROPIC_BASE_URL,
+// OPENAI_BASE_URL, OLLAMA_BASE_URL, CLOOP_PROVIDER, GITHUB_TOKEN,
+// CLOOP_OIDC_CLIENT_SECRET.
 // On Unix systems, Load prints a warning when the config file is world-readable
 // (permissions wider than 0600) because it may contain API keys.
 //
@@ -4215,6 +4221,9 @@ func (c *Config) ValidateNumeric() error {
 	if err := ValidateBilling(c.Billing); err != nil {
 		return err
 	}
+	if err := ValidateOpenRouter(c.OpenRouter); err != nil {
+		return err
+	}
 	if c.Retention.IntervalHours != 0 && (c.Retention.IntervalHours < RetentionIntervalHoursLower || c.Retention.IntervalHours > RetentionIntervalHoursUpper) {
 		return fmt.Errorf("retention.interval_hours must be between %d and %d (or 0 for the default) (got %d)",
 			RetentionIntervalHoursLower, RetentionIntervalHoursUpper, c.Retention.IntervalHours)
@@ -4342,6 +4351,11 @@ func (c *Config) envSecretFields() []envSecretField {
 		{env: EnvOIDCClientSecret, field: &c.UI.OIDC.ClientSecret},
 		{env: "ANTHROPIC_API_KEY", field: &c.Anthropic.APIKey},
 		{env: "OPENAI_API_KEY", field: &c.OpenAI.APIKey},
+		// Two variables for one key. The cloop-specific one comes second, so
+		// it wins when both are set: a shell that exports a key for other
+		// tools does not decide which account cloop spends.
+		{env: openrouter.EnvAPIKey, field: &c.OpenRouter.APIKey},
+		{env: openrouter.EnvCloopAPIKey, field: &c.OpenRouter.APIKey},
 		{env: "GITHUB_TOKEN", field: &c.GitHub.Token},
 	}
 }
@@ -4370,7 +4384,14 @@ func withoutEnvSourcedSecrets(cfg *Config) *Config {
 	// the slices and maps with the caller is safe — and the caller must not
 	// observe its own config being emptied by a save.
 	clean := *cfg
-	for _, f := range clean.envSecretFields() {
+	// Backwards, undoing applyEnvVars's overlays in the reverse of the order
+	// it made them. Where two variables supply one field, the second's shadow
+	// holds the value the first put there, and only unwinding the second
+	// first leads back to the file's own value instead of writing the first
+	// variable's credential into the file.
+	fields := clean.envSecretFields()
+	for i := len(fields) - 1; i >= 0; i-- {
+		f := fields[i]
 		v := os.Getenv(f.env)
 		if v == "" || *f.field != v {
 			continue

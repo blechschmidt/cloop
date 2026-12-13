@@ -21,6 +21,11 @@ type ProviderConfig struct {
 	// Ollama settings
 	OllamaBaseURL string
 
+	// OpenRouter settings: config.yaml's openrouter section, carried whole
+	// because the provider needs its model, fallbacks and routing
+	// preferences as well as its key.
+	OpenRouter OpenRouterSettings
+
 	// Mock settings
 	MockResponsesFile string
 

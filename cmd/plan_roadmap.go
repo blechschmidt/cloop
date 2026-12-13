@@ -97,6 +97,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -167,7 +168,7 @@ func parseRoadmapFormat(s string) roadmap.Format {
 func init() {
 	planRoadmapCmd.Flags().IntVar(&roadmapQuarters, "quarters", 4, "Number of quarters to generate (1-8)")
 	planRoadmapCmd.Flags().StringVar(&roadmapFormat, "format", "ascii", "Output format: ascii, markdown, or html")
-	planRoadmapCmd.Flags().StringVar(&roadmapProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	planRoadmapCmd.Flags().StringVar(&roadmapProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	planRoadmapCmd.Flags().StringVar(&roadmapModel, "model", "", "Model override for the AI provider")
 	planRoadmapCmd.Flags().StringVar(&roadmapTimeout, "timeout", "3m", "Timeout for AI call (e.g. 2m, 90s)")
 	planRoadmapCmd.Flags().BoolVar(&roadmapNoSave, "no-save", false, "Do not save the roadmap to .cloop/roadmaps/")

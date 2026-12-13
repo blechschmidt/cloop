@@ -103,6 +103,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -296,7 +297,7 @@ func fetchGitLog(workdir string, n int) string {
 }
 
 func init() {
-	taskReorderCmd.Flags().StringVar(&reorderProvider, "provider", "", "AI provider to use (anthropic, openai, ollama, claudecode)")
+	taskReorderCmd.Flags().StringVar(&reorderProvider, "provider", "", "AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskReorderCmd.Flags().StringVar(&reorderModel, "model", "", "Model override for the AI provider")
 	taskReorderCmd.Flags().StringVar(&reorderTimeout, "timeout", "3m", "Timeout for the AI call (e.g. 2m, 300s)")
 	taskReorderCmd.Flags().BoolVar(&reorderAuto, "auto", false, "Skip confirmation prompt and apply the reordering immediately")

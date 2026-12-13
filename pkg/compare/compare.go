@@ -84,6 +84,10 @@ func Run(ctx context.Context, prompt string, providers []provider.Provider, mode
 			entry.OutputTokens = r.OutputTokens
 
 			usd, ok := cost.Estimate(m, r.InputTokens, r.OutputTokens)
+			if r.CostReported {
+				// What the provider charged (OpenRouter reports it).
+				usd, ok = r.CostUSD, true
+			}
 			entry.CostUSD = usd
 			entry.CostKnown = ok
 

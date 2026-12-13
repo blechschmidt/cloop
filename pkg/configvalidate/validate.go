@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -111,6 +112,7 @@ func topLevelYAMLKeys(t reflect.Type) map[string]bool {
 var registeredProviders = map[string]bool{
 	"anthropic":  true,
 	"openai":     true,
+	"openrouter": true,
 	"ollama":     true,
 	"claudecode": true,
 	"copilot":    true,
@@ -225,6 +227,7 @@ func Run(ctx context.Context, workdir string, opts ValidateOptions) (*Report, er
 
 		// 2c. Model strings empty when provider is configured
 		checkModelStrings(cfg, add)
+		checkOpenRouter(rawCfg, add)
 
 		// 2d. URL fields malformed
 		checkURLs(cfg, add)
@@ -344,6 +347,44 @@ func checkModelStrings(cfg *config.Config, add func(Finding)) {
 			Message:  "ollama provider is active but model string is empty — will use provider default",
 		})
 	}
+	// OpenRouter has no default model to fall back on, so an empty one is an
+	// error wherever OpenRouter is used: as the provider or for a role.
+	if usesProvider(cfg, "openrouter") && strings.TrimSpace(cfg.OpenRouter.Model) == "" {
+		add(Finding{
+			Severity: SeverityError,
+			Field:    "config.openrouter.model",
+			Message: "openrouter is used but openrouter.model is empty — OpenRouter has no default model; " +
+				"set a model slug such as anthropic/claude-opus-5.5 (cloop config set openrouter.model <slug>)",
+		})
+	}
+}
+
+// usesProvider reports whether the config runs anything on the named
+// provider: as the default provider, or for a role in the router.
+func usesProvider(cfg *config.Config, name string) bool {
+	if cfg.Provider == name {
+		return true
+	}
+	for _, p := range cfg.Router.Routes {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
+
+// checkOpenRouter runs the strict openrouter validator `cloop config set` and
+// the provider itself use, against what the file says. The provider refuses
+// to start on a section that fails it, so this is where the mistake shows
+// before a run does.
+func checkOpenRouter(cfg *config.Config, add func(Finding)) {
+	if err := config.ValidateOpenRouter(cfg.OpenRouter); err != nil {
+		add(Finding{
+			Severity: SeverityError,
+			Field:    "config.openrouter",
+			Message:  err.Error() + " — the openrouter provider refuses to start until it is fixed",
+		})
+	}
 }
 
 func checkURLs(cfg *config.Config, add func(Finding)) {
@@ -354,6 +395,7 @@ func checkURLs(cfg *config.Config, add func(Finding)) {
 	fields := []urlField{
 		{"config.anthropic.base_url", cfg.Anthropic.BaseURL},
 		{"config.openai.base_url", cfg.OpenAI.BaseURL},
+		{"config.openrouter.base_url", cfg.OpenRouter.BaseURL},
 		{"config.ollama.base_url", cfg.Ollama.BaseURL},
 		{"config.webhook.url", cfg.Webhook.URL},
 		{"config.notify.slack_webhook", cfg.Notify.SlackWebhook},
@@ -672,6 +714,13 @@ func checkNotifyURLReachability(ctx context.Context, cfg *config.Config, add fun
 	}
 }
 
+// knownProviderList names registeredProviders, sorted, so the list a finding
+// shows cannot drift from the set it is checked against.
 func knownProviderList() string {
-	return "anthropic, openai, ollama, claudecode, mock"
+	names := make([]string, 0, len(registeredProviders))
+	for name := range registeredProviders {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }

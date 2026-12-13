@@ -53,8 +53,10 @@ type Options struct {
 
 	// Effort is the model reasoning-effort level for providers that support
 	// it. Valid values: "low", "medium", "high", "xhigh", "max"; empty means
-	// provider default. Currently honored by claudecode (passed as the claude
-	// CLI's --effort flag); other providers ignore it.
+	// provider default. Honored by claudecode (the claude CLI's --effort
+	// flag), copilot (--reasoning-effort) and openrouter (the request's
+	// reasoning effort, which uses the same five levels); other providers
+	// ignore it.
 	Effort string
 
 	// ResumeSession asks a provider that keeps a conversation to continue the
@@ -117,6 +119,14 @@ type Result struct {
 	// (Anthropic extended thinking, OpenAI reasoning tokens). Estimated from output.
 	ThinkingTokens int
 
+	// CostUSD is what the provider itself said the call cost, in US dollars,
+	// for a provider that reports it: OpenRouter puts the charge in every
+	// response's usage. CostReported tells a reported zero (a free model)
+	// from no report at all. Without a report, callers price the tokens from
+	// pkg/cost's table, which does not know most models a router serves.
+	CostUSD      float64
+	CostReported bool
+
 	// Background reports work the harness left running after it exited, for
 	// providers that spawn one. nil means none was detected — which is also
 	// what the HTTP providers report, since they spawn no processes at all.
@@ -130,6 +140,17 @@ type Result struct {
 	// SessionID names the conversation this call ran in, for a provider that
 	// can continue it through Options.ResumeSession. Empty when it cannot.
 	SessionID string
+}
+
+// AddCost adds a further call's reported cost to r's, for a caller that sums
+// several calls into one result. The sum counts as reported once either call
+// reported a cost.
+func (r *Result) AddCost(other *Result) {
+	if r == nil || other == nil || !other.CostReported {
+		return
+	}
+	r.CostUSD += other.CostUSD
+	r.CostReported = true
 }
 
 // BackgroundActivity describes processes an agent harness left running when it

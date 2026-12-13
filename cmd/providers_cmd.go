@@ -10,6 +10,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/provider"
 	"github.com/blechschmidt/cloop/pkg/provider/copilot"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )
@@ -88,6 +89,17 @@ optionally test connectivity with --test.`,
 					Name:          "openai",
 					OpenAIAPIKey:  cfg.OpenAI.APIKey,
 					OpenAIBaseURL: cfg.OpenAI.BaseURL,
+				},
+			},
+			{
+				name:        "openrouter",
+				displayName: "OpenRouter API",
+				configured:  openrouter.ResolveAPIKey(cfg.OpenRouter.APIKey) != "",
+				details:     fmt.Sprintf("endpoint: %s", coalesce(cfg.OpenRouter.BaseURL, openrouter.DefaultBaseURL)),
+				model:       coalesce(cfg.OpenRouter.Model, "(not set — required)"),
+				provCfg: provider.ProviderConfig{
+					Name:       "openrouter",
+					OpenRouter: cfg.OpenRouter.Settings(),
 				},
 			},
 			{

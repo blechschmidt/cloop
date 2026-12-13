@@ -322,6 +322,7 @@ func narrationMode(workdir, taskTitle string, narrateInputs []string) error {
 		OpenAIAPIKey:     cfg.OpenAI.APIKey,
 		OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 		OllamaBaseURL:    cfg.Ollama.BaseURL,
+		OpenRouter:       cfg.OpenRouter.Settings(),
 	}
 	prov, err := provider.Build(provCfg)
 	if err != nil {
@@ -385,7 +386,7 @@ func buildNarrationPrompt(taskTitle string, diffs []string) string {
 
 func init() {
 	taskCheckpointDiffCmd.Flags().BoolVar(&cpDiffAI, "ai", false, "Use AI to narrate the checkpoint diff in plain English")
-	taskCheckpointDiffCmd.Flags().StringVar(&cpDiffProvider, "provider", "", "AI provider for --ai narration (anthropic, openai, ollama, claudecode)")
+	taskCheckpointDiffCmd.Flags().StringVar(&cpDiffProvider, "provider", "", "AI provider for --ai narration (anthropic, openai, openrouter, ollama, claudecode)")
 	taskCheckpointDiffCmd.Flags().StringVar(&cpDiffModel, "model", "", "Model override for --ai narration")
 	taskCheckpointDiffCmd.Flags().StringVar(&cpDiffTimeout, "timeout", "2m", "Timeout for the AI call (e.g. 2m, 300s)")
 }

@@ -87,6 +87,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -169,7 +170,7 @@ Examples:
 func init() {
 	scaffoldCmd.Flags().BoolVar(&scaffoldDryRun, "dry-run", false, "Print tree without writing any files")
 	scaffoldCmd.Flags().StringVar(&scaffoldOutputDir, "output-dir", "", "Directory to write scaffold into (default: current directory)")
-	scaffoldCmd.Flags().StringVar(&scaffoldProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	scaffoldCmd.Flags().StringVar(&scaffoldProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	scaffoldCmd.Flags().StringVar(&scaffoldModel, "model", "", "Model override")
 	scaffoldCmd.Flags().StringVar(&scaffoldTimeout, "timeout", "3m", "AI call timeout (e.g. 2m, 180s)")
 	rootCmd.AddCommand(scaffoldCmd)

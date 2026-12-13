@@ -122,6 +122,7 @@ Examples:
 				OpenAIAPIKey:     cfg.OpenAI.APIKey,
 				OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 				OllamaBaseURL:    cfg.Ollama.BaseURL,
+				OpenRouter:       cfg.OpenRouter.Settings(),
 			}
 			prov, buildErr := provider.Build(provCfg)
 			if buildErr != nil {
@@ -225,7 +226,7 @@ Examples:
 func init() {
 	taskTDDCmd.Flags().BoolVar(&tddGenerate, "generate", false, "Generate acceptance criteria and test script via AI")
 	taskTDDCmd.Flags().BoolVar(&tddVerify, "verify", false, "Run the stored test script and update TDDStatus")
-	taskTDDCmd.Flags().StringVar(&tddProvider, "provider", "", "AI provider (anthropic, openai, ollama, claudecode)")
+	taskTDDCmd.Flags().StringVar(&tddProvider, "provider", "", "AI provider (anthropic, openai, openrouter, ollama, claudecode)")
 	taskTDDCmd.Flags().StringVar(&tddModel, "model", "", "Model override for the AI provider")
 	taskTDDCmd.Flags().StringVar(&tddTimeout, "timeout", "5m", "Timeout for AI calls (e.g. 2m, 300s)")
 	taskCmd.AddCommand(taskTDDCmd)

@@ -123,6 +123,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 			// The mock provider scripts its answers per project; without
 			// this, and without WorkDir below, it could find none.
 			MockResponsesFile: cfg.Mock.ResponsesFile,

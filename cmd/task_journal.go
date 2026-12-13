@@ -213,6 +213,7 @@ Examples:
 			OpenAIAPIKey:     cfg.OpenAI.APIKey,
 			OpenAIBaseURL:    cfg.OpenAI.BaseURL,
 			OllamaBaseURL:    cfg.Ollama.BaseURL,
+			OpenRouter:       cfg.OpenRouter.Settings(),
 		}
 		prov, err := provider.Build(provCfg)
 		if err != nil {
@@ -261,7 +262,7 @@ func init() {
 		"Author name (defaults to $USER)")
 
 	taskJournalSummaryCmd.Flags().StringVar(&journalSummaryProv, "provider", "",
-		"AI provider to use (anthropic, openai, ollama, claudecode)")
+		"AI provider to use (anthropic, openai, openrouter, ollama, claudecode)")
 	taskJournalSummaryCmd.Flags().StringVar(&journalSummaryModel, "model", "",
 		"Model override for the AI provider")
 
