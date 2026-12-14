@@ -1,4 +1,4 @@
-.PHONY: build test test-unit test-e2e test-e2e-update test-isolation test-egressinject test-demo test-projectmove test-serviceprovider test-schedule e2e-stack fuzz bench lint lint-tool lint-version clean \
+.PHONY: build test test-unit test-e2e test-e2e-update test-isolation test-egressinject test-demo test-projectmove test-serviceprovider test-schedule test-openrouter e2e-stack fuzz bench lint lint-tool lint-version clean \
         docs-api docs-audit docs-credentials docs-check docs-stage docs-site docs-demo demo-fixtures docs-serve docs-freshness \
         release-dist changelog-check requirements-check \
         terraform-test terraform-validate
@@ -62,8 +62,9 @@ icons:
 	@./scripts/build-icons.sh
 
 ## test: run all tests (unit + e2e + the hostile-run suite + the proxy-only
-##       credential suite + the schedules suite + the docs demo)
-test: test-unit test-e2e test-isolation test-egressinject test-schedule test-demo
+##       credential suite + the schedules suite + the OpenRouter suite + the
+##       docs demo)
+test: test-unit test-e2e test-isolation test-egressinject test-schedule test-openrouter test-demo
 
 ## test-unit: run unit tests with race detector and coverage, the packages
 ##            CI's race step tests in the order it tests them (longest first;
@@ -132,6 +133,19 @@ test-projectmove:
 ##                names one.
 test-schedule:
 	CLOOP_SCHEDULE_E2E=1 $(GO) test ./tests/schedule/ -run '^TestSchedulesEndToEnd$$' -count=1 -v -timeout 15m
+
+## test-openrouter: OpenRouter runs end to end (tests/openrouter), on a hub
+##                  with single sign-on, an enrolled device and a stand-in for
+##                  openrouter.ai with TLS: a run completes through the hub's
+##                  model relay with its starter's own key, which is in no
+##                  sandbox environment, file, log, event row or provider call
+##                  row; each generation is charged once on the usage ledger;
+##                  a 402 fails the task with the reason; a person with no key
+##                  is refused with a 409 before anything is dispatched. Needs
+##                  only Linux; builds cloop unless CLOOP_OPENROUTER_BIN names
+##                  one.
+test-openrouter:
+	CLOOP_OPENROUTER_E2E=1 $(GO) test ./tests/openrouter/ -run '^TestOpenRouterEndToEnd$$' -count=1 -v -timeout 15m
 
 ## test-serviceprovider: a hub one provider runs for two customers, end to end
 ##                       (tests/serviceprovider): each customer's runs on its

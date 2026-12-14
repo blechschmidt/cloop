@@ -2575,6 +2575,64 @@ jobs:
         timeout-minutes: 10
         run: bash scripts/ci-step.sh --why
 
+  openrouter:
+    name: OpenRouter end to end (key custody, spend once, 402, refusal)
+    runs-on: ubuntu-latest
+    # tests/openrouter: runs of an openrouter project on real processes — a hub
+    # with single sign-on (a fake identity provider on loopback), an enrolled
+    # device in host mode, and a stand-in for openrouter.ai with TLS that the
+    # hub's model relay is pointed at. alice's run completes through the relay
+    # with her own key, which is in none of the workload's environments or
+    # files while its call is held; a 429 is retried; each generation is on the
+    # usage ledger once, as OpenRouter reported it, and on her daily counter
+    # and the project's cost ledger; a 402 fails its task with the reason and
+    # what to do; carol's run, two tasks at a time and not streamed, spends her
+    # key and never alice's; bob and the administrator have no key and are
+    # refused with 409 harness_credential_missing before anything is
+    # dispatched; and afterwards no key is in any file, log, event row, audit
+    # row or provider call row. No container runtime or credential;
+    # CLOOP_SECRET_KEY is unset, and the hub's root key is in a file. Built with
+    # -race: the relay meters each answer on goroutines of its own, and the
+    # suite fails on a race report in the hub's or the agent's output.
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build cloop with the race detector
+        timeout-minutes: 10
+        run: go build -race -o /tmp/cloop-openrouter-bin .
+
+      - name: Run OpenRouter projects through the hub's relay
+        timeout-minutes: 10 # observed locally: ~17 s with a plain binary
+        env:
+          CLOOP_OPENROUTER_E2E: "1"
+          CLOOP_OPENROUTER_BIN: /tmp/cloop-openrouter-bin
+        run: |
+          set -euo pipefail
+          go test ./tests/openrouter/ -run '^TestOpenRouterEndToEnd$' -count=1 -v -timeout 9m 2>&1 | tee /tmp/openrouter.log
+          # A skip is a pass to go test; here it would mean nothing was proven.
+          # Every scene is named, so one that is renamed or dropped fails too.
+          for scene in keys alice-run out-of-credits carol-run no-key-refused nowhere-else; do
+            grep -qE "^    --- PASS: TestOpenRouterEndToEnd/$scene \(" /tmp/openrouter.log || {
+              echo "::error::scene $scene of TestOpenRouterEndToEnd did not pass — skipped, or gone"
+              exit 1
+            }
+          done
+
+      - name: Say why the job failed
+        # Annotates each failed step with its cause; see `defaults` above.
+        if: failure() || cancelled()
+        timeout-minutes: 10
+        run: bash scripts/ci-step.sh --why
+
   upgrade-rehearsal:
     name: Upgrade rehearsal (latest release → this commit)
     runs-on: ubuntu-latest
