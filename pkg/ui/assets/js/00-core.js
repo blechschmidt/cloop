@@ -556,6 +556,9 @@ const providerModels = {
     {value: 'gpt-5-mini', label: 'GPT-5 mini'},
   ],
   anthropic: [{value: '', label: '(default — claude-opus-4-6)'}, ...claudeModels],
+  // OpenRouter (Task 20551): its catalog is searched in the picker
+  // deferred/openrouter.js puts in place of the select.
+  openrouter: [{value: '', label: '(default — the configured model)'}],
   openai: [
     {value: '', label: '(default — gpt-4o)'},
     {value: 'gpt-4o', label: 'GPT-4o'},
@@ -582,7 +585,18 @@ function updateModelDropdown() {
   const prov = document.getElementById('initProvider').value;
   const models = providerModels[prov] || [{value:'', label:'(default)'}];
   sel.innerHTML = models.map(m => '<option value="'+m.value+'">'+m.label+'</option>').join('');
+  orPick('initModel', prov, '');
 }
+// orPick puts OpenRouter's searchable model picker in place of a model select
+// while its provider is openrouter, and takes it away after (Task 20551). The
+// select keeps the value, so what saves a model reads it as before; new is the
+// New project dialog, whose catalog is the hub's rather than a project's.
+function orPick(id, prov, pre, isNew) {
+  prov === 'openrouter' ? panelAct('openrouter', 'pick', id, pre, isNew) : panelIf('openrouter', 'unpick', id);
+}
+// orPrices are OpenRouter's prices per million tokens by slug, from the
+// catalog the picker loaded: [prompt, completion].
+let orPrices = {};
 // The init form's provider select names it (data-action-change).
 act('updateModelDropdown', updateModelDropdown);
 
@@ -842,6 +856,11 @@ function estimateCost(provider, model, inputTok, outputTok) {
   const p = (provider || '').toLowerCase();
   if (p === 'ollama') return 0;
   const m = (model || '').toLowerCase();
+  // An OpenRouter model is priced from its catalog, once it has loaded.
+  if (p === 'openrouter') {
+    const o = orPrices[m];
+    return o ? (inputTok / 1e6) * o[0] + (outputTok / 1e6) * o[1] : null;
+  }
   // Pricing table: [inputPerM, outputPerM] in USD. The Claude rows are
   // pkg/cost's prices, and a pkg/ui test fails when they differ or when a
   // model in claudeModels has no row. (Haiku 5.5 costs five times as much
@@ -1030,6 +1049,7 @@ function refreshPermissions() {
       hubHealthPerms();
       // The Members card's controls depend on the role just read (Task 20366).
       if (activeTab === 'overview') loadProjectMembers();
+      panelIf('openrouter', 'perms');
       // The same answer re-arms the silent sign-in renewal (32-renew.js): every
       // reason to re-read permissions is a reason the session's clocks moved.
       noteSessionSchedule(me);

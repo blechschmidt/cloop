@@ -142,6 +142,9 @@ type layoutFixture struct {
 	// reads its expression in (Task 20546).
 	ScheduleName string `json:"scheduleName"`
 	ScheduleZone string `json:"scheduleZone"`
+	// ORName is a model's display name in the OpenRouter catalog the
+	// Provider & Model dialog's picker lists (Task 20551).
+	ORName string `json:"orName"`
 }
 
 // The fixture's long content. Unbroken on purpose: CSS offers a line break at
@@ -409,6 +412,10 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 	installQuotas(t, srv, quota.Config{Defaults: quota.Limits{quota.ResProjects: 10}})
 	withControlPlaneDir(t, primary)
 	seedLayoutKnowledge(t, srv, primary, s)
+	// OpenRouter's catalog, for the model picker (Task 20551). Set before
+	// the listener starts, like the limiter above.
+	orAPI, orName := startLayoutOpenRouter(t, s)
+	srv.openRouterAPI = orAPI
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 
@@ -425,6 +432,7 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 	seedHub(t, ts, http.MethodPost, "/api/grants", jsonBody(t, map[string]any{
 		"kind": "env", "secret_ref": s.Secret, "subject": "project:" + s.Project, "ttl_minutes": 1440,
 		"env_keys": []string{"OBSERVABILITY_INGEST_PIPELINE_DEPLOY_KEY"}}))
+	seedLayoutOpenRouterKey(t, ts, s)
 	seedHub(t, ts, http.MethodPut, "/api/quotas/"+url.PathEscape(s.Email), `{"limits":{"max_projects":3}}`)
 	seedHub(t, ts, http.MethodPut, "/api/config/telemetry", `{"enabled":true}`)
 	seedHubAs(t, ts, s.UserAgent, http.MethodPost, "/api/telemetry", jsonBody(t, map[string]any{
@@ -450,7 +458,7 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 		PoolName: layoutPool, ReaderProject: s.OtherProject, CustomerName: orString(s.CustomerName, layoutCustomerName),
 		NodeName:     orString(s.NodeName, layoutNodeName),
 		EgressSecret: egressBearer, EgressSpare: egressSpare, EgressHost: layoutEgressHost,
-		ScheduleName: scheduleName, ScheduleZone: layoutScheduleZone,
+		ScheduleName: scheduleName, ScheduleZone: layoutScheduleZone, ORName: orName,
 		Assistant: []map[string]string{
 			{"role": "user", "content": layoutLong("what blocks", s.TaskTitle+"?")},
 			{"role": "assistant", "content": layoutLong("Nothing — it finished; the test is at", s.URL)},
@@ -1077,6 +1085,9 @@ func TestLayoutSweep_EveryTabAndDialogFits(t *testing.T) {
 			want := len(layoutViewports) + 1 // and once more in the dark
 			if strings.HasPrefix(s.Name, "dialog:mobileNavOverlay") {
 				want = 4 // the phone menu exists only below the tablet breakpoint: three phones and the dark one
+			}
+			if s.Name == "dialog:provider-model-overlay#openrouter" {
+				want = 3 // the OpenRouter picker at 360, 768 and 1280 px (Task 20551)
 			}
 			if len(s.Measurements) != want {
 				t.Errorf("%s: measured %d times, want %d", s.Name, len(s.Measurements), want)

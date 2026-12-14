@@ -1143,6 +1143,17 @@ func (s *Server) routeTable() []routeSpec {
 		// narrowing of the hub's allowlist, which is the project's to choose
 		// and so project.write, as its other settings are.
 		{Pattern: "PUT /api/projects/{idx}/model-relay", Handler: s.handleProjectModelRelay, Perm: write, Scope: scopeProjectIdx},
+		// OpenRouter's model catalog for the dashboard's pickers (Task 20551),
+		// fetched with the caller's own key and kept an hour per hub member.
+		// Gated as the picker's write is: a project's model is config.write on
+		// it, and the New project dialog's is creating a project, project.write
+		// hub-wide, as POST /api/projects/new is. See openrouter_api.go.
+		{Pattern: "GET /api/openrouter/models", Handler: s.handleOpenRouterModels, Perm: cfgWrite, Scope: scopeProject},
+		{Pattern: "GET /api/projects/new/openrouter-models", Handler: s.handleOpenRouterModels, Perm: write, Scope: scopeGlobal},
+		// The credit and rate limit of the caller's own OpenRouter key (Task
+		// 20551): secret.own, whoever may keep a key of their own; the answer
+		// is about theirs alone, and never carries it.
+		{Pattern: "GET /api/openrouter/key", Handler: s.handleOpenRouterKey, Perm: secOwn, Scope: scopeGlobal},
 
 		// ── Executor fleet ───────────────────────────────────────────
 		// Registered without a method prefix so the handler's own method

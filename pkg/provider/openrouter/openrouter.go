@@ -624,19 +624,6 @@ func emptyAnswer(model string) error {
 		"lower the reasoning effort", ErrRequest, quote(model))
 }
 
-// KeyInfo is what OpenRouter says about a key: its credit limit and spend, in
-// US dollars.
-type KeyInfo struct {
-	// Limit is the key's own credit limit; nil when it has none.
-	Limit *float64
-	// Usage is what the key has spent.
-	Usage float64
-	// Remaining is what is left under Limit; nil when the key has no limit.
-	Remaining *float64
-	// FreeTier is true for an account that has never bought credits.
-	FreeTier bool
-}
-
 // CheckKey asks OpenRouter about the provider's key (GET <base URL>/key). It
 // costs nothing and needs no model, which is why `cloop doctor` uses it to
 // show that the key works and the API is reachable. A key OpenRouter does not
@@ -648,46 +635,5 @@ func (p *Provider) CheckKey(ctx context.Context) (*KeyInfo, error) {
 		// calls and nothing about the account.
 		return nil, ErrRelayedKey
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/key", nil)
-	if err != nil {
-		return nil, fmt.Errorf("openrouter: building the request: %w", err)
-	}
-	p.setHeaders(req)
-	req.Header.Set("Accept", "application/json")
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, p.transportError("request failed", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, p.statusError(resp)
-	}
-	raw, err := provider.ReadResponseBody(resp.Body, provider.MaxErrorBodyBytes)
-	if err != nil {
-		return nil, p.transportError("reading the response", err)
-	}
-	var body struct {
-		Data *struct {
-			Limit          *float64 `json:"limit"`
-			Usage          float64  `json:"usage"`
-			LimitRemaining *float64 `json:"limit_remaining"`
-			IsFreeTier     bool     `json:"is_free_tier"`
-		} `json:"data"`
-		Error *errorObject `json:"error"`
-	}
-	if err := decode(raw, &body); err != nil {
-		return nil, fmt.Errorf("openrouter: the key endpoint's answer is not JSON: %w", err)
-	}
-	if body.Error != nil {
-		return nil, p.apiError(http.StatusBadGateway, body.Error, false)
-	}
-	if body.Data == nil {
-		return nil, errors.New("openrouter: the key endpoint's answer has no data")
-	}
-	return &KeyInfo{
-		Limit:     body.Data.Limit,
-		Usage:     body.Data.Usage,
-		Remaining: body.Data.LimitRemaining,
-		FreeTier:  body.Data.IsFreeTier,
-	}, nil
+	return p.keyInfo(ctx)
 }

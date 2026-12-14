@@ -120,24 +120,24 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-467 endpoints, by the permission each one requires:
+470 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
 | `public` (no permission) | 91 |
 | `audit.read` | 5 |
-| `config.write` | 19 |
+| `config.write` | 20 |
 | `executor.manage` | 51 |
 | `executor.read` | 6 |
 | `project.read` | 74 |
 | `project.readers` | 2 |
 | `project.share` | 3 |
-| `project.write` | 23 |
+| `project.write` | 24 |
 | `run.start` | 7 |
 | `run.stop` | 3 |
 | `sandbox.attach` | 2 |
 | `secret.grant` | 16 |
-| `secret.own` | 27 |
+| `secret.own` | 28 |
 | `secret.request` | 5 |
 | `secret.revoke` | 3 |
 | `session.admin` | 2 |
@@ -381,6 +381,8 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/livelog` | `project.read` | project |
 | GET | `/api/me` | `public` | global |
 | GET | `/api/openapi.json` | `project.read` | global |
+| GET | `/api/openrouter/key` | `secret.own` | global |
+| GET | `/api/openrouter/models` | `config.write` | project |
 | POST | `/api/options/max-parallel` | `config.write` | project |
 | POST | `/api/options/provider` | `config.write` | project |
 | POST | `/api/options/requirements-gate` | `config.write` | project |
@@ -397,6 +399,7 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/api/projects` | `project.read` | project-list |
 | GET | `/api/projects/events` | `project.read` | project-list |
 | POST | `/api/projects/new` | `project.write` | global |
+| GET | `/api/projects/new/openrouter-models` | `project.write` | global |
 | DELETE | `/api/projects/{idx}` | `project.write` | project-index |
 | GET | `/api/projects/{idx}/egress` | `project.read` | project-index |
 | POST | `/api/projects/{idx}/egress/bindings` | `secret.own` | project-index |

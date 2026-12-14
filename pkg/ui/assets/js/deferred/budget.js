@@ -897,6 +897,14 @@
     function open() {
       loadBudgetShares();
       loadBudget(); loadClaudeUsage(); loadRateLimits(); loadClaudeAuthStatus(); loadDiskUsage();
+      loadOpenRouterKey();
+    }
+    // The credit and rate limit of the caller's own OpenRouter key (Task
+    // 20551), drawn by deferred/openrouter.js, which the hub's pushes keep
+    // current while it is on screen.
+    function loadOpenRouterKey(force) {
+      if (!canGlobal('secret.own')) return;
+      h.panel('openrouter').then(p => p.keyInto('orBudgetKey', force === true || force === '1')).catch(() => {});
     }
     // The three sign-in buttons: Claude.ai, the Anthropic Console, or SSO.
     function claudeLogin(kind) { return startClaudeAuthLogin(kind ? {[kind]: true} : {}); }
@@ -905,7 +913,8 @@
       open, claudeLogin, loadBudget, loadClaudeUsage, loadRateLimits, saveBudgetGlobal,
       saveBudgetProject, loadClaudeAuthStatus, startClaudeAuthLogin, submitClaudeAuthCode,
       cancelClaudeAuthLogin, logoutClaudeAuth, copyClaudeAuthURL, loadDiskUsage,
-      loadBudgetShares, editBudgetShare, cancelBudgetShareEdit, saveBudgetShare, stopBudgetShare, giveBackBudgetShare
+      loadBudgetShares, editBudgetShare, cancelBudgetShareEdit, saveBudgetShare, stopBudgetShare, giveBackBudgetShare,
+      loadOpenRouterKey
     }, 'budget', `
       <div class="section" id="budgetShareSection" style="display:none">
         <div class="section-title" style="display:flex;align-items:center;gap:12px">
@@ -1107,6 +1116,18 @@
           No Anthropic rate-limit data captured yet. Make a call with the anthropic provider to populate this panel.
         </div>
         <div id="rlList"></div>
+      </div>
+
+      <div class="section" id="orBudgetSection" data-global-perm="secret.own" data-perm-hide>
+        <div class="section-title" style="display:flex;align-items:center;gap:12px">
+          OpenRouter Key
+          <button class="btn" style="padding:4px 10px;font-size:12px;margin-left:auto" data-act="loadOpenRouterKey" data-arg="1">&#8635; Refresh</button>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin-top:6px;margin-bottom:12px">
+          What OpenRouter says of your own key: the credit left under its limit, what it spent, and the limits on
+          its requests. Read at most once a minute, and sent here once a minute while this tab is open.
+        </p>
+        <div id="orBudgetKey"></div>
       </div>`);
   };
 })();

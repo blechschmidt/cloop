@@ -296,6 +296,9 @@ document.addEventListener('visibilitychange', function() {
 // to the render that happened to observe it (Task 20326).
 window.updateCCLimitsVisibility = function(provider) {
   var section = document.getElementById('ccLimitsSection');
+  // An OpenRouter project's key credit and cost prices (Task 20551): drawn by
+  // deferred/openrouter.js, which fetches only on a change of what it shows.
+  provider === 'openrouter' ? deferredPanel('openrouter').then(p => p.overview(), () => {}) : panelIf('openrouter', 'overview', 1);
   if (!section) return;
   if ((provider || '').toLowerCase() === 'claudecode') {
     var wasHidden = section.style.display === 'none';

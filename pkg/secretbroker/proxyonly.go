@@ -53,6 +53,11 @@ const (
 	useAppToken
 	useAppDiscovery
 	useUpstream
+	// useOwnerQuery is the hub asking the service a credential is for about
+	// that credential, for its owner: an OpenRouter key's credit and rate
+	// limit, and the model catalog (Task 20551). The answer goes to the
+	// owner's dashboard; the credential goes nowhere but the service.
+	useOwnerQuery
 
 	// useProxy is the egress proxy presenting a proxy-only credential on a
 	// run's behalf. Named in ProxyCredential, and by admits and String, and
@@ -88,6 +93,8 @@ func (u payloadUse) String() string {
 		return "listing a GitHub App's installations"
 	case useUpstream:
 		return "a guard presenting a lease's credential upstream"
+	case useOwnerQuery:
+		return "asking the service it is for about it, for its owner"
 	case useProxy:
 		return "the egress proxy"
 	case useRefreshRotation:

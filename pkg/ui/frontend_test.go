@@ -344,6 +344,12 @@ var budgetSharesSource string
 //go:embed schedules_api.go
 var schedulesAPISource string
 
+// openRouterAPISource is pkg/ui/openrouter_api.go (Task 20551): the
+// openrouter_key push the OpenRouter key views redraw on.
+//
+//go:embed openrouter_api.go
+var openRouterAPISource string
+
 // allUISources concatenates every Go source the architectural tests need
 // to scan for WebSocket broadcast sites. Adding a new file with a
 // `wsMessage{Type: ...}` site should mean adding it both here and as a
@@ -380,7 +386,8 @@ func allUISources() string {
 		"\n" + egressPushSource +
 		"\n" + billingPushSource +
 		"\n" + budgetSharesSource +
-		"\n" + schedulesAPISource
+		"\n" + schedulesAPISource +
+		"\n" + openRouterAPISource
 }
 
 // dashboardSource is the whole dashboard front end — the rendered index.html

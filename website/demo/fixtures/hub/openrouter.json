@@ -1,0 +1,40 @@
+[
+ {
+  "request": "GET /api/openrouter/key",
+  "note": "Written by hand (Task 20551): the credit and rate limit of the signed-in person's own OpenRouter key, for the Budget tab and an OpenRouter project's Overview.",
+  "body": {
+   "has_key": true,
+   "secret_id": "sec_7f3e0c2b9a51d4e86c1f0a73",
+   "secret_name": "openrouter-key-dana",
+   "keys": 1,
+   "limit": 50,
+   "limit_remaining": 31.42,
+   "limit_reset": "monthly",
+   "usage": 18.58,
+   "usage_daily": 0.84,
+   "usage_weekly": 4.12,
+   "usage_monthly": 18.58,
+   "free_model_requests": {"used": 3, "limit": 1000, "remaining": 997},
+   "fetched_at": "2026-11-16T09:38:29Z"
+  }
+ },
+ {
+  "request": "GET /api/openrouter/models?*",
+  "note": "Written by hand (Task 20551): a few models of OpenRouter's public catalog, for the model picker.",
+  "body": {
+   "models": [
+    {"slug": "anthropic/claude-opus-5.5", "name": "Anthropic: Claude Opus 5.5", "context_length": 1000000, "prompt_per_mtok": 4, "completion_per_mtok": 20},
+    {"slug": "anthropic/claude-sonnet-5.5", "name": "Anthropic: Claude Sonnet 5.5", "context_length": 1000000, "prompt_per_mtok": 2, "completion_per_mtok": 10},
+    {"slug": "anthropic/claude-haiku-5.5", "name": "Anthropic: Claude Haiku 5.5", "context_length": 200000, "prompt_per_mtok": 0.1, "completion_per_mtok": 0.5},
+    {"slug": "openrouter/auto", "name": "Auto Router", "context_length": 2000000, "prompt_per_mtok": null, "completion_per_mtok": null},
+    {"slug": "meta/muse-ember-1.1:free", "name": "Meta: Muse Ember 1.1 (free)", "context_length": 131072, "prompt_per_mtok": 0, "completion_per_mtok": 0}
+   ],
+   "fetched_at": "2026-11-16T09:12:04Z"
+  }
+ },
+ {
+  "request": "GET /api/projects/new/openrouter-models",
+  "note": "The New project dialog's picker reads the same catalog.",
+  "body": {"$fixture": "GET /api/openrouter/models?*"}
+ }
+]

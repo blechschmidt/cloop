@@ -99,6 +99,7 @@
         secState.sharing  = !!d.sharing;
         _secRenderBroker();
         _secRenderSecrets();
+        _secRenderORKey();
         return d;
       }).catch(err => _secFail('secSecretsEmpty', 'secSecretsTable', err, 'secrets'));
     }
@@ -2383,6 +2384,102 @@
       }).then(p => p.preview()).catch(() => toast('Could not load the offboarding panel', 'err'));
     }
 
+    // ── the OpenRouter key card (Task 20551) ──
+    //
+    // The key a person's OpenRouter runs spend, added, replaced and deleted
+    // here. On a hub with sign-on it is theirs alone; without one, nobody
+    // owns a secret and it is the hub's, shared. The key goes one way: sealed
+    // on arrival and never shown again, by this card or by any answer from
+    // the hub, so the field is a password field emptied after each try.
+    // Every write asks for a recent sign-in, and a refusal names what is wrong
+    // with the paste without quoting it. Replacing keeps the secret, its
+    // grants and the projects that spend it; the next dispatch spends the
+    // new key.
+    let orReplacing = '';
+
+    function _orKeys() {
+      const solo = !h.oidc();
+      return secState.secrets.filter(x => x.kind === 'openrouter_api_key' && (solo ? !x.personal : x.mine));
+    }
+
+    function _secRenderORKey() {
+      const list = document.getElementById('secORList');
+      if (!list) return;
+      const title = document.getElementById('secORTitle');
+      if (title) title.textContent = h.oidc() ? 'Your OpenRouter key' : 'The hub\u2019s OpenRouter key';
+      // Only sign-in can be asked for again.
+      const sudo = document.getElementById('secORSudo');
+      if (sudo) sudo.style.display = h.oidc() ? '' : 'none';
+      const keys = _orKeys().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+      list.innerHTML = keys.length ? keys.map((x, i) => {
+        const g = x.active_grants || 0;
+        return '<div class="sec-or-row" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;' +
+          'justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)">' +
+          '<span style="min-width:0;overflow-wrap:anywhere"><strong>' + esc(x.name) + '</strong>' +
+          (keys.length > 1 && i === 0 ? ' <span class="sec-chip">read for credit</span>' : '') +
+          '<span class="sec-hint" style="display:block;margin:2px 0 0">Added ' + esc(_secFmtTime(x.created_at)) +
+          ' \u00b7 ' + (g ? 'granted to ' + g + ' project' + (g === 1 ? '' : 's') : 'not granted to a project yet') +
+          '</span></span><span style="display:flex;gap:6px">' +
+          '<button class="btn" type="button" data-act="replaceORKey" data-arg="' + esc(x.id) + '">Replace</button>' +
+          '<button class="btn danger" type="button" data-act="deleteSecret" data-arg="' + esc(x.id) + '">Delete</button>' +
+          '</span></div>';
+      }).join('') : '<div class="sec-hint">No OpenRouter key yet. Add one to run projects on OpenRouter; ' +
+        'grant it to a project from that project\u2019s Overview.</div>';
+    }
+
+    function _orForm(show, label) {
+      const form = document.getElementById('secORForm');
+      const input = document.getElementById('secORKey');
+      const add = document.getElementById('secORAdd');
+      const err = document.getElementById('secORErr');
+      if (input) input.value = '';
+      if (err) err.textContent = '';
+      if (form) form.style.display = show ? '' : 'none';
+      if (add) add.style.display = show ? 'none' : '';
+      const l = document.getElementById('secORLabel');
+      if (l && label) l.textContent = label;
+      if (show && input) input.focus();
+    }
+
+    function addORKey() {
+      orReplacing = '';
+      _orForm(true, 'OpenRouter API key');
+    }
+
+    function replaceORKey(id) {
+      const sec = secState.secrets.filter(x => x.id === id)[0];
+      orReplacing = id;
+      _orForm(true, 'New key for ' + ((sec && sec.name) || id));
+    }
+
+    function cancelORKey() {
+      orReplacing = '';
+      _orForm(false);
+    }
+
+    function saveORKey() {
+      const input = document.getElementById('secORKey');
+      const err = document.getElementById('secORErr');
+      const key = ((input && input.value) || '').trim();
+      const say = m => { if (err) err.textContent = m; };
+      if (!key) { say('Paste the key first.'); return; }
+      if (!/^sk-or-/.test(key)) { say('An OpenRouter key starts sk-or- (sk-or-v1-\u2026); create one at openrouter.ai/settings/keys.'); return; }
+      const replacing = orReplacing;
+      const req = replacing
+        ? api('/api/secrets/' + encodeURIComponent(replacing) + '/renew', {token: key})
+        : api('/api/secrets', {
+          name: 'openrouter-key-' + Array.from(crypto.getRandomValues(new Uint8Array(3)), b => b.toString(16).padStart(2, '0')).join(''),
+          kind: 'openrouter_api_key', payload: key, personal: h.oidc(),
+        });
+      if (input) input.value = '';
+      req.then(ok).then(() => {
+        orReplacing = '';
+        _orForm(false);
+        toast(replacing ? 'OpenRouter key replaced' : 'OpenRouter key saved', 'ok');
+        loadSecrets(); loadGrants();
+      }).catch(e => say((e && e.message) || String(e)));
+    }
+
     const open = loadSecretsPanel;
 
     return h.mount({
@@ -2393,7 +2490,8 @@
       onRequestSecretChange, submitRequest, withdrawRequest, approveRequest, denyRequest, reviewRequest, reviewToken,
       closeRequestDecideModal, submitDecision, loadTokens, revokeToken, openTokenModal,
       closeTokenModal, submitToken, copyTokenPlaintext, loadSessions, revokeSession,
-      offboardPreview, openShareModal, closeShareModal, submitShare, stopSharing, giveBackShare
+      offboardPreview, openShareModal, closeShareModal, submitShare, stopSharing, giveBackShare,
+      addORKey, replaceORKey, cancelORKey, saveORKey
     }, 'secrets', `
       <div class="section">
         <div class="section-title" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
@@ -2412,6 +2510,27 @@
         </p>
 
         <div id="secBrokerBanner" class="sec-banner" style="display:none"></div>
+
+        <div class="sec-sub" id="secORSection" data-global-perm="secret.own" data-perm-hide>
+          <div class="sec-subtitle" id="secORTitle">Your OpenRouter key</div>
+          <p class="sec-hint">
+            The key your OpenRouter runs spend. It is sealed when you save it and never shown again, here or in
+            any answer from the hub. A run in a sandbox never receives it: the hub&rsquo;s model relay spends it
+            there.<span id="secORSudo"> Saving, replacing or deleting it asks you to confirm it is you.</span>
+          </p>
+          <div id="secORList"></div>
+          <div id="secORForm" style="display:none;margin-top:8px">
+            <label class="form-label" for="secORKey" id="secORLabel">OpenRouter API key</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input class="form-input" id="secORKey" type="password" autocomplete="off" spellcheck="false"
+                     maxlength="256" placeholder="sk-or-v1-&hellip;" style="flex:1 1 220px;min-width:0" data-enter="saveORKey">
+              <button class="btn primary" type="button" data-act="saveORKey">Save</button>
+              <button class="btn" type="button" data-act="cancelORKey">Cancel</button>
+            </div>
+            <div id="secORErr" class="form-hint" role="alert" style="color:var(--red);margin-top:4px;overflow-wrap:anywhere"></div>
+          </div>
+          <button class="btn" type="button" id="secORAdd" data-act="addORKey" style="margin-top:8px">Add an OpenRouter key</button>
+        </div>
 
         <div class="sec-sub" data-global-perm="secret.request" data-perm-hide>
           <div class="sec-subtitle">

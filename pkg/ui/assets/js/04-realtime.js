@@ -446,11 +446,18 @@ function handleRealtimeMsg(type, data, scope) {
         if (activeTab === 'secrets') panelIf('secrets', 'open');
         // The Overview's Claude credential card shows a grant (Task 20379).
         if (activeTab === 'overview') loadHarnessCred();
+        // An OpenRouter key added, replaced or deleted (Task 20551).
+        panelIf('openrouter', 'reread');
       } catch(_) {}
       // A request filed, decided, withdrawn or lapsed — or withdrawn by an
       // offboarding — moves the approvals count, which each client asks for
       // itself (Task 20427). Lease and grant churn does not.
       if (/^(request_|offboarded$)/.test((data && data.event) || '')) approvalsChanged(data);
+      break;
+    case 'openrouter_key':
+      // The figures of this person's own OpenRouter key, sent once a minute
+      // while a view shows them (Task 20551).
+      panelIf('openrouter', 'pushed', data);
       break;
     case 'budget_shares':
       // A budget share changed (Task 20535): an open Budget tab re-reads the

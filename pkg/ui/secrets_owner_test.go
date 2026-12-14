@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -36,9 +37,14 @@ type personalFixture struct {
 	srv     *Server
 	base    string
 	clients map[string]*http.Client
+	// idp and ts sign further people in, as loginAs does.
+	idp *uiFakeIdP
+	ts  *httptest.Server
 }
 
-func newPersonalFixture(t *testing.T) *personalFixture {
+// configure runs on the hub before anyone signs in: a field the handlers read
+// is set before the first request, with no data race against them.
+func newPersonalFixture(t *testing.T, configure ...func(*Server)) *personalFixture {
 	t.Helper()
 
 	t.Setenv(secretbroker.EnvPassphraseKey, "personal-secret-conformance-passphrase")
@@ -57,6 +63,9 @@ func newPersonalFixture(t *testing.T) *personalFixture {
 		t.Fatalf("authz.New: %v", err)
 	}
 	srv.Authz = resolver
+	for _, c := range configure {
+		c(srv)
+	}
 
 	// The hub's own project directory backs the broker the handlers open.
 	statedbtest.SeedDir(t, srv.WorkDir)
@@ -74,6 +83,8 @@ func newPersonalFixture(t *testing.T) *personalFixture {
 	return &personalFixture{
 		srv:  srv,
 		base: ts.URL,
+		idp:  idp,
+		ts:   ts,
 		clients: map[string]*http.Client{
 			// Two operators: the pair the isolation claim is about.
 			"alice": loginAs("sub-alice", "alice@corp.example", []string{"engineers"}),

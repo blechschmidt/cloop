@@ -343,6 +343,7 @@
             <option value="">All providers</option>
             <option value="anthropic">anthropic</option>
             <option value="openai">openai</option>
+            <option value="openrouter">openrouter</option>
             <option value="ollama">ollama</option>
             <option value="claudecode">claudecode</option>
             <option value="copilot">copilot</option>

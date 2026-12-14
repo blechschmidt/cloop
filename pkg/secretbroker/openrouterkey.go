@@ -3,6 +3,7 @@ package secretbroker
 // openrouterkey.go: the openrouter_api_key kind's payload (Task 20550).
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -39,4 +40,46 @@ func ValidateOpenRouterKey(payload []byte) error {
 		}
 	}
 	return nil
+}
+
+// OpenRouterKey opens an openrouter_api_key secret for the hub to ask
+// OpenRouter about it on its owner's behalf — the key's credit and rate limit,
+// and the model catalog (Task 20551) — and returns the bare key. The caller
+// sends it to OpenRouter and nowhere else, and zeroes the slice.
+//
+// owner is whose behalf: a person's identity takes a secret they own, and ""
+// — a hub without single sign-on, where there is nobody to own one — a shared
+// one. Owned, not merely spendable: a key shared with the owner (Task 20533)
+// is shared for their runs, and its credit and spend are its sharer's to see.
+// Someone else's personal secret is answered as not found.
+func (b *Broker) OpenRouterKey(ref, owner string) ([]byte, error) {
+	if b == nil {
+		return nil, fmt.Errorf("%w: no broker", ErrSecretNotFound)
+	}
+	sec, err := b.DescribeSecret(strings.TrimSpace(ref))
+	if err != nil {
+		return nil, err
+	}
+	owner = NormalizeOwner(owner)
+	switch {
+	case owner == "" && sec.Personal():
+		return nil, fmt.Errorf("%w: %s belongs to %s, and the hub asks about only shared keys for nobody in "+
+			"particular", ErrNotOwner, sec.Name, sec.Owner)
+	case owner != "" && !sec.OwnedBy(owner):
+		return nil, fmt.Errorf("%w: %q", ErrSecretNotFound, sec.Name)
+	case sec.Kind != KindOpenRouterKey:
+		return nil, fmt.Errorf("%w: %s is a %s secret, not an %s one", ErrInvalidKind, sec.Name, sec.Kind,
+			KindOpenRouterKey)
+	}
+	plaintext, err := b.openSealed(sec, useOwnerQuery)
+	if err != nil {
+		return nil, err
+	}
+	key := append([]byte(nil), bytes.TrimSpace(plaintext)...)
+	zero(plaintext)
+	if err := ValidateOpenRouterKey(key); err != nil {
+		zero(key)
+		return nil, fmt.Errorf("%w: %s: %v", ErrInvalidSecret, sec.Name, err)
+	}
+	return key, nil
 }

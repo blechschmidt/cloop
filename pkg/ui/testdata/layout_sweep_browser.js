@@ -539,12 +539,13 @@ const TAB_READY = {
   'replay': hasContent('#replayRuns', F.taskTitle),
   'provider-calls': hasContent('#pcTbody', F.model),
   'projects': hasContent('#projList', F.project),
-  'budget': `!!document.querySelector('#diskUsageBody .du-headline')`,
+  // With the hub's OpenRouter key's figures (Task 20551) drawn too.
+  'budget': `!!document.querySelector('#diskUsageBody .du-headline') && ${hasContent('#orBudgetKey', 'Credit left')}`,
   // The device's card, and the executor pool's (Task 20486) with its runners,
   // volumes and problems.
   'executors': `${hasContent('#execList', F.deviceName)} && ${hasContent('#poolList', F.poolName)}
     && ${hasContent('#poolList', 'stuck Pending')}`,
-  'secrets': hasContent('#secSecretsBody', F.secret),
+  'secrets': `${hasContent('#secSecretsBody', F.secret)} && ${hasContent('#secORList', F.secret + '_openrouter')}`,
   'audit': `document.querySelectorAll('#auditBody .audit-row').length > 0`,
   'quotas': hasContent('#quotaBody', F.email),
   'telemetry': hasContent('#telemetryBody', F.resultMarker),
@@ -722,6 +723,24 @@ const OPENERS = {
   'provider-model-overlay': {
     open: async () => { await openTab('overview'); await cdp.eval(`window.openProviderModelModal()`); },
     ready: visible('#provider-model-overlay select'),
+  },
+  'provider-model-overlay#openrouter': {
+    // The OpenRouter model picker in its place (Task 20551): the list open
+    // and full of the catalog's long names, at a phone's, a tablet's and a
+    // desktop's width.
+    widths: ['phone-360', 'tablet-768', 'desktop-1280'],
+    open: async () => {
+      await openTab('overview');
+      await cdp.eval(`window.openProviderModelModal()`);
+      await waitFor(visible('#pmProvider'), 'the provider select');
+      await cdp.eval(`(() => { const s = document.getElementById('pmProvider'); s.value = 'openrouter';
+        s.dispatchEvent(new Event('change', {bubbles: true})); return true; })()`);
+      await waitFor(visible('#pmModelOrQ'), 'the OpenRouter model picker');
+      await cdp.eval(`(document.getElementById('pmModelOrQ').focus(), true)`);
+      await type('#pmModelOrQ', '');
+    },
+    ready: `${visible('#pmModelOrList')} && document.querySelectorAll('#pmModelOrList [role="option"]').length >= 20
+      && ${hasContent('#pmModelOrList', F.orName)} && ${hasContent('#pmModelOrQ + .or-list + .or-hint', 'OpenRouter models')}`,
   },
   'review-gate-overlay': {
     open: async () => { await openTab('overview'); await cdp.eval(`window.openReviewGateModal()`); },

@@ -50,6 +50,8 @@
         document.getElementById('cfgCCModel').value = cfg.claudecode?.model || '';
         // GitHub Copilot (Task 20447)
         document.getElementById('cfgCopilotModel').value = cfg.copilot?.model || '';
+        // OpenRouter (Task 20551).
+        document.getElementById('cfgOpenRouterModel').value = cfg.openrouter?.model || '';
         // Anthropic
         document.getElementById('cfgAnthropicModel').value = cfg.anthropic?.model || '';
         document.getElementById('cfgAnthropicBase').value  = cfg.anthropic?.base_url || '';
@@ -205,6 +207,16 @@
     }
     function saveCopilotModel() {
       return saveConfigField('copilot.model', document.getElementById('cfgCopilotModel').value);
+    }
+    // OpenRouter's model (Task 20551): a slug, or empty to clear it. The
+    // field searches OpenRouter's catalog once it is clicked or typed in —
+    // the picker is deferred/openrouter.js, fetched then rather than with
+    // every visit to Settings.
+    function saveOpenRouterModel() {
+      return saveConfigField('openrouter.model', (document.getElementById('cfgOpenRouterModel').value || '').trim());
+    }
+    function pickOpenRouterModel() {
+      h.panelAct('openrouter', 'pick', 'cfgOpenRouterModel');
     }
 
     // Single sign-on settings (Task 20308).
@@ -2277,7 +2289,7 @@
 
     return h.mount({
       open, saveConfigField, saveAnthropicCfg, saveOpenAICfg, saveOllamaCfg, saveSTTCfg,
-      clearSTTCfg, confirmReset, saveProvider, saveCCModel, saveCopilotModel, loadOIDCSettings, oidcAddMapping,
+      clearSTTCfg, confirmReset, saveProvider, saveCCModel, saveCopilotModel, saveOpenRouterModel, pickOpenRouterModel, loadOIDCSettings, oidcAddMapping,
       saveOIDCSettings, oidcClearSecret, oidcTestIssuer, oidcEnforce, loadSCIM, scimMint, scimRotate, scimRevoke,
       holdPlace, holdRelease, loadTeams, teamCreate, teamEdit, teamDelete, teamAddMember, teamRemoveMember,
       loadStaticToken, retireStaticToken,
@@ -2322,6 +2334,7 @@
               <option value="copilot">copilot</option>
               <option value="anthropic">anthropic</option>
               <option value="openai">openai</option>
+              <option value="openrouter">openrouter</option>
               <option value="ollama">ollama</option>
             </select>
           </div>
@@ -2345,6 +2358,19 @@
           </div>
           <p class="form-hint">Runs the <code>copilot</code> CLI under its own sign-in (<code>copilot login</code>, or <code>COPILOT_GITHUB_TOKEN</code>). Empty uses the CLI's own default.</p>
           <button class="btn settings-save" data-act="saveCopilotModel">Save</button>
+        </div>
+
+        <div class="settings-section">
+          <h3>OpenRouter</h3>
+          <div class="form-group">
+            <label class="form-label" for="cfgOpenRouterModel">Model</label>
+            <input class="form-input" id="cfgOpenRouterModel" maxlength="200" placeholder="e.g. anthropic/claude-opus-5.5"
+                   data-act="pickOpenRouterModel" data-input="pickOpenRouterModel">
+          </div>
+          <p class="form-hint">The model OpenRouter runs use when a project names none, by its slug, such as
+            <code>anthropic/claude-opus-5.5</code>. Search OpenRouter&rsquo;s models, or type a slug. The key is yours,
+            not the project&rsquo;s: add it on the Secrets tab.</p>
+          <button class="btn settings-save" data-act="saveOpenRouterModel">Save</button>
         </div>
 
         <div class="settings-section">

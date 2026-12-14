@@ -442,6 +442,10 @@ func (s *Server) startClusterBus() {
 	// A budget share changed on another member (Task 20535): this member's
 	// dashboards of its people re-read their Budget tab.
 	n.Subscribe(busTopicBudgetShares, s.onBusBudgetShares)
+	// A person's dashboard asked another member for their OpenRouter key's
+	// figures (Task 20551): this member sends them to the person's sockets
+	// it holds.
+	n.Subscribe(busTopicOpenRouterWatch, s.onBusOpenRouterWatch)
 	// A firing on the leader created a task (Task 20545): this member's
 	// dashboards that may read the project hear of it.
 	n.Subscribe(busTopicScheduleInstance, s.onBusScheduleInstance)

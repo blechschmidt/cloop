@@ -180,3 +180,47 @@ func keysOf(m map[string]string) []string {
 	}
 	return out
 }
+
+// TestOpenRouterKeyOpensOnlyForItsOwner: the hub asks OpenRouter about a key
+// for its owner alone (Task 20551) — a person's own key, never a colleague's,
+// a key merely shared with them, or a shared key asked for in a person's name;
+// and on a hub without sign-on a shared key, never a person's.
+func TestOpenRouterKeyOpensOnlyForItsOwner(t *testing.T) {
+	b, _, _, _ := newTestBroker(t)
+	aliceKey, sharedKey := testOpenRouterKey(11), testOpenRouterKey(12)
+	mine := mintOpenRouter(t, b, "alice-openrouter", "alice@corp", aliceKey)
+	hub := mintOpenRouter(t, b, "hub-openrouter", "", sharedKey)
+	share(t, b, mine.ID, alice(), "bob@corp")
+	env, err := b.Mint(context.Background(), MintRequest{Name: "alice-env", Kind: KindEnv, Owner: "alice@corp",
+		Personal: true, Actor: "alice@corp", Payload: []byte(`{"OPENROUTER_API_KEY":"` + testOpenRouterKey(13) + `"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := b.OpenRouterKey(mine.ID, "alice@corp")
+	if err != nil || string(got) != aliceKey {
+		t.Fatalf("alice's own key for alice = %q, %v", got, err)
+	}
+	if got, err = b.OpenRouterKey("hub-openrouter", ""); err != nil || string(got) != sharedKey {
+		t.Fatalf("the shared key for nobody in particular = %q, %v", got, err)
+	}
+	for _, c := range []struct {
+		what, ref, owner string
+		want             error
+	}{
+		{"alice's key for bob, who it is shared with", mine.ID, "bob@corp", ErrSecretNotFound},
+		{"alice's key for carol", mine.ID, "carol@corp", ErrSecretNotFound},
+		{"alice's key for nobody in particular", mine.ID, "", ErrNotOwner},
+		{"the shared key in alice's name", hub.ID, "alice@corp", ErrSecretNotFound},
+		{"an env secret holding a key", env.ID, "alice@corp", ErrInvalidKind},
+		{"a secret that does not exist", "no-such-secret", "alice@corp", ErrSecretNotFound},
+	} {
+		got, err := b.OpenRouterKey(c.ref, c.owner)
+		if !errors.Is(err, c.want) || got != nil {
+			t.Errorf("%s = %q, %v; want %v", c.what, got, err, c.want)
+		}
+		if err != nil && (strings.Contains(err.Error(), aliceKey) || strings.Contains(err.Error(), sharedKey)) {
+			t.Errorf("%s: the refusal quotes a key: %v", c.what, err)
+		}
+	}
+}

@@ -149,6 +149,11 @@ var deferredScripts = []struct{ token, path string }{
 	{"devices.js", "assets/js/deferred/devices.js"},
 	// The Claude credential card and dialog (Task 20379).
 	{"harness.js", "assets/js/deferred/harness.js"},
+	// OpenRouter in the dashboard (Task 20551): the searchable model picker
+	// a model select gives way to, the catalog's prices for the cost card,
+	// and the credit of the person's own key on an OpenRouter project's
+	// Overview and the Budget tab.
+	{"openrouter.js", "assets/js/deferred/openrouter.js"},
 	// The offboarding form in the Secrets tab (Task 20261), deferred by Task
 	// 20379 to pay for the line above.
 	{"offboard.js", "assets/js/deferred/offboard.js"},

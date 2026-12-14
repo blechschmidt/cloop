@@ -699,14 +699,15 @@ act('openProviderModelModal', function() {
   openOverlay('provider-model-overlay', {dismiss: closeProviderModelModal});
 });
 
-// Effort is only honored by the agent-CLI providers, claudecode and copilot —
-// gray it out (but keep the saved value) for the others so the modal doesn't
-// imply support.
+// Effort is honored by the agent-CLI providers, claudecode and copilot, and
+// by openrouter, which sends it as the reasoning effort (Task 20551) — gray it
+// out (but keep the saved value) for the others so the modal doesn't imply
+// support.
 function updatePMEffortAvailability() {
   const prov   = (document.getElementById('pmProvider') || {}).value || 'claudecode';
   const effSel = document.getElementById('pmEffort');
   const hint   = document.getElementById('pmEffortHint');
-  const takes  = prov === 'claudecode' || prov === 'copilot';
+  const takes  = prov === 'claudecode' || prov === 'copilot' || prov === 'openrouter';
   if (effSel) effSel.disabled = !takes;
   if (hint) hint.style.display = takes ? 'none' : '';
 }
@@ -731,6 +732,7 @@ function populatePMModelDropdown(preselect) {
   sel.innerHTML = models.map(m =>
     '<option value="'+esc(m.value)+'"'+(m.value===preselect?' selected':'')+'>'+esc(m.label)+'</option>'
   ).join('');
+  orPick('pmModel', prov, preselect);
 }
 
 act('saveProviderModel', function() {
@@ -782,6 +784,7 @@ function rgModelOptions(preselect) {
   if (!chosen) list[0] = {value: '', label: '(the project\'s model' + (_currentModel ? ' — ' + _currentModel : '') + ')'};
   if (preselect && !list.some(m => m.value === preselect)) list.push({value: preselect, label: preselect});
   sel.innerHTML = list.map(m => '<option value="' + esc(m.value) + '"' + (m.value === preselect ? ' selected' : '') + '>' + esc(m.label) + '</option>').join('');
+  orPick('rgModel', prov, preselect);
 }
 
 act('onRGProviderChange', function() { rgModelOptions(''); });
@@ -909,6 +912,7 @@ function _npUpdateModels() {
     opt.textContent = m.label;
     sel.appendChild(opt);
   });
+  orPick('npModel', prov, '', 1);
 }
 // ── New Project → Access (Task 20187) ───────────────────────────────────────
 //

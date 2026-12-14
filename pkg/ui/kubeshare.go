@@ -804,11 +804,13 @@ func viewKubeShare(sec secretbroker.Secret) kubeShareView {
 	return v
 }
 
-// handleSecretRenew serves POST /api/secrets/{id}/renew (Task 20416).
+// handleSecretRenew serves POST /api/secrets/{id}/renew (Task 20416): a
+// Kubernetes share renewed, or an OpenRouter key replaced with the one in
+// the body's token (Task 20551).
 //
-// Who may: the owner of a personal share, or a holder of secret.grant for a
+// Who may: the owner of a personal secret, or a holder of secret.grant for a
 // shared one — the same people who may delete it. An administrator can delete
-// a colleague's personal share but not put a credential into it.
+// a colleague's personal secret but not put a credential into it.
 func (s *Server) handleSecretRenew(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	if id == "" {
@@ -836,10 +838,16 @@ func (s *Server) handleSecretRenew(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case target.Personal() && !target.OwnedBy(viewer.Identity):
 		apierror.WriteError(w, apierror.New(apierror.CodeForbidden,
-			"only its owner may renew a personal Kubernetes share; an administrator may delete it"))
+			"only its owner may renew or replace a personal secret; an administrator may delete it"))
 		return
 	case !target.Personal() && !s.holdsSharedSecretWrite(r):
 		denySharedSecret(w, authz.PermSecretGrant, "renewing one")
+		return
+	}
+	// An OpenRouter key is replaced, not renewed: its owner pastes the new
+	// one, under the same secret and grants (Task 20551).
+	if target.Kind == secretbroker.KindOpenRouterKey {
+		s.replaceOpenRouterKey(w, r, bs, target, req.Token)
 		return
 	}
 	share, isShare := kubeshare.FromMetadata(target.Metadata)

@@ -42,6 +42,7 @@ function panelHelpers() {
     fleet: d => d ? panelIf('executors', 'fleetBar', fleetAutoUpdate = d) : fleetAutoUpdate, oidc: () => myOIDC,
     known: () => !!myGlobalPerms, tab: () => activeTab, unauthorized: handleUnauthorized, filesChip: fmtFilesChip,
     billing: () => myBilling,
+    orPrices: m => { orPrices = m; appState && renderCost(appState); },
     pidx: () => noneOpen() ? null : _overviewIdx(),
     fw: {sum: _fwSum, form: _fwForm, read: _fwRead, refusal: _fwRefusal, meta: _fwMeta},
     quota: {label: _quotaLabel, labels: _quotaLabels, fmt: _quotaFmt, saturation: _quotaSaturation},
@@ -194,6 +195,21 @@ function harnessRefused(d, idx) {
   toast(d.summary || 'Refused: this sandbox has no usable Claude credential', 'err');
   loadHarnessCred({open: true, refusal: d, idx});
   return true;
+}
+
+// renderCost draws the estimated cost card; again when OpenRouter's prices
+// arrive (Task 20551).
+function renderCost(s) {
+  const ti = s.total_input_tokens || 0, to = s.total_output_tokens || 0;
+  const usd = estimateCost(s.provider || '', s.model || '', ti, to);
+  const costCard = document.getElementById('statCostCard');
+  if (usd !== null && (ti > 0 || to > 0)) {
+    costCard.style.display = '';
+    document.getElementById('statCost').textContent = usd === 0 ? '$0 (local)' : '$' + usd.toFixed(usd < 0.01 ? 4 : 2);
+    document.getElementById('statCostSub').textContent = (s.provider || '') + (s.model ? ' / '+s.model : '');
+  } else {
+    costCard.style.display = 'none';
+  }
 }
 
 // requestFullState reads the selected project's whole state and renders it.
@@ -389,16 +405,7 @@ function render(s) {
   document.getElementById('statTokens').textContent    = fmtNum(ti + to);
   document.getElementById('statTokensSub').textContent = ti > 0 ? fmtNum(ti)+' in / '+fmtNum(to)+' out' : '';
 
-  // Estimated cost
-  const usd = estimateCost(s.provider || '', s.model || '', ti, to);
-  const costCard = document.getElementById('statCostCard');
-  if (usd !== null && (ti > 0 || to > 0)) {
-    costCard.style.display = '';
-    document.getElementById('statCost').textContent = usd === 0 ? '$0 (local)' : '$' + usd.toFixed(usd < 0.01 ? 4 : 2);
-    document.getElementById('statCostSub').textContent = (s.provider || '') + (s.model ? ' / '+s.model : '');
-  } else {
-    costCard.style.display = 'none';
-  }
+  renderCost(s);
 
   // Event history: a project switch loads the newest page; rows written
   // later arrive as history_append pushes, never by re-reading (Task 20384).

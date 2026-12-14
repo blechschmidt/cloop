@@ -55,6 +55,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/pm"
 	"github.com/blechschmidt/cloop/pkg/projectconfine"
 	"github.com/blechschmidt/cloop/pkg/provider"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/quota"
 	"github.com/blechschmidt/cloop/pkg/ratelimit"
 	"github.com/blechschmidt/cloop/pkg/reqid"
@@ -1077,6 +1078,15 @@ type Server struct {
 	moveRunnerState *moveRunner
 	// moving caches the open moves for the projects list (Task 20496).
 	moving movingIndex
+
+	// openRouter is this member's OpenRouter model catalog and the figures
+	// of the keys its dashboards asked about (Task 20551). openRouterAPI,
+	// openRouterClient and openRouterNow are a test's fake OpenRouter, HTTP
+	// client and clock; empty and nil are the real ones. See openrouter_api.go.
+	openRouter       openRouterHub
+	openRouterAPI    string
+	openRouterClient *http.Client
+	openRouterNow    func() time.Time
 }
 
 // log returns s.Log, falling back to a default text logger if the field
@@ -1780,6 +1790,10 @@ func (s *Server) Run(ctx context.Context) error {
 	// the KMS metrics current, and the leader rewraps keys after a rotation
 	// of the KMS key (Task 20433). See kms.go.
 	go s.watchKMS(watcherCtx)
+	// Every member sends the people watching their OpenRouter key's credit
+	// on its dashboards the key's figures once a minute (Task 20551). See
+	// openrouter_api.go.
+	go s.watchOpenRouterKeys(watcherCtx)
 	s.startSessionJanitor(watcherCtx)
 	// Sweeps lapsed secret leases off live agents. Without it a lease TTL
 	// binds only the hub: an executor handed a fifteen-minute credential
@@ -4477,6 +4491,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			"model":  cfg.Copilot.Model,
 			"effort": cfg.Copilot.Effort,
 		},
+		// The model only (Task 20551): a person's OpenRouter key is a secret
+		// of theirs, on the Secrets tab, not the project's configuration.
+		"openrouter": map[string]string{
+			"model": cfg.OpenRouter.Model,
+		},
 	})
 }
 
@@ -4527,11 +4546,18 @@ func configKeyCarriesCredential(key string) bool {
 func applyUIConfigKey(cfg *config.Config, key, value string) error {
 	switch strings.ToLower(key) {
 	case "provider":
-		valid := map[string]bool{"anthropic": true, "openai": true, "ollama": true, "claudecode": true, "copilot": true}
-		if !valid[value] {
-			return fmt.Errorf("unknown provider %q — valid: anthropic, openai, ollama, claudecode, copilot", value)
+		if !dashboardProviders[value] {
+			return fmt.Errorf("unknown provider %q — valid: anthropic, openai, openrouter, ollama, claudecode, copilot", value)
 		}
 		cfg.Provider = value
+	case "openrouter.model":
+		// A slug (Task 20551), or empty to clear it.
+		if value = strings.TrimSpace(value); value != "" {
+			if err := openrouter.ValidateModel(value); err != nil {
+				return err
+			}
+		}
+		cfg.OpenRouter.Model = value
 	case "anthropic.api_key":
 		cfg.Anthropic.APIKey = value
 	case "anthropic.model":
@@ -4564,6 +4590,24 @@ func applyUIConfigKey(cfg *config.Config, key, value string) error {
 		cfg.Copilot.Effort = value
 	default:
 		return fmt.Errorf("unknown config key %q", key)
+	}
+	return nil
+}
+
+// dashboardProviders are the providers a dashboard may choose for a project.
+var dashboardProviders = map[string]bool{
+	"claudecode": true, "copilot": true, "anthropic": true, "openai": true, "openrouter": true, "ollama": true,
+}
+
+// checkProviderModel refuses a provider no dashboard offers, and a model the
+// provider could not be sent: an OpenRouter model is a slug, such as
+// anthropic/claude-opus-5.5 (Task 20551). Empty values are left to the caller.
+func checkProviderModel(providerName, model string) error {
+	if providerName != "" && !dashboardProviders[providerName] {
+		return fmt.Errorf("unsupported provider %q — valid: anthropic, claudecode, copilot, ollama, openai, openrouter", providerName)
+	}
+	if providerName == openrouter.ProviderName && strings.TrimSpace(model) != "" {
+		return openrouter.ValidateModel(strings.TrimSpace(model))
 	}
 	return nil
 }
@@ -5850,6 +5894,10 @@ func (s *Server) handleInit(w http.ResponseWriter, r *http.Request) {
 	}
 	if !provider.ValidEffort(req.Effort) {
 		jsonErr(w, "invalid effort "+strconv.Quote(req.Effort)+" — valid: "+strings.Join(provider.EffortLevels, ", "), http.StatusBadRequest)
+		return
+	}
+	if err := checkProviderModel(req.Provider, req.Model); err != nil {
+		jsonErr(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -7854,6 +7902,10 @@ func (s *Server) handleProjectNew(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, "invalid effort "+strconv.Quote(req.Effort)+" — valid: "+strings.Join(provider.EffortLevels, ", "), http.StatusBadRequest)
 		return
 	}
+	if err := checkProviderModel(req.Provider, req.Model); err != nil {
+		jsonErr(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	// Access (Task 20187): the executor to pin to and the grants to open. Both
 	// are gated on their own permissions rather than riding in on this route's
@@ -9799,13 +9851,9 @@ func (s *Server) handleProviderModelSet(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Whitelist providers to prevent garbage in state.json.
-	if req.Provider != "" {
-		switch req.Provider {
-		case "claudecode", "copilot", "anthropic", "openai", "ollama":
-		default:
-			jsonErr(w, "unsupported provider: "+req.Provider, http.StatusBadRequest)
-			return
-		}
+	if req.Provider != "" && !dashboardProviders[req.Provider] {
+		jsonErr(w, "unsupported provider: "+req.Provider, http.StatusBadRequest)
+		return
 	}
 	if req.Effort != nil && !provider.ValidEffort(*req.Effort) {
 		jsonErr(w, "invalid effort "+strconv.Quote(*req.Effort)+" — valid: "+strings.Join(provider.EffortLevels, ", "), http.StatusBadRequest)
@@ -9815,6 +9863,16 @@ func (s *Server) handleProviderModelSet(w http.ResponseWriter, r *http.Request) 
 	ps, err := state.Load(workDir)
 	if err != nil {
 		jsonErr(w, "no project found", http.StatusNotFound)
+		return
+	}
+	// The model is checked against the provider it will be sent to: an
+	// OpenRouter model is a slug (Task 20551).
+	effective := req.Provider
+	if effective == "" {
+		effective = ps.Provider
+	}
+	if err := checkProviderModel(effective, req.Model); err != nil {
+		jsonErr(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if req.Provider != "" {

@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -48,6 +50,13 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	defaultSelfExe = stub
+	// No test hub asks openrouter.ai for anything (Task 20551): a hub that
+	// names no OpenRouter of its own is answered 503 here, and the tests of
+	// the OpenRouter routes give theirs a fake.
+	noOpenRouter := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":{"code":503,"message":"no OpenRouter in pkg/ui's tests"}}`, http.StatusServiceUnavailable)
+	}))
+	defaultOpenRouterAPI = noOpenRouter.URL + "/api/v1"
 	// Every test here shares one isolated home, whose project registry fills
 	// up as the tests register projects, so whether the hub's host "serves a
 	// second project" (Task 20500) would depend on which tests ran first. The
@@ -59,6 +68,7 @@ func TestMain(m *testing.M) {
 	setHostSharing(func(string) bool { return false })
 
 	code := hometest.Isolate(m)
+	noOpenRouter.Close()
 	cleanup()
 	os.Exit(code)
 }

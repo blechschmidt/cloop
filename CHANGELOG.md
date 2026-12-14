@@ -638,6 +638,33 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **The dashboard offers OpenRouter: a searchable model picker, your own key
+  on the Secrets tab, and its credit beside your limits.** `openrouter` is a
+  choice wherever a provider is chosen: the New project dialog, the form that
+  initialises a project, the Overview's Provider & Model and Review gate
+  dialogs, and Settings, which also gets an OpenRouter model field. While the
+  provider is `openrouter`, the model field searches OpenRouter's catalog by
+  slug or name and shows each model's context length and price per million
+  tokens. When the catalog cannot be read it says why and takes a slug typed
+  in full, and the hub refuses a model that is not a slug. The catalog comes
+  from `GET /api/openrouter/models` (config.write on the project) and, for a
+  project not yet created, `GET /api/projects/new/openrouter-models`
+  (project.write). The hub fetches it with the caller's own key, or with none
+  when they hold none, and keeps it an hour on each hub member; a failed fetch
+  serves the last catalog marked stale and is not retried for a minute. Its
+  prices feed the Overview's cost estimate for an OpenRouter project. The
+  Secrets tab's OpenRouter key card adds, replaces and deletes a person's key
+  (the hub's, on a hub without single sign-on). Each write asks for a recent
+  sign-in, a replacement keeps the secret and its grants, and no answer or
+  page ever shows the key. `GET /api/openrouter/key` reports the credit left
+  under the key's limit, what it spent today, this week, this month and in
+  all, and its request limits, read from OpenRouter at most once a minute and
+  never with the key's masked label. The Budget tab and an OpenRouter
+  project's Overview show it, and the hub pushes it to that person's own
+  dashboards once a minute while they are connected (`openrouter_key`), so
+  nothing polls. Effort is now offered for OpenRouter, which sends it as the
+  reasoning effort (Task 20551).
+
 - **OpenRouter is a provider: `provider: openrouter` runs tasks on any model
   OpenRouter serves, with one key.** Set `openrouter.api_key`, or
   `OPENROUTER_API_KEY` or `CLOOP_OPENROUTER_API_KEY` in the environment (the
