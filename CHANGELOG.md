@@ -2444,6 +2444,43 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **A device with podman runs the hub's container payloads with it, with
+  nothing to set up by hand.** The service unit that `cloop executor agent
+  install` writes is hardened against everything a rootless engine does, so on
+  a device with podman installed every podman command failed with "cannot
+  clone: Operation not permitted", and the Executors panel left podman out.
+  When podman is installed and the agent does not run as root, the installer
+  (and so the install script) now writes a drop-in beside the unit,
+  `12-rootless-podman.conf`, that relaxes exactly what rootless podman needs
+  and says why for each line: user namespaces, the setuid `newuidmap` and
+  `newgidmap` (no `NoNewPrivileges`, and five capabilities in the bounding set
+  that only a setuid binary can reach), the mount and seccomp syscalls, setuid
+  files in images, netlink, a full `/proc` and `/dev`, and a delegated cgroup
+  for a sandbox's limits. It also gives the service user the lowest range of
+  subordinate IDs clear of every existing one. What the unit no longer gives
+  the hub's payloads, the agent restores: every host payload and every
+  terminal, beside a container too, runs in the host sandbox, kept to its
+  directory with no_new_privs and no way into a user namespace, so it cannot
+  plant what the agent runs next; a device that cannot give the sandbox
+  refuses them, and the installer and the agent say so. The harness installer
+  runs with no_new_privs and no user namespaces. An agent that systemd starts
+  without no_new_privs restricts its payloads the same way. `--podman=false`
+  withholds the drop-in, `install --upgrade --podman` adds it to a device
+  installed before podman was, and `--upgrade --sandbox` with a limit that
+  rules podman out removes it. The agent runs in a `supervisor` child of its
+  delegated cgroup (systemd 254 and later start it there; on an older one it
+  moves itself), and the container driver has podman make each sandbox's
+  cgroup under a `sandboxes` child beside it (podman's own `--cgroups=split`
+  moved the agent one level deeper with every sandbox); the driver also
+  refuses `--cgroups` in `extra_args`, builds a derived image for a rootless
+  podman on a network of the build's own instead of a named one, which buildah
+  refuses, and reports a failed start with podman's own `Error:` line rather
+  than the first line of its log. Both host-sandbox helpers hold the dynamic
+  loader's variables (`LD_*`, `GLIBC_TUNABLES`) while they start, so a cgo
+  build cannot be made to load a library before it has confined anything. A
+  device whose podman answers but could not apply a sandbox's limits now
+  leaves it out and says which command fixes that (Task 20554).
+
 - **An OpenRouter project's credential card asks for an OpenRouter key.** The
   Overview card and the dialog that grant a sandbox its credential said
   *Claude credential* for an `openrouter` project, asked for a token from

@@ -12,6 +12,11 @@ import (
 
 func TestMain(m *testing.M) {
 	InstallTestHelper()
+	if len(os.Args) == 2 && os.Args[1] == nsProbeArg {
+		// Started by TestRestrictHelperRefusesEveryWayIntoAUserNamespace,
+		// restricted or not: it reports and exits, never reaching m.Run.
+		os.Exit(probeUserNamespaces())
+	}
 	if len(os.Args) == 4 && os.Args[1] == byHandleArg {
 		// Started inside a sandbox by TestAFileOutsideTheGrantsCannotBeOpenedByItsHandle,
 		// by its arguments rather than its environment, which the sandbox

@@ -43,6 +43,16 @@ type Runtime struct {
 	// by an unprivileged host user. It changes the UID mapping strategy:
 	// see buildRunArgs.
 	Rootless bool
+	// CgroupParent is where a rootless podman makes each sandbox's cgroup
+	// (--cgroup-parent, with the cgroupfs manager), relative to the cgroup
+	// root; "" leaves the engine's default (Task 20554). Set for a rootless
+	// podman whose cgroup was delegated to it — an executor agent's unit with
+	// Delegate=yes — when there is no systemd user session to ask for a scope
+	// instead (cgroupparent.go). Without it podman puts the sandbox's cgroup
+	// beside the unit's, where this user may not create one, and every
+	// sandbox with a resource limit — which is every sandbox: the driver
+	// always caps PIDs — fails to start.
+	CgroupParent string
 }
 
 // String renders the runtime for logs and error messages.
@@ -87,7 +97,7 @@ func DetectRuntime(preferred string) (Runtime, error) {
 				"%w: configured runtime %q is not installed or not on PATH (%v) — install it or change executors.container.runtime",
 				ErrNoRuntime, preferred, err)
 		}
-		return Runtime{Name: name, Path: path, Rootless: isRootless(name)}, nil
+		return resolvedRuntime(name, path), nil
 	}
 
 	var tried []string
@@ -97,12 +107,23 @@ func DetectRuntime(preferred string) (Runtime, error) {
 			tried = append(tried, name)
 			continue
 		}
-		return Runtime{Name: name, Path: path, Rootless: isRootless(name)}, nil
+		return resolvedRuntime(name, path), nil
 	}
 	return Runtime{}, fmt.Errorf(
 		"%w: none of %s are installed — install podman (preferred, rootless) or docker, "+
 			"or bind this project to a different executor",
 		ErrNoRuntime, strings.Join(tried, ", "))
+}
+
+// resolvedRuntime is the Runtime for a binary DetectRuntime found.
+func resolvedRuntime(name, path string) Runtime {
+	rt := Runtime{Name: name, Path: path, Rootless: isRootless(name)}
+	if rt.Rootless {
+		// An error is the agent probe's to report; here it only means the
+		// engine keeps its default, and a start with a limit says why.
+		rt.CgroupParent, _ = SandboxCgroupParent()
+	}
+	return rt
 }
 
 // isSupportedRuntime reports whether name is on the allowlist.
@@ -164,7 +185,7 @@ func runCLI(ctx context.Context, rt Runtime, env []string, args ...string) (cliR
 			res.ExitCode = exitErr.ExitCode()
 			return res, nil
 		}
-		return res, fmt.Errorf("container: invoke %s %s: %w", rt.Name, args[0], err)
+		return res, fmt.Errorf("container: invoke %s %s: %w", rt.Name, subcommand(args), err)
 	}
 	return res, nil
 }
@@ -211,7 +232,7 @@ func runCLIStdin(ctx context.Context, rt Runtime, stdin string, args ...string) 
 			res.ExitCode = exitErr.ExitCode()
 			return res, nil
 		}
-		return res, fmt.Errorf("container: invoke %s %s: %w", rt.Name, args[0], err)
+		return res, fmt.Errorf("container: invoke %s %s: %w", rt.Name, subcommand(args), err)
 	}
 	return res, nil
 }
@@ -246,9 +267,58 @@ func runCLITimeout(ctx context.Context, rt Runtime, d time.Duration, args ...str
 	defer cancel()
 	res, err := runCLI(tctx, rt, nil, args...)
 	if err != nil && tctx.Err() != nil && ctx.Err() == nil {
-		return res, fmt.Errorf("container: %s %s timed out after %s: %w", rt.Name, args[0], d, tctx.Err())
+		return res, fmt.Errorf("container: %s %s timed out after %s: %w", rt.Name, subcommand(args), d, tctx.Err())
 	}
 	return res, err
+}
+
+// subcommand names a runtime call for a message: its first word that is not a
+// flag, since a global flag such as --cgroup-manager may come before it.
+func subcommand(args []string) string {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return a
+		}
+	}
+	if len(args) > 0 {
+		return args[0]
+	}
+	return ""
+}
+
+// failureLine picks the line of a runtime's stderr that says why it failed.
+//
+// Both runtimes print their own failure as an "Error: …" line (docker:
+// "docker: Error response from daemon: …"), and podman can print any number
+// of log lines before it ("time=… level=…") about things that did not stop it
+// — on a rootless podman with no session bus, one about a socket it could not
+// dial, "permission denied", which read as the failure sent an operator to
+// fix socket permissions when netavark had failed (Task 20554). So the
+// error line wins, then the first line that is not a log line, then the
+// first line.
+func failureLine(s string) string {
+	var plain string
+	for _, line := range strings.Split(s, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case t == "":
+			continue
+		case strings.HasPrefix(t, "Error:") || strings.Contains(t, "Error response from daemon"):
+			return t
+		case plain == "" && !isRuntimeLogLine(t):
+			plain = t
+		}
+	}
+	if plain != "" {
+		return plain
+	}
+	return firstLine(s)
+}
+
+// isRuntimeLogLine reports whether a stderr line is one of podman's logrus
+// lines, `time="…" level=… msg="…"`.
+func isRuntimeLogLine(line string) bool {
+	return strings.HasPrefix(line, "time=") && strings.Contains(line, " level=")
 }
 
 // firstLine returns s trimmed to its first non-empty line, for turning a

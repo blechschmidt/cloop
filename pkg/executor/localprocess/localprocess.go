@@ -102,6 +102,30 @@ type Executor struct {
 	// Empty checks nothing. Guarded by mu, since the hub sets it on the
 	// shared executor after other entry points may already have used it.
 	controlPlaneDir string
+
+	// restrictPayloads starts every process that is not in the host sandbox
+	// through hostsandbox's restrict helper (Task 20554): an executor agent
+	// whose unit gave up NoNewPrivileges and RestrictNamespaces=~user so that
+	// rootless podman can run puts both back on what the hub runs. Guarded by
+	// mu.
+	restrictPayloads bool
+}
+
+// SetRestrictPayloads makes every process this executor starts outside the
+// host sandbox run with no_new_privs and no way to create or join a user
+// namespace (Task 20554), or stops it. A process in the host sandbox has
+// no_new_privs either way, and the filter when its HostSandbox asks. A process
+// the helper cannot be found for is refused rather than started without them.
+func (e *Executor) SetRestrictPayloads(on bool) {
+	e.mu.Lock()
+	e.restrictPayloads = on
+	e.mu.Unlock()
+}
+
+func (e *Executor) wantsRestrictedPayloads() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.restrictPayloads
 }
 
 // SetControlPlaneDir tells the executor which directory is the hub's own, so
@@ -537,6 +561,18 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, collector *sub
 			removeGitCA(gitCADir)
 			removeEgressTrust(egressTrustDir)
 			return executor.Handle{}, err
+		}
+	} else if e.wantsRestrictedPayloads() {
+		// Outside the sandbox, no_new_privs and no user namespaces (Task
+		// 20554). Refused rather than started without them: the agent asked
+		// because its own unit no longer gives them.
+		if err := hostsandbox.WithRestrictions(cmd); err != nil {
+			_ = pipeR.Close()
+			_ = pipeW.Close()
+			removeGitCA(gitCADir)
+			removeEgressTrust(egressTrustDir)
+			return executor.Handle{}, fmt.Errorf("localprocess: start %q with no_new_privs and no user namespaces: %w",
+				spec.Argv[0], err)
 		}
 	}
 

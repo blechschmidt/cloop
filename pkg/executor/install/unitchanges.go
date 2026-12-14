@@ -40,6 +40,7 @@ const (
 const (
 	changePacketFilter  = "packet-filter"
 	changeHostSandbox   = "host-sandbox"
+	changePodman        = "podman"
 	changeChannel       = "channel"
 	changeSandbox       = "sandbox"
 	changeHelperService = "helper-service"
@@ -53,6 +54,20 @@ type unitChanges struct {
 	packetFilter        *dropInChange
 	packetFilterGranted bool
 
+	// podman is the rootless-podman grant's change (Task 20554), nil for
+	// none; podmanGranted whether the device has it afterwards. podmanIDs
+	// says the service user still needs subordinate IDs, which applying the
+	// set gives it, and podmanIDResult what it was given.
+	podman         *dropInChange
+	podmanGranted  bool
+	podmanIDs      bool
+	podmanIDResult SubIDResult
+	// podmanUser is the user the installed unit runs the agent as, "" when
+	// there is no unit to read it from and the upgrade's own Spec says;
+	// podmanUserAllowed whether that user can have the grant.
+	podmanUser        string
+	podmanUserAllowed bool
+
 	channelChanged              bool
 	channelBefore, channelAfter provenance.Channel
 
@@ -65,7 +80,7 @@ type unitChanges struct {
 	applied bool
 }
 
-func (u *unitChanges) empty() bool { return u == nil || len(u.files) == 0 }
+func (u *unitChanges) empty() bool { return u == nil || (len(u.files) == 0 && !u.podmanIDs) }
 
 // planUnitChanges decides every change the options ask for. Nothing is
 // written.
@@ -94,6 +109,58 @@ func (in *Installer) planUnitChanges(s Spec, out Output, opts UpgradeOptions) (*
 		u.files = append(u.files, hs)
 	}
 
+	// The device's own limit on where payloads run, planned before the
+	// podman grant below, which follows it.
+	sb, sbBefore, sbAfter, err := in.planSandbox(s, out, opts.Sandbox)
+	if err != nil {
+		return nil, err
+	}
+
+	// The rootless-podman grant (Task 20554): changed only when asked, like
+	// the packet filter, since it widens what the agent may do — except that
+	// a limit the operator sets now, which rules podman out, takes back the
+	// grant it made pointless.
+	podman := opts.Podman
+	if !PodmanAllowedBy(sbAfter) {
+		switch {
+		case podman == PodmanGrant:
+			return nil, fmt.Errorf("install: --podman relaxes the unit for an engine this device never runs: "+
+				"its own limit runs payloads only %s", sbAfter.Where())
+		case podman == PodmanKeep && opts.Sandbox.Set:
+			podman = PodmanWithdraw
+		}
+	}
+	// The grant is for the user the installed unit runs the agent as, which
+	// an upgrade is not told: its --user is only the default. Never root.
+	ps := s
+	if user, ok := in.installedUnitUser(s); ok {
+		ps.User = user
+		u.podmanUser = user
+	}
+	u.podmanUserAllowed = PodmanUserAllowed(ps.User)
+	if !u.podmanUserAllowed {
+		switch {
+		case podman == PodmanGrant:
+			return nil, errPodmanForRoot(ps.User)
+		case podman == PodmanKeep && out == OutputSystemd:
+			podman = PodmanWithdraw
+		}
+	}
+	pd, podmanAfter, err := in.planPodman(ps, out, podman)
+	if err != nil {
+		return nil, err
+	}
+	u.podmanGranted = podmanAfter
+	if pd != nil {
+		u.podman = pd
+		u.files = append(u.files, pd)
+	}
+	if podman == PodmanGrant {
+		if u.podmanIDs, err = in.subIDsMissing(ps); err != nil {
+			return nil, err
+		}
+	}
+
 	ch, before, after, err := in.planChannel(s, out, opts.Channel)
 	if err != nil {
 		return nil, err
@@ -104,12 +171,8 @@ func (in *Installer) planUnitChanges(s Spec, out Output, opts UpgradeOptions) (*
 		u.files = append(u.files, ch)
 	}
 
-	// The device's own limit on where payloads run (Task 20553): changed
-	// only when the operator names one, like the channel.
-	sb, sbBefore, sbAfter, err := in.planSandbox(s, out, opts.Sandbox)
-	if err != nil {
-		return nil, err
-	}
+	// The device's own limit on where payloads run (Task 20553), planned
+	// above: changed only when the operator names one, like the channel.
 	u.sandboxBefore, u.sandboxAfter = sbBefore, sbAfter
 	if sb != nil {
 		u.sandboxChanged = true
@@ -249,6 +312,20 @@ func (in *Installer) applyUnitChanges(s Spec, u *unitChanges) error {
 	if u.empty() {
 		return nil
 	}
+	// Before the drop-in that lets podman map them: an agent restarted with
+	// the grant and no IDs would come back with a podman that cannot start.
+	// Kept on a rollback — the store podman lays out is owned by them.
+	if u.podmanIDs {
+		ids := s
+		if u.podmanUser != "" {
+			ids.User = u.podmanUser
+		}
+		res, err := in.ensureSubordinateIDs(ids)
+		if err != nil {
+			return err
+		}
+		u.podmanIDResult = res
+	}
 	if u.helperWithdraw {
 		// Disarmed while its unit file still exists, so systemctl can find it.
 		_ = in.run("systemctl", "disable", "--now", s.UpgradeHelperPathUnitName())
@@ -308,6 +385,15 @@ func (u *unitChanges) describe(dryRun bool) []string {
 		return nil
 	}
 	var out []string
+	if u.podmanIDs {
+		switch r := u.podmanIDResult; {
+		case dryRun:
+			out = append(out, "would give the agent's user subordinate IDs for rootless podman to map")
+		case r.Added:
+			out = append(out, fmt.Sprintf("gave the agent's user subordinate IDs %d-%d for rootless podman",
+				r.Start, r.Start+r.Count-1))
+		}
+	}
 	helperSaid := false
 	for _, c := range u.files {
 		switch c.kind {
@@ -315,6 +401,8 @@ func (u *unitChanges) describe(dryRun bool) []string {
 			out = append(out, c.describe(dryRun))
 		case changeHostSandbox:
 			out = append(out, c.describeHostSandbox(dryRun))
+		case changePodman:
+			out = append(out, c.describePodman(dryRun))
 		case changeChannel:
 			out = append(out, c.describeChannel(dryRun))
 		case changeSandbox:

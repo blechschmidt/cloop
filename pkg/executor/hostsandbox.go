@@ -45,6 +45,11 @@ type HostSandbox struct {
 	// PassEnv names variables of the hub's own environment the workload
 	// inherits beyond the default few (executors.host_sandbox.pass_env).
 	PassEnv []string
+	// DenyUserNamespaces keeps the workload from creating or joining a user
+	// namespace (Task 20554). An executor agent whose unit gave up
+	// RestrictNamespaces=~user for rootless podman sets it on every payload it
+	// confines, and so on a terminal opened beside one.
+	DenyUserNamespaces bool
 }
 
 // LabelHostSandbox marks a workload the host sandbox confines, for the

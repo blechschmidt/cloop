@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -27,9 +28,11 @@ import (
 	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/agent"
+	"github.com/blechschmidt/cloop/pkg/executor/container"
 	"github.com/blechschmidt/cloop/pkg/executor/install"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/executorstore"
+	"github.com/blechschmidt/cloop/pkg/hostsandbox"
 	"github.com/blechschmidt/cloop/pkg/provenance"
 	"github.com/blechschmidt/cloop/pkg/state"
 	"github.com/blechschmidt/cloop/pkg/statedb"
@@ -395,11 +398,23 @@ or when the control plane revokes its credential.`,
 				"warning: %v; following the stable channel\n", chErr)
 		}
 
+		// What the agent restores on its host payloads when its unit gave it
+		// up for rootless podman (Task 20554): asked for by the podman
+		// drop-in, by way of the environment like the channel, or by the
+		// agent itself when systemd started it without no_new_privs, as a
+		// unit relaxed by hand for an engine does.
+		restrictPayloads := agentRestrictsPayloads()
+		// A rootless podman's sandboxes get their cgroups in the one the
+		// unit delegated to the agent, laid out by the driver the first
+		// time one starts; no other process's cgroup is rearranged.
+		container.UseDelegatedCgroup()
+
 		dim := color.New(color.Faint)
 		a, err := agent.New(agent.Config{
 			Channel:           channel,
 			SandboxPin:        sandboxPin,
 			EnrollmentSandbox: enrollmentSandbox,
+			RestrictPayloads:  restrictPayloads,
 			Server:            server,
 			Token:             token,
 			TokenFile:         strings.TrimSpace(tokenFile),
@@ -440,6 +455,21 @@ or when the control plane revokes its credential.`,
 		fmt.Println()
 		if len(caps.ContainerRuntimes) > 0 {
 			fmt.Printf("  runtimes: %s\n", strings.Join(caps.ContainerRuntimes, ", "))
+		}
+		// An engine on PATH that this agent cannot drive, and why: the
+		// journal is where the operator who can fix it looks (Task 20554).
+		for _, engine := range sortedEngineIssues(caps.ContainerRuntimeIssues) {
+			fmt.Printf("  %s: unavailable: %s\n", engine, caps.ContainerRuntimeIssues[engine])
+		}
+		if restrictPayloads {
+			if err := hostsandbox.Available(); err != nil {
+				fmt.Printf("  host payloads: refused: the agent keeps them in the host sandbox, its unit having "+
+					"given up no_new_privs and user namespaces for rootless podman, and this machine cannot "+
+					"give it (%v)\n", err)
+			} else {
+				fmt.Printf("  host payloads: kept to their project, with no_new_privs and no user namespaces, " +
+					"by the agent (its unit gave them up for rootless podman)\n")
+			}
 		}
 		if len(caps.Harnesses) > 0 {
 			fmt.Printf("  harnesses: %s\n", strings.Join(caps.Harnesses, ", "))
@@ -904,4 +934,31 @@ func init() {
 	executorAgentsCmd.Flags().Bool("inventory", false,
 		"show each device's hardware and installed harnesses")
 	executorCmd.AddCommand(executorAgentsCmd)
+}
+
+// sortedEngineIssues orders the engines with an issue, for a stable banner.
+func sortedEngineIssues(issues map[string]string) []string {
+	out := make([]string, 0, len(issues))
+	for engine := range issues {
+		out = append(out, engine)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// agentRestrictsPayloads decides whether the agent restores on its host
+// payloads what its unit gave up for rootless podman (Task 20554): when the
+// installer's drop-in asks, or when systemd started the agent — a service,
+// INVOCATION_ID set — without no_new_privs, which an unprivileged agent's
+// unit only ever does for an engine. Not as root, whose payloads no flag
+// would hold anyway, nor outside systemd, where nobody promised the flag.
+func agentRestrictsPayloads() bool {
+	if hostsandbox.RestrictPayloadsRequested(os.Getenv(hostsandbox.RestrictPayloadsEnv)) {
+		return true
+	}
+	if os.Getenv("INVOCATION_ID") == "" || os.Geteuid() == 0 {
+		return false
+	}
+	has, err := hostsandbox.ProcessHasNoNewPrivs()
+	return err == nil && !has
 }

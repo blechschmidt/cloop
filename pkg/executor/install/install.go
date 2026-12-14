@@ -242,6 +242,17 @@ type Spec struct {
 	// set it.
 	Channel provenance.Channel
 
+	// RootlessPodman lets the agent drive a rootless podman (Task 20554): the
+	// service user is given subordinate IDs for podman to map, and systemd
+	// output writes PodmanDropIn beside the unit, relaxing the hardening a
+	// rootless engine cannot run under and asking the agent to set
+	// no_new_privs on the host payloads it starts itself. A plan without it
+	// removes a drop-in an earlier install left. `cloop executor agent
+	// install` grants it when podman is installed and the device's own
+	// sandbox limit allows it, unless told --podman=false; the zero value
+	// withholds it.
+	RootlessPodman bool
+
 	// Sandbox is the device's own limit on where its payloads run (Task
 	// 20553): only on its host, or only in a container, optionally under
 	// one engine and runtime. systemd output writes it as a drop-in beside
@@ -392,6 +403,13 @@ func (s Spec) normalize(requireServer bool) (Spec, error) {
 		return Spec{}, fmt.Errorf("install: --sandbox: %w", err)
 	}
 	out.Sandbox = out.Sandbox.Normalized()
+	if out.RootlessPodman && !PodmanAllowedBy(out.Sandbox) {
+		return Spec{}, fmt.Errorf("install: --podman relaxes the unit for an engine this device never runs: "+
+			"its own limit runs payloads only %s", out.Sandbox.Where())
+	}
+	if out.RootlessPodman && !PodmanUserAllowed(out.User) {
+		return Spec{}, errPodmanForRoot(out.User)
+	}
 	// An enrollment that asks for a limit is installed only with it, so a
 	// command copied without its --sandbox flags, or provisioning written
 	// before limits existed, stops here rather than enrolling the device
@@ -425,6 +443,18 @@ func (s Spec) UnitFileName() string { return s.ServiceName + ".service" }
 
 // UnitPath is the absolute path the unit is written to.
 func (s Spec) UnitPath() string { return filepath.Join(s.UnitDir, s.UnitFileName()) }
+
+// ServiceUser is the user the agent runs as, before Normalize has filled it
+// in: --user, or else the service's name.
+func (s Spec) ServiceUser() string {
+	if u := strings.TrimSpace(s.User); u != "" {
+		return u
+	}
+	if n := strings.TrimSpace(s.ServiceName); n != "" {
+		return n
+	}
+	return DefaultServiceName
+}
 
 // InitScriptPath is where OutputShell writes its script.
 func (s Spec) InitScriptPath() string { return filepath.Join(s.InitDir, s.ServiceName) }
@@ -564,6 +594,14 @@ func BuildPlan(spec Spec, out Output) (Plan, error) {
 			})
 		} else {
 			p.Remove = append(p.Remove, s.PacketFilterDropInPath())
+		}
+		// The rootless-podman grant (Task 20554), the same way.
+		if s.RootlessPodman {
+			p.Artifacts = append(p.Artifacts, Artifact{
+				Path: s.PodmanDropInPath(), Mode: UnitFileMode, Content: PodmanDropIn(s),
+			})
+		} else {
+			p.Remove = append(p.Remove, s.PodmanDropInPath())
 		}
 		// The unit above allows the Landlock calls itself, so the drop-in an
 		// upgrade wrote onto an older unit has nothing left to add (Task 49).

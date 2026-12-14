@@ -151,6 +151,13 @@ type UpgradeOptions struct {
 	// pkg/executor/remote/upgradeproto.go.
 	ProvenanceEstablished bool
 
+	// Podman grants or withdraws the rootless-podman drop-in (Task 20554), and
+	// with a grant gives the service user subordinate IDs if it has none. The
+	// zero value leaves the device as it is: like the packet filter, the grant
+	// widens what the agent may do, and an upgrade the hub asked for never
+	// carries it.
+	Podman PodmanChange
+
 	// PacketFilter grants or withdraws the packet-filter drop-in (Task 20352)
 	// as part of the upgrade. The zero value leaves it as the device has it.
 	//
@@ -333,6 +340,18 @@ type UpgradeResult struct {
 	// meaningful for OutputSystemd.
 	PacketFilterGranted bool
 
+	// PodmanChanged reports that the upgrade wrote or removed the
+	// rootless-podman drop-in (Task 20554), and PodmanGranted whether the
+	// device has it once the upgrade is done. systemd output only.
+	PodmanChanged bool
+	PodmanGranted bool
+	// PodmanUserAllowed reports whether the agent runs as a user the grant
+	// is for: not root (PodmanUserAllowed).
+	PodmanUserAllowed bool
+	// Staged reports that the upgrade was of a staged tree (Root set), for
+	// another machine whose kernel and services this one says nothing about.
+	Staged bool
+
 	// ChannelChanged reports that the upgrade moved the device to another
 	// update channel, and Channel is the channel it follows afterwards.
 	ChannelChanged bool
@@ -456,6 +475,9 @@ func (in *Installer) Upgrade(spec Spec, out Output, opts UpgradeOptions) (Upgrad
 		return res, err
 	}
 	res.PacketFilterGranted = units.packetFilterGranted
+	res.PodmanGranted = units.podmanGranted
+	res.PodmanUserAllowed = units.podmanUserAllowed
+	res.Staged = in.staged()
 	res.Channel = units.channelAfter
 	res.Sandbox = units.sandboxAfter
 	res.RemoteUpgradeInstalled = units.helperAfter
@@ -654,6 +676,10 @@ func (in *Installer) noteUnitChanges(res *UpgradeResult, units *unitChanges, dry
 			res.PacketFilterGranted = pf.grantedAfter
 		}
 	}
+	if pd := units.podman; pd != nil && !dryRun {
+		res.PodmanChanged = true
+		res.PodmanGranted = pd.grantedAfter
+	}
 	if dryRun {
 		return
 	}
@@ -671,6 +697,10 @@ func (in *Installer) forgetUnitChanges(res *UpgradeResult, units *unitChanges) {
 	if pf := units.packetFilter; pf != nil {
 		res.PacketFilterChanged, res.PacketFilterChange = false, ""
 		res.PacketFilterGranted = pf.grantedBefore
+	}
+	if pd := units.podman; pd != nil {
+		res.PodmanChanged = false
+		res.PodmanGranted = pd.grantedBefore
 	}
 	if units.channelChanged {
 		res.ChannelChanged = false

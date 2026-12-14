@@ -89,12 +89,20 @@ func confineAndExec(p Policy) error {
 	if err := restrict(p); err != nil {
 		return err
 	}
+	if p.DenyUserNamespaces {
+		if err := denyUserNamespaces(); err != nil {
+			return err
+		}
+	}
 	env := make([]string, 0, len(os.Environ()))
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, EnvPolicy+"=") {
 			env = append(env, kv)
 		}
 	}
+	// The loader's variables were held while this binary started (Wrap):
+	// the workload gets them back, now that it is confined.
+	env = restoreLoaderEnv(env)
 	if err := syscall.Exec(program, p.Argv, env); err != nil {
 		return fmt.Errorf("start %s: %w", p.Argv[0], err)
 	}
@@ -532,7 +540,9 @@ func Wrap(cmd *exec.Cmd, helper string, p Policy) error {
 	if env == nil {
 		env = os.Environ()
 	}
-	cmd.Env = append(append([]string(nil), env...), EnvPolicy+"="+enc)
+	// Not as the workload's yet: a cgo build of this binary would have its
+	// loader act on them before the helper confines anything (restrict.go).
+	cmd.Env = append(holdLoaderEnv(env), EnvPolicy+"="+enc)
 	cmd.Path = helper
 	cmd.Args = []string{helper, Arg}
 	cmd.Err = nil

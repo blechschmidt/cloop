@@ -206,10 +206,7 @@ func (a *Agent) handleAttachOpen(ctx context.Context, sess *deviceSession, frame
 	cmd.Env = attachEnv(workDir, payload)
 
 	proc := &attachProc{id: payload.SessionID, handleID: frame.Handle, cmd: cmd, done: make(chan struct{})}
-	// A terminal beside a workload kept to its project (Task 20500) is kept
-	// to the same reach: on a device that serves other projects, a shell as
-	// this agent's user would read every one of them.
-	if conf := wl.confinedSpec(); conf != nil {
+	if conf := a.terminalConfinement(wl, workDir); conf != nil {
 		conf.Argv, conf.Env = argv, cmd.Env
 		dir, serr := localprocess.SandboxCommand(cmd, *conf)
 		if serr != nil {
@@ -444,6 +441,27 @@ func attachEnv(workDir string, payload remote.AttachOpenPayload) []string {
 		env = append(env, "TERM="+term)
 	}
 	return env
+}
+
+// terminalConfinement is the host sandbox a terminal opened beside wl, in
+// workDir, starts in; nil for none.
+//
+// Beside a workload kept to its project (Task 20500) it gets the same reach:
+// on a device that serves other projects, a shell as this agent's user would
+// read every one of them. And on a device whose unit gave up no_new_privs and
+// user namespaces for rootless podman (Task 20554), every terminal — beside a
+// container too — is kept to the workload's directory, with no user
+// namespace: a shell with this agent's reach could write what the agent runs
+// next without either, a program on its PATH or podman's configuration in its
+// home.
+func (a *Agent) terminalConfinement(wl *workload, workDir string) *executor.Spec {
+	if conf := wl.confinedSpec(); conf != nil {
+		return conf
+	}
+	if a.cfg.RestrictPayloads {
+		return &executor.Spec{WorkDir: workDir, HostSandbox: &executor.HostSandbox{DenyUserNamespaces: true}}
+	}
+	return nil
 }
 
 // defaultAgentShell is what a session runs when the hub named no command.

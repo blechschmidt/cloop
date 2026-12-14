@@ -40,5 +40,8 @@ func InstallTestHelper() {
 	if IsInvocation(os.Args) {
 		os.Exit(Main())
 	}
+	if IsRestrictInvocation(os.Args) {
+		os.Exit(RestrictMain(os.Args))
+	}
 	testHelperInstalled.Store(true)
 }

@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -27,6 +29,7 @@ import (
 
 	"github.com/blechschmidt/cloop/pkg/executor/agent"
 	"github.com/blechschmidt/cloop/pkg/executor/install"
+	"github.com/blechschmidt/cloop/pkg/hostsandbox"
 	"github.com/blechschmidt/cloop/pkg/provenance"
 	"github.com/blechschmidt/cloop/pkg/upgrade"
 )
@@ -56,6 +59,14 @@ device needs to stay enrolled across reboots:
     keeps the capability to itself: nothing it starts receives it except nft,
     so a workload never holds it. --packet-filter=false withholds it, and the
     device then refuses every sandbox with a firewall
+  * when podman is installed (or with --podman) and the agent does not run
+    as root, a drop-in that relaxes the unit for rootless podman — user
+    namespaces, the setuid newuidmap(1), mounts, a cgroup of the agent's own
+    for sandboxes' limits — and subordinate IDs for the service user to map.
+    The agent then puts back on what it starts on the host what the unit no
+    longer gives it: every payload and terminal is kept to its directory in
+    the host sandbox, with no_new_privs and no user namespaces.
+    --podman=false withholds it
   * a root helper (<service>-upgrade.path and .service) that carries out an
     upgrade the hub asks for, which the unprivileged agent cannot do itself:
     it fetches the named build from cloop's repository, verifies its signature
@@ -85,10 +96,11 @@ unit file and the credential are left exactly as they are, because re-rendering
 the unit needs the control-plane URL and certificate pin from an enrollment
 bundle that nobody still has months later. A unit change means re-running a full
 install with the bundle. The exceptions are the firewall grant, the update
-channel, the sandbox limit and the remote-upgrade helper, which are files beside
-the unit precisely so that --upgrade with --packet-filter, --channel, --sandbox
-or --remote-upgrade can add them (and take them away) without the bundle; a plain
---upgrade, and every upgrade the hub asks for, leaves them as they are.
+channel, the sandbox limit, the rootless-podman grant and the remote-upgrade
+helper, which are files beside the unit precisely so that --upgrade with
+--packet-filter, --channel, --sandbox, --podman or --remote-upgrade can add them
+(and take them away) without the bundle; a plain --upgrade, and every upgrade the
+hub asks for, leaves them as they are.
 
 It is idempotent — an upgrade to the identical binary copies nothing and
 restarts nothing — and it refuses rather than half-installing a device that was
@@ -132,6 +144,10 @@ Examples:
   # Let a device installed before the default changed install sandbox
   # firewalls. No bundle needed; restarts the agent even if its build is current.
   sudo cloop executor agent install --upgrade --packet-filter
+
+  # Let a device installed before podman was on it run container payloads with
+  # rootless podman. No bundle needed; restarts the agent.
+  sudo cloop executor agent install --upgrade --podman
 
   # Follow the hub's own build: the hub may then move this device to signed
   # builds of main as well as releases. Decided here; the hub cannot change it.
@@ -222,6 +238,8 @@ Examples:
 				// The device's limit, changed only when the operator names
 				// one here; a plain --upgrade keeps it (Task 20553).
 				Sandbox: install.SandboxChange{Set: sandboxPinFlagsChanged(cmd), Pin: spec.Sandbox},
+				// The rootless-podman grant, the same way (Task 20554).
+				Podman: upgradePodman(cmd),
 				// An operator's --force on the device, as root, is the only
 				// thing that may move it back on main (Task 20380). Not the
 				// request path below: its target is whatever the agent filed.
@@ -251,6 +269,11 @@ Examples:
 				if sandboxPinFlagsChanged(cmd) {
 					return fmt.Errorf("--apply-request carries out the request the agent filed and takes no " +
 						"--sandbox: the device's limit is changed only by an operator's own --upgrade --sandbox")
+				}
+				// Nor the podman grant, which widens what the agent may do.
+				if cmd.Flags().Changed("podman") {
+					return fmt.Errorf("--apply-request carries out the request the agent filed and takes no " +
+						"--podman: the grant is changed only by an operator's own --upgrade --podman")
 				}
 				return applyUpgradeRequest(cmd, inst, spec, out)
 			}
@@ -307,6 +330,20 @@ Examples:
 			spec.RemoteUpgrade = false
 		}
 
+		// The rootless-podman grant (Task 20554): as told, or — when not —
+		// granted on a device that has podman and whose own limit on where
+		// payloads run could start it. The init script has no unit to relax,
+		// but its user still needs IDs to map; a containerised agent neither.
+		if cmd.Flags().Changed("podman") {
+			spec.RootlessPodman, _ = cmd.Flags().GetBool("podman")
+			if spec.RootlessPodman && out == install.OutputDocker {
+				return fmt.Errorf("--podman applies to --output systemd and shell: a containerised agent " +
+					"runs no engine of its own")
+			}
+		} else if out != install.OutputDocker {
+			spec.RootlessPodman = install.PodmanWanted(podmanLookPath(inst.Root), spec.Sandbox, spec.ServiceUser())
+		}
+
 		plan, err := install.BuildPlan(spec, out)
 		if err != nil {
 			return err
@@ -325,9 +362,47 @@ Examples:
 		if err := inst.Apply(plan); err != nil {
 			return err
 		}
-		printInstalled(plan)
+		_, perr := podmanLookPath(inst.Root)("podman")
+		printInstalled(plan, perr == nil, strings.TrimSpace(inst.Root) != "")
 		return nil
 	},
+}
+
+// podmanHostPayloadWarning says, for a device given the rootless-podman grant,
+// that its host payloads will be refused because this kernel cannot give them
+// the host sandbox the agent then keeps them in — "" when it can, or when the
+// install is staged for another machine, whose kernel this one says nothing
+// about (Task 20554).
+func podmanHostPayloadWarning(staged bool) string {
+	if staged {
+		return ""
+	}
+	err := hostsandbox.Available()
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf("host payloads: refused on this device. With rootless podman the agent keeps every "+
+		"payload it runs on the host in the host sandbox, and this machine cannot give it (%v). Container "+
+		"payloads run; reinstall with --podman=false to run host payloads instead", err)
+}
+
+// podmanLookPath finds podman on the device an install is for: this machine's
+// PATH, or, for a staged install (--root, an image build), the standard
+// directories beneath the staged tree, whose PATH this machine's says nothing
+// about.
+func podmanLookPath(root string) func(string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return exec.LookPath
+	}
+	return func(name string) (string, error) {
+		for _, dir := range []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"} {
+			fi, err := os.Stat(filepath.Join(root, dir, name))
+			if err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+				return filepath.Join(dir, name), nil
+			}
+		}
+		return "", exec.ErrNotFound
+	}
 }
 
 // specFromFlags assembles the Spec, resolving the bundle from whichever of the
@@ -414,6 +489,18 @@ func specFromFlags(cmd *cobra.Command) (install.Spec, install.Output, error) {
 		}
 	}
 	return spec, out, nil
+}
+
+// upgradePodman maps --podman onto an upgrade: like --packet-filter, it acts
+// only when passed.
+func upgradePodman(cmd *cobra.Command) install.PodmanChange {
+	if !cmd.Flags().Changed("podman") {
+		return install.PodmanKeep
+	}
+	if grant, _ := cmd.Flags().GetBool("podman"); grant {
+		return install.PodmanGrant
+	}
+	return install.PodmanWithdraw
 }
 
 // upgradePacketFilter maps --packet-filter onto an upgrade. Unlike an install,
@@ -745,6 +832,18 @@ func printUpdates(w io.Writer, res install.UpgradeResult) {
 	}
 	// Where payloads run, and who decided (Task 20553).
 	dim.Fprintf(w, "  payloads: %s\n", describeSandboxPinLine(res.Sandbox))
+	// Whether rootless podman can run here (Task 20554), and the flag that
+	// changes it on a device that has podman.
+	switch {
+	case res.PodmanGranted:
+		dim.Fprintf(w, "  podman: rootless podman may run payloads (%s)\n", res.Spec.PodmanDropInPath())
+		if warning := podmanHostPayloadWarning(res.Staged); warning != "" && res.PodmanChanged {
+			color.New(color.FgYellow).Fprintf(w, "  %s\n", warning)
+		}
+	case res.PodmanUserAllowed && install.PodmanWanted(nil, res.Sandbox, res.Spec.ServiceUser()) &&
+		res.Output == install.OutputSystemd:
+		dim.Fprintf(w, "  podman: installed; the unit keeps rootless podman out (--podman lets it run)\n")
+	}
 	if res.RemoteUpgradeInstalled {
 		dim.Fprintf(w, "  remote upgrade: %s is armed\n", res.Spec.UpgradeHelperPathUnitName())
 	} else {
@@ -786,7 +885,7 @@ func shortChecksum(d string) string {
 
 // printInstalled tells the operator what to do next, in the order they will
 // want it: is it running, where are the logs, how do I undo this.
-func printInstalled(p install.Plan) {
+func printInstalled(p install.Plan, podmanInstalled, staged bool) {
 	ok := color.New(color.FgGreen, color.Bold)
 	dim := color.New(color.Faint)
 
@@ -800,6 +899,16 @@ func printInstalled(p install.Plan) {
 			fmt.Printf("  firewall: CAP_NET_ADMIN for nft(8) only, in %s\n", p.Spec.PacketFilterDropInPath())
 		} else {
 			fmt.Printf("  firewall: withheld (--packet-filter=false); a sandbox with a firewall is refused here\n")
+		}
+		if p.Spec.RootlessPodman {
+			fmt.Printf("  podman:  rootless podman may run payloads, in %s; the agent restricts host "+
+				"payloads itself\n", p.Spec.PodmanDropInPath())
+			if warning := podmanHostPayloadWarning(staged); warning != "" {
+				color.New(color.FgYellow).Printf("  %s\n", warning)
+			}
+		} else if podmanInstalled && install.PodmanAllowedBy(p.Spec.Sandbox) &&
+			install.PodmanUserAllowed(p.Spec.User) {
+			fmt.Printf("  podman:  installed, and withheld (--podman=false): the unit keeps rootless podman out\n")
 		}
 		if p.Spec.Channel == provenance.ChannelEdge {
 			fmt.Printf("  channel: edge — releases and signed builds of main, in %s\n", p.Spec.ChannelDropInPath())
@@ -821,6 +930,9 @@ func printInstalled(p install.Plan) {
 		dim.Printf("  uninstall: cloop executor agent install --uninstall --purge\n")
 	case install.OutputShell:
 		ok.Printf("\nInstalled %s.\n", p.Spec.InitScriptPath())
+		if p.Spec.RootlessPodman {
+			fmt.Printf("  podman:  %s has subordinate IDs for rootless podman to map\n", p.Spec.User)
+		}
 		dim.Printf("  logs:      tail -f /var/log/%s.log\n", p.Spec.ServiceName)
 		dim.Printf("  uninstall: cloop executor agent install --output shell --uninstall --purge\n")
 	case install.OutputDocker:
@@ -883,6 +995,13 @@ func init() {
 	f.Bool("apply-request", false,
 		"with --upgrade, carry out the upgrade request the agent filed; what the helper unit runs")
 	_ = f.MarkHidden("apply-request")
+	f.Bool("podman", false,
+		"relax the unit, in a drop-in beside it, for what rootless podman needs — user namespaces, the "+
+			"setuid newuidmap(1), mounts, a delegated cgroup — and give the service user subordinate IDs; "+
+			"the agent then restricts the host payloads it starts itself (no_new_privs, no user "+
+			"namespaces, kept to their project). Unset: granted when podman is installed, the agent does "+
+			"not run as root and the device's own --sandbox limit could run it. =false withholds it. "+
+			"With --upgrade it acts only when passed")
 	f.Bool("packet-filter", true,
 		"grant the agent CAP_NET_ADMIN and netlink sockets, in a drop-in beside the unit, so it can "+
 			"install sandboxes' IP firewalls with nft(8) — nothing the agent starts receives the "+

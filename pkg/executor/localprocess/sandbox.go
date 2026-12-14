@@ -108,6 +108,9 @@ func sandboxCommand(cmd *exec.Cmd, spec executor.Spec, privateDirs ...string) (s
 		Devices:    hostsandbox.DefaultDevices,
 		Namespaces: namespaces,
 		Tmp:        tmp,
+		// What the unit of an agent that gave it up for podman no longer
+		// gives the workload (Task 20554).
+		DenyUserNamespaces: sb.DenyUserNamespaces,
 	}
 	readOnly := append([]string{}, hostsandbox.SystemReadOnly...)
 	readOnly = append(readOnly, hostsandbox.EtcReadOnly...)

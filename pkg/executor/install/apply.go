@@ -110,6 +110,18 @@ func (in *Installer) Apply(p Plan) error {
 	if err := in.ensureUser(s); err != nil {
 		return err
 	}
+	// And the IDs a rootless podman maps (Task 20554), before anything that
+	// starts the agent: a system account is created without any.
+	if s.RootlessPodman && (p.Output == OutputSystemd || p.Output == OutputShell) {
+		if _, err := in.ensureSubordinateIDs(s); err != nil {
+			// Not a reason to leave the device without its agent: podman
+			// then maps the account's own ID alone, and the agent's probe
+			// says what it cannot run.
+			in.logf("warning: %v; rootless podman will map this account's own ID alone, and an image "+
+				"whose files belong to other IDs will not unpack. Give %s a range in /etc/subuid and "+
+				"/etc/subgid", err, s.User)
+		}
+	}
 
 	for _, dir := range p.Dirs {
 		if err := in.ensureDir(dir); err != nil {

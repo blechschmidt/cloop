@@ -30,3 +30,16 @@ func Wrap(*exec.Cmd, string, Policy) error { return Available() }
 
 // UsesNamespaces is false where there are no namespaces.
 func UsesNamespaces() bool { return false }
+
+// RestrictMain is the restrict helper. There is neither no_new_privs nor a
+// user-namespace filter off Linux, so it only says so, and the program does
+// not start.
+func RestrictMain([]string) int {
+	fmt.Fprintln(os.Stderr, "cloop: restrict: unsupported on this operating system")
+	return ExitHelperFailed
+}
+
+// ProcessHasNoNewPrivs reports that there is no such flag to read off Linux.
+func ProcessHasNoNewPrivs() (bool, error) {
+	return false, fmt.Errorf("%w: no_new_privs is a Linux flag", ErrUnsupported)
+}

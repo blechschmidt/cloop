@@ -26,6 +26,12 @@ func Main() {
 	if hostsandbox.IsInvocation(os.Args) {
 		os.Exit(hostsandbox.Main())
 	}
+	// Its smallest form (Task 20554): no_new_privs and no user namespaces, on
+	// what an executor agent whose unit gave both up for rootless podman runs
+	// for the hub. The same rule: they are set before anything else runs.
+	if hostsandbox.IsRestrictInvocation(os.Args) {
+		os.Exit(hostsandbox.RestrictMain(os.Args))
+	}
 	// Before anything can start a child process: a capability this process
 	// was started with — the executor agent's CAP_NET_ADMIN — stays with it
 	// and never reaches a workload. See pkg/caps.

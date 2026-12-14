@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/blechschmidt/cloop/pkg/executor"
+	"github.com/blechschmidt/cloop/pkg/executor/container"
 	"github.com/blechschmidt/cloop/pkg/executor/install"
 	"github.com/blechschmidt/cloop/pkg/netfilter"
 )
@@ -150,7 +151,42 @@ func probeContainerEngine(engine string) (bool, string) {
 		// It exited 0 and said nothing, so there is no server behind it.
 		return false, engineIssue(engine, "`"+engine+" info` answered nothing", "")
 	}
+	// Answering is not yet running a sandbox: every sandbox carries a limit
+	// (the driver caps PIDs at least), and a rootless podman can only apply
+	// one in a cgroup subtree of its own (Task 20554). One that cannot would
+	// fail every start, so it is reported here rather than at dispatch.
+	if engine == "podman" {
+		if issue := podmanLimitsIssue(); issue != "" {
+			return false, issue
+		}
+	}
 	return true, ""
+}
+
+// podmanLimitsIssue says why a podman that answers still could not start a
+// sandbox here, with the command that fixes it, or "" when it can.
+func podmanLimitsIssue() string {
+	issue := podmanCgroupIssue()
+	if issue == "" {
+		return ""
+	}
+	return boundIssue(issue + " — on the device, `sudo " + podmanGrantCommand() +
+		"` delegates the agent's cgroup to it (Delegate=yes)")
+}
+
+// podmanCgroupIssue says why a rootless podman started by this agent could not
+// make a sandbox's cgroup. A variable so tests decide it rather than the
+// machine running them.
+var podmanCgroupIssue = container.RootlessCgroupIssue
+
+// podmanGrantCommand is the installer command that grants this agent what
+// rootless podman needs, naming its unit when it is not the default one.
+func podmanGrantCommand() string {
+	cmd := install.PodmanGrantProcedure
+	if name := strings.TrimSuffix(systemdUnitName(), ".service"); name != "" && name != install.DefaultServiceName {
+		cmd += " --service-name " + name
+	}
+	return cmd
 }
 
 // engineIssue renders one engine's failure: what was asked, what came back,

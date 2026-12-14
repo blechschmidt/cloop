@@ -88,7 +88,9 @@ func BootstrapScript(p BootstrapParams) string {
 # installs the control plane's own build, signed by CI, instead of the latest
 # release; whichever it installs must speak the control plane's protocol.
 # --sandbox host|container limits where the device runs the hub's payloads, in
-# a drop-in the hub cannot change.
+# a drop-in the hub cannot change. On a device with podman installed, the
+# installer also relaxes the agent's unit for rootless podman and gives its
+# user subordinate IDs, unless told --podman=false.
 set -eu
 
 `)
@@ -136,6 +138,7 @@ main() {
   sandbox=
   sandbox_engine=
   sandbox_runtime=
+  podman=
 
   # Arguments are parsed before the privilege check so --help works for
   # someone reading the script before deciding to run it as root — which is
@@ -159,6 +162,8 @@ main() {
       --sandbox-engine=*) sandbox_engine=${1#--sandbox-engine=}; shift ;;
       --sandbox-runtime) sandbox_runtime=${2:-}; shift; [ $# -gt 0 ] && shift || true ;;
       --sandbox-runtime=*) sandbox_runtime=${1#--sandbox-runtime=}; shift ;;
+      --podman) podman=true; shift ;;
+      --podman=true|--podman=false) podman=${1#--podman=}; shift ;;
       -h|--help) usage; return 0 ;;
       *) die "unknown option: $1" ;;
     esac
@@ -211,6 +216,7 @@ and there is none to install: ${CLOOP_EDGE_UNAVAILABLE:-this hub named no edge b
     ${sandbox:+--sandbox "$sandbox"} \
     ${sandbox_engine:+--sandbox-engine "$sandbox_engine"} \
     ${sandbox_runtime:+--sandbox-runtime "$sandbox_runtime"} \
+    ${podman:+--podman="$podman"} \
     --bundle-stdin
 
   if [ -n "$edge_channel" ]; then
@@ -250,6 +256,9 @@ Options:
                            engine allowed: docker, podman or nerdctl
   --sandbox-runtime NAME   with --sandbox container, the only OCI runtime
                            allowed: runc, runsc (gVisor), kata, ...
+  --podman[=true|false]    relax the agent's unit for rootless podman and give
+                           its user subordinate IDs. Default: done when podman
+                           is installed and --sandbox could run it
   --service-name NAME      unit, container and state directory name
   --bundle BUNDLE          enrollment bundle (prefer CLOOP_ENROLL_BUNDLE)
   --uninstall              remove a previous install

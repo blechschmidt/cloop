@@ -42,6 +42,7 @@ import (
 
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
+	"github.com/blechschmidt/cloop/pkg/hostsandbox"
 )
 
 // unscopedDirName is the directory under the agent's scratch root that holds
@@ -283,4 +284,33 @@ func harnessGrants(env []string) (path, readOnly []string) {
 		}
 	}
 	return path, readOnly
+}
+
+// hostSandboxAvailable reports whether this host can give a payload the host
+// sandbox. A variable so a test can take the sandbox away.
+var hostSandboxAvailable = hostsandbox.Available
+
+// restrictHostPayload keeps a payload that runs on this device's host to its
+// project in the host sandbox when this device's unit gave up NoNewPrivileges
+// and RestrictNamespaces=~user for rootless podman (Task 20554), whatever the
+// hub asked. Unconfined, a payload runs as this agent's user and could plant
+// what the agent itself runs next — a program on its PATH, the engine's
+// configuration — which no longer runs under the unit's no_new_privs; in the
+// sandbox it writes its project, its home and its caches and nothing else.
+// The sandbox the agent then builds denies it user namespaces as well. It
+// returns why a payload that cannot be confined here is refused, and "" once
+// payload is confined or needs nothing: a container payload is the engine's
+// to confine.
+func (a *Agent) restrictHostPayload(payload *remote.StartPayload) string {
+	if !a.cfg.RestrictPayloads || payload.Virtual != nil || payload.Spec.ConfineToProject ||
+		payload.Sandbox.Normalize().Mode == executor.SandboxModeContainer {
+		return ""
+	}
+	if err := hostSandboxAvailable(); err != nil {
+		return fmt.Sprintf("%s runs rootless podman, so its agent runs without the unit's no_new_privs and keeps "+
+			"every payload it runs on its host in the host sandbox, which this machine cannot give (%v); run "+
+			"this executor in container mode, or reinstall the agent with --podman=false", deviceName(), err)
+	}
+	payload.Spec.ConfineToProject = true
+	return ""
 }

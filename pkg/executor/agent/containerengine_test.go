@@ -220,8 +220,53 @@ func TestEngineRemedySurvivesAnUnreadableCgroup(t *testing.T) {
 	defer func() { procSelfCgroup = old }()
 
 	hint := engineRemedy("podman", "Error: cannot re-exec process")
-	if !strings.Contains(hint, "systemctl edit") {
-		t.Errorf("remedy = %q, want the edit command even with no unit name", hint)
+	// The installer's grant (Task 20554) is the command, and it needs no
+	// unit name to be run: the default service is what it acts on.
+	if !strings.Contains(hint, "sudo cloop executor agent install --upgrade --podman`") {
+		t.Errorf("remedy = %q, want the grant command even with no unit name", hint)
+	}
+	if !strings.Contains(hint, "<service>") {
+		t.Errorf("remedy = %q, want a placeholder where the unit goes", hint)
+	}
+}
+
+// The grant names the operator's unit when it is not the default one, so the
+// command they copy acts on the agent that reported the failure.
+func TestEngineRemedyGrantNamesANonDefaultUnit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cgroup")
+	if err := os.WriteFile(path, []byte("0::/system.slice/edge-agent.service\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := procSelfCgroup
+	procSelfCgroup = path
+	defer func() { procSelfCgroup = old }()
+
+	hint := engineRemedy("podman", "cannot clone: Operation not permitted")
+	if !strings.Contains(hint, "install --upgrade --podman --service-name edge-agent`") {
+		t.Errorf("remedy = %q, want the grant for edge-agent", hint)
+	}
+	if got := podmanGrantCommand(); got != "cloop executor agent install --upgrade --podman --service-name edge-agent" {
+		t.Errorf("podmanGrantCommand() = %q", got)
+	}
+}
+
+// A podman that answers but could not make a sandbox's cgroup fails every
+// start, so the probe leaves it out and says why, with the one command that
+// fixes it (Task 20554).
+func TestAPodmanThatCannotApplyLimitsIsLeftOut(t *testing.T) {
+	old := podmanCgroupIssue
+	defer func() { podmanCgroupIssue = old }()
+	podmanCgroupIssue = func() string {
+		return "rootless podman cannot apply a sandbox's resource limits here: its cgroup is not delegated"
+	}
+	issue := podmanLimitsIssue()
+	if !strings.Contains(issue, "cannot apply a sandbox's resource limits") ||
+		!strings.Contains(issue, "install --upgrade --podman") || !strings.Contains(issue, "Delegate=yes") {
+		t.Errorf("issue = %q, want the cause and the grant", issue)
+	}
+	podmanCgroupIssue = func() string { return "" }
+	if issue := podmanLimitsIssue(); issue != "" {
+		t.Errorf("a delegated cgroup still reported %q", issue)
 	}
 }
 

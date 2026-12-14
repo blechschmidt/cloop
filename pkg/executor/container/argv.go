@@ -255,6 +255,11 @@ func buildRunArgs(req runRequest) (builtCommand, error) {
 	}
 
 	args := []string{"run"}
+	if req.Runtime.CgroupParent != "" {
+		// podman's cgroupfs manager, named rather than fallen back to with a
+		// warning on every call: the parent is a cgroupfs path (Task 20554).
+		args = []string{"--cgroup-manager=cgroupfs", "run"}
+	}
 	if req.Detach {
 		args = append(args, "--detach")
 	}
@@ -367,6 +372,15 @@ func buildRunArgs(req runRequest) (builtCommand, error) {
 	}
 
 	// --- Resource limits ---------------------------------------------
+	// Where the limits live: beside this process, in the cgroup it was
+	// delegated, for a rootless podman with no session to ask instead
+	// (cgroupparent.go). Before the limits it carries.
+	if p := req.Runtime.CgroupParent; p != "" {
+		if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\x00\n") {
+			return builtCommand{}, fmt.Errorf("container: cgroup parent %q is not an absolute cgroup path", p)
+		}
+		args = append(args, "--cgroup-parent="+p)
+	}
 	if req.CPUs > 0 {
 		args = append(args, "--cpus", formatCPUs(req.CPUs))
 	}
@@ -505,6 +519,11 @@ var deniedExtraArgs = map[string]string{
 	"--pull":          "the driver never pulls implicitly; pre-pull the image instead",
 	"--restart":       "restart policies would resurrect a workload the control plane killed",
 	"--init":          "conflicts with the driver's signal and exit-code handling",
+
+	// podman's own: --cgroups=disabled runs the sandbox with no cgroup, so
+	// with none of its limits, and the driver decides where it goes (Task
+	// 20554).
+	"--cgroups": "the driver decides how the sandbox's cgroup is made; disabling it drops every limit",
 }
 
 // ValidateExtraArgs checks operator-supplied runtime flags.

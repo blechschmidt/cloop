@@ -102,22 +102,20 @@ var hardening = []struct{ directive, why string }{
 // uid_map failed" and no indication which of the remaining twenty directives
 // to try next.
 //
-// The note names the four rather than prescribing a drop-in, because what a
-// given engine needs is the engine's and the distribution's business, not
-// this installer's — and because the agent now says so itself: it probes each
-// engine before advertising it and reports the engine's own error, so the
-// authority on what is still blocking is the Executors panel rather than a
-// recipe compiled into a binary.
-const relaxationNote = `# If this device runs CONTAINER workloads through the agent (rootless podman,
-# nested sandboxes), these four stand in the way of a rootless engine:
-#   RestrictNamespaces=~user   — it re-execs itself into a user namespace
-#   NoNewPrivileges=yes        — newuidmap(1)/newgidmap(1), which map its
-#   CapabilityBoundingSet=       subuid range, are setuid root and need both
-#   PrivateDevices=yes         — /dev/fuse for overlay, /dev/kvm for a VM runtime
-# Relax them in a drop-in, not here (this file is overwritten on re-install):
-# NoNewPrivileges=no, RestrictNamespaces=no, PrivateDevices=no, and the
-# capabilities listed by name — "CapabilityBoundingSet=~" sets an EMPTY set,
-# not a full one, while naming capabilities merges them into the unit's.
+// Since Task 20554 the installer makes that relaxation itself, measured line
+// by line, in the drop-in podman.go renders — on a device with podman, or when
+// asked — so the note says where it is rather than prescribing one.
+const relaxationNote = `# If this device runs CONTAINER workloads through the agent with rootless
+# podman, several of these stand in the way: user namespaces
+# (RestrictNamespaces=~user), the setuid newuidmap(1)/newgidmap(1) that map its
+# subordinate IDs (NoNewPrivileges=yes, the empty CapabilityBoundingSet), the
+# devices and cgroup it needs (PrivateDevices=yes, ProtectControlGroups=yes),
+# and the rest. ` + "`cloop executor agent install`" + ` relaxes exactly those
+# in a drop-in of its own when podman is installed, or with --podman, and the
+# agent then restricts what it runs on the host itself (no_new_privs, no user
+# namespaces, each payload kept to its project); the drop-in says why for each
+# line. Edits belong in a drop-in, not here (this file is
+# overwritten on re-install).
 # A rootful daemon needs none of this: add the service user to the engine's
 # socket group (docker: usermod -aG docker, and set the executor's engine to
 # docker) and the client here is a thin socket client, with the daemon doing
@@ -131,27 +129,30 @@ const relaxationNote = `# If this device runs CONTAINER workloads through the ag
 //
 // It lives here because the directives it names are the ones SystemdUnit
 // writes a few lines up: the agent's engine probe quotes this constant, so the
-// remedy an operator is given cannot drift from the unit it is about. It stops
-// at "which lines, and where to change them" for the reason relaxationNote
-// does — the engine's own error, which the probe reports beside this, is the
-// better guide to what remains.
+// remedy an operator is given cannot drift from the unit it is about. The
+// first way out is the one command that relaxes them (Task 20554), with the
+// operator's own unit and account filled in; the engine's own error, which the
+// probe reports beside this, says what remains after it.
 const ContainerWorkloadRelaxation = "the agent's service unit is hardened against exactly this: " +
 	"RestrictNamespaces=~user denies the user namespace a rootless engine re-execs into, and " +
 	"NoNewPrivileges=yes with an empty CapabilityBoundingSet stops newuidmap(1) mapping its subuid " +
-	"range. Three ways out, in rising order of what they cost: point this executor at a rootful " +
-	"daemon instead (on the device, `usermod -aG docker %[2]s` and set this executor's engine to " +
-	"docker — the client is a thin socket client and needs none of the above, at the cost of a " +
-	"root-equivalent socket); leave it on host mode, which needs none of it either; or relax those " +
-	"directives in a drop-in (`systemctl edit %[1]s`), which buys a rootless engine at the price of " +
-	"the agent's own confinement. Re-probe from this panel afterwards"
+	"range. Three ways out: on the device, `sudo %[3]s` relaxes %[1]s for rootless podman in a " +
+	"drop-in that says why for each line, and gives %[2]s subordinate IDs to map; or point this " +
+	"executor at a rootful daemon instead (`usermod -aG docker %[2]s` and set this executor's engine " +
+	"to docker — the client is a thin socket client and needs none of the above, at the cost of a " +
+	"root-equivalent socket); or leave it on host mode, which needs none of it either. Re-probe from " +
+	"this panel afterwards"
 
 // ContainerWorkloadRelaxationFor renders ContainerWorkloadRelaxation for a
 // named service and service user, so the sentence an operator reads carries
 // the unit they have to edit and the account they have to grant, rather than
 // placeholders they have to resolve themselves.
-
 func ContainerWorkloadRelaxationFor(service, user string) string {
 	service = strings.TrimSpace(service)
+	grant := PodmanGrantProcedure
+	if name := strings.TrimSuffix(service, ".service"); name != "" && name != DefaultServiceName {
+		grant += " --service-name " + name
+	}
 	if service == "" {
 		service = "<service>"
 	}
@@ -159,7 +160,7 @@ func ContainerWorkloadRelaxationFor(service, user string) string {
 	if user == "" {
 		user = "<service-user>"
 	}
-	return fmt.Sprintf(ContainerWorkloadRelaxation, service, user)
+	return fmt.Sprintf(ContainerWorkloadRelaxation, service, user, grant)
 }
 
 // SystemdUnit renders the service unit for spec s.
@@ -248,6 +249,7 @@ func SystemdUnit(s Spec) string {
 	b.WriteString("# ── Hardening ──────────────────────────────────────────────────────────\n")
 	b.WriteString(relaxationNote)
 	b.WriteString("\n")
+	fmt.Fprintf(&b, "# The rootless-podman relaxation, when this device has it:\n#   %s\n", s.PodmanDropInPath())
 	fmt.Fprintf(&b, "# CAP_NET_ADMIN and AF_NETLINK — what installing a sandbox's firewall takes —\n"+
 		"# are granted separately, by this drop-in when it exists:\n#   %s\n", s.PacketFilterDropInPath())
 	for _, h := range hardening {

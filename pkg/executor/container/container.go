@@ -1834,7 +1834,7 @@ func isNameCollision(stderr string) bool {
 // option — but the fallback always includes the raw message, so an
 // unrecognised failure is still legible.
 func explainRunFailure(rt Runtime, image string, res cliResult) error {
-	stderr := firstLine(res.Stderr)
+	stderr := failureLine(res.Stderr)
 	lower := strings.ToLower(stderr)
 	switch {
 	case strings.Contains(lower, "no such image"),

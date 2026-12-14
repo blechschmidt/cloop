@@ -460,24 +460,17 @@ func (e *Executor) ensureDerivedImage(ctx context.Context, base ImageIdentity, s
 		// The build inherits the workload's network posture. See the file
 		// header — this is the boundary that keeps `setup:` from being an
 		// egress channel a no-network deployment did not sign up for.
-		"--network", e.buildNetwork(spec),
+		"--network", "",
 		contextDir,
 	}
-	// On podman a build "on the bridge" would run the project's setup on the
-	// default network, which podman's isolate does not keep apart from the
-	// sandbox networks — so it runs on an isolated network of its own,
-	// removed with the build (Task 20502). docker keeps its default bridge
-	// apart from user-defined networks already.
-	if e.buildNetwork(spec) == NetworkBridge && e.rt.Name == RuntimePodman {
-		buildNet, remove, err := e.isolatedBuildNetwork(ctx)
-		if err != nil {
-			return ImageIdentity{}, err
-		}
-		defer remove()
-		for i := range args {
-			if args[i] == "--network" {
-				args[i+1] = buildNet
-			}
+	buildNet, removeNet, err := e.derivedBuildNetwork(ctx, spec)
+	if err != nil {
+		return ImageIdentity{}, err
+	}
+	defer removeNet()
+	for i := range args {
+		if args[i] == "--network" {
+			args[i+1] = buildNet
 		}
 	}
 
@@ -503,6 +496,36 @@ func (e *Executor) ensureDerivedImage(ctx context.Context, base ImageIdentity, s
 	}
 	return InspectImage(ctx, e.rt, tag)
 }
+
+// derivedBuildNetwork returns the --network a derived-image build runs with,
+// and what removes a network made for it.
+//
+// On podman a build "on the bridge" would run the project's setup on the
+// default network, which podman's isolate does not keep apart from the sandbox
+// networks — so it runs on an isolated network of its own, removed with the
+// build (Task 20502). docker keeps its default bridge apart from user-defined
+// networks already.
+//
+// A rootless podman cannot put a build on a named network at all (buildah:
+// "setup network: cannot use networks as rootless"), and needs none (Task
+// 20554): "private" gives the build a user-mode network stack of its own
+// (slirp4netns or pasta), which reaches out through this user's sockets and has
+// no route to the sandbox bridges, which exist only inside podman's rootless
+// network namespace.
+func (e *Executor) derivedBuildNetwork(ctx context.Context, spec executor.Spec) (string, func(), error) {
+	network := e.buildNetwork(spec)
+	if network != NetworkBridge || e.rt.Name != RuntimePodman {
+		return network, func() {}, nil
+	}
+	if e.rt.Rootless {
+		return podmanRootlessBuildNetwork, func() {}, nil
+	}
+	return e.isolatedBuildNetwork(ctx)
+}
+
+// podmanRootlessBuildNetwork is the network a rootless podman builds on when
+// the workload may reach the network: a user-mode stack of the build's own.
+const podmanRootlessBuildNetwork = "private"
 
 // FileNameHint names the file a build failure came from. It is a string here
 // rather than an import of pkg/sandbox because that package imports pkg/config,

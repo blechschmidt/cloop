@@ -56,6 +56,7 @@ import (
 
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
+	"github.com/blechschmidt/cloop/pkg/hostsandbox"
 )
 
 // harnessInstaller is one published installer: where it lives and what it
@@ -436,6 +437,13 @@ func (a *Agent) runInstallScript(ctx context.Context, bash, script, home string)
 		"HOME=" + home,
 		"PATH=" + os.Getenv("PATH"),
 	}
+	// A vendor script is no exception where the agent restores what its unit
+	// gave up for rootless podman (Task 20554).
+	if a.cfg.RestrictPayloads {
+		if err := hostsandbox.WithRestrictions(cmd); err != nil {
+			return fmt.Errorf("starting the installer with no_new_privs and no user namespaces: %w", err)
+		}
+	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
@@ -606,7 +614,16 @@ func (a *Agent) harnessVersion(ctx context.Context, path string, args []string) 
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	out, err := exec.CommandContext(probeCtx, path, args...).Output()
+	cmd := exec.CommandContext(probeCtx, path, args...)
+	// The harness sits in this agent's home, and it is not the agent's own
+	// program: restricted like anything the hub has the agent run (Task
+	// 20554). A probe that cannot be restricted is not run.
+	if a.cfg.RestrictPayloads {
+		if err := hostsandbox.WithRestrictions(cmd); err != nil {
+			return ""
+		}
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

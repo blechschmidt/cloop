@@ -663,6 +663,14 @@ func (a *Agent) handleStart(ctx context.Context, sess *deviceSession, frame remo
 	}
 	payload.Sandbox = limited
 
+	// Kept to its project, if it runs on this host and this device's unit
+	// gave up what kept it from planting what this agent runs (Task 20554).
+	if refusal := a.restrictHostPayload(&payload); refusal != "" {
+		a.cfg.logf("start %s refused: %s", handleID, refusal)
+		a.replyError(ctx, sess, frame.ID, remote.CodeStartFailed, refusal)
+		return
+	}
+
 	// A repeated start for a handle we already run is a duplicate caused by a
 	// lost response, not a request for a second copy. Re-answering with the
 	// existing handle is what makes start idempotent across a reconnect.
@@ -1097,6 +1105,9 @@ func (a *Agent) handleStart(ctx context.Context, sess *deviceSession, frame remo
 			cacheFor = ""
 		}
 		spec.HostSandbox = a.projectSandbox(cacheFor, payloadHome, spec.Env)
+		// And no user namespace, which the unit of a device that runs rootless
+		// podman no longer forbids (Task 20554).
+		spec.HostSandbox.DenyUserNamespaces = a.cfg.RestrictPayloads
 		// The payload's home is its own: the commit identity this agent's
 		// account carries reaches it as two values, where neither its
 		// environment nor its home names one.

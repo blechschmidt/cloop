@@ -197,6 +197,16 @@ type Config struct {
 	// redeemed. Checked only while redeeming: once enrolled, the limit is the
 	// operator's alone to change.
 	EnrollmentSandbox *executor.SandboxPin
+	// RestrictPayloads restores on what the agent runs on its host for the
+	// hub what its unit gave up for rootless podman (Task 20554): every host
+	// payload and every terminal is kept to its directory in the host
+	// sandbox, with no user namespaces, and the harness installer starts
+	// through hostsandbox's restrict helper (no_new_privs and no user
+	// namespaces). The installer's podman drop-in asks for it by way of
+	// CLOOP_AGENT_RESTRICT_PAYLOADS; an agent systemd started without
+	// no_new_privs asks for it itself. A container payload has no_new_privs
+	// from its engine either way.
+	RestrictPayloads bool
 }
 
 func (c Config) now() time.Time {
@@ -519,10 +529,12 @@ func New(cfg Config) (*Agent, error) {
 
 	token := cfg.Token
 	cfg.Token = ""
+	local := localprocess.New("agent-local")
+	local.SetRestrictPayloads(cfg.RestrictPayloads)
 	a := &Agent{
 		cfg:       cfg,
 		token:     token,
-		local:     localprocess.New("agent-local"),
+		local:     local,
 		drivers:   newDriverCache(),
 		workloads: make(map[string]*workload),
 		branches:  make(map[string]*branchTransfer),

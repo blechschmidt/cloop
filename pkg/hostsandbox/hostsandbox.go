@@ -132,6 +132,12 @@ type Policy struct {
 	// — is bound back into the private directories in namespace mode.
 	Tmp string `json:"tmp,omitempty"`
 
+	// DenyUserNamespaces keeps the workload from creating or joining a user
+	// namespace, with the seccomp filter the restrict helper installs (Task
+	// 20554): an executor agent whose unit gave up RestrictNamespaces=~user
+	// for rootless podman asks for it on every payload it confines.
+	DenyUserNamespaces bool `json:"deny_user_namespaces,omitempty"`
+
 	// Stage is which helper this is in namespace mode: 0 for the one the
 	// driver started, 1 for the one the namespace's init started. Set by the
 	// helpers themselves; Wrap starts every policy at 0.
