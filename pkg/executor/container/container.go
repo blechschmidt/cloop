@@ -88,6 +88,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/executor"
@@ -2785,9 +2786,9 @@ func (e *Executor) writeResolvConf(header string, dns, search, options []string)
 	if base == "" {
 		base = secretStageBase()
 	}
-	dir := filepath.Join(base, "cloop-resolv")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("container: create %s: %w", dir, err)
+	dir, err := resolvStageDir(base)
+	if err != nil {
+		return "", err
 	}
 	path := filepath.Join(dir, sanitizeNetworkPart(e.id)+"-"+hex.EncodeToString(sum[:6])+".conf")
 	if cur, err := os.ReadFile(path); err == nil && string(cur) == content {
@@ -2812,4 +2813,60 @@ func (e *Executor) writeResolvConf(header string, dns, search, options []string)
 		return "", fmt.Errorf("container: stage resolv.conf: %w", err)
 	}
 	return path, nil
+}
+
+// resolvDirPrefix names the directory the resolv.conf files are staged in. The
+// uid of whoever stages them is appended: see resolvStageDir.
+const resolvDirPrefix = "cloop-resolv-"
+
+// resolvStageDir returns the directory under base that this process stages
+// resolv.conf files in, making it when it is not there.
+//
+// The name ends in the staging process's uid because base is usually shared
+// and world-writable: a driver with no StageDir of its own stages in /dev/shm,
+// and on a machine that is both a hub and an enrolled device — the common way
+// to try the remote executor out — the hub's root process and the agent's
+// service user stage into that one tmpfs. A single fixed name there is
+// first-come-first-served: whoever ran first owns a 0755 directory the other
+// cannot write in, and every container start by the other fails with
+//
+//	container: stage resolv.conf: open /dev/shm/cloop-resolv/.resolv-…: permission denied
+//
+// until the tmpfs is cleared, which on /dev/shm means a reboot. A directory
+// per uid is owned by the process that has to write in it, every time, and
+// needs nothing done by hand on the device.
+//
+// The uid is not a privacy boundary — the file holds no secret and is
+// deliberately world-readable — it is only what keeps two accounts out of each
+// other's way.
+func resolvStageDir(base string) (string, error) {
+	uid := os.Geteuid()
+	dir := filepath.Join(base, resolvDirPrefix+strconv.Itoa(uid))
+	if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
+		return "", fmt.Errorf("container: create %s: %w", dir, err)
+	}
+	// Lstat, not Stat: the base is world-writable, so another account may have
+	// taken the name with a symlink, and staging through it would write this
+	// process's files — as this process's user — wherever that account chose.
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return "", fmt.Errorf("container: examine %s: %w", dir, err)
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("container: %s is not a directory (mode %s), so this executor will not stage "+
+			"resolv.conf through it; remove it", dir, fi.Mode())
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != uid {
+		return "", fmt.Errorf("container: %s belongs to uid %d, not to this process (uid %d); remove it",
+			dir, st.Uid, uid)
+	}
+	// Ours, so the mode is ours to correct: a umask may have left it unwritable
+	// to its owner, and an older cloop made it before this process's umask was
+	// anything in particular.
+	if fi.Mode().Perm() != 0o755 {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			return "", fmt.Errorf("container: set the mode of %s: %w", dir, err)
+		}
+	}
+	return dir, nil
 }

@@ -1170,3 +1170,77 @@ func drain(lines <-chan executor.LogLine) <-chan struct{} {
 	}()
 	return done
 }
+
+// TestResolvStagingIsPerUser: the directory a resolv.conf is staged in carries
+// the uid of whoever stages it, so a hub running as root and an agent running
+// as its own service user never contend for one name in the tmpfs they share;
+// a directory left over from an earlier run is reused and its mode corrected;
+// and a symlink another account could leave at the name is refused rather than
+// written through.
+func TestResolvStagingIsPerUser(t *testing.T) {
+	base := t.TempDir()
+	dir, err := resolvStageDir(base)
+	if err != nil {
+		t.Fatalf("resolvStageDir: %v", err)
+	}
+	if want := filepath.Join(base, resolvDirPrefix+strconv.Itoa(os.Geteuid())); dir != want {
+		t.Errorf("staged in %s, want %s: without the uid, the first account to run owns the name and "+
+			"every other one is locked out of it", dir, want)
+	}
+
+	// Again is the same directory, and a mode that would stop its owner writing
+	// in it — what a umask or an older cloop may have left — is corrected.
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	again, err := resolvStageDir(base)
+	if err != nil || again != dir {
+		t.Fatalf("second call = %q, %v; want %q", again, err, dir)
+	}
+	if fi, _ := os.Stat(dir); fi.Mode().Perm() != 0o755 {
+		t.Errorf("mode %v, want 0755: its owner has to write the file in it", fi.Mode().Perm())
+	}
+
+	// And a whole staging write lands there.
+	e := &Executor{id: "x", opts: Options{StageDir: base}}
+	path, err := e.writeResolvConf("# test\n", []string{"10.0.0.2"}, nil, nil)
+	if err != nil {
+		t.Fatalf("writeResolvConf: %v", err)
+	}
+	if filepath.Dir(path) != dir {
+		t.Errorf("resolv.conf staged at %s, outside %s", path, dir)
+	}
+
+	// A directory another account owns is refused, not written in: that is the
+	// failure this naming exists to prevent, and it must not be papered over.
+	if os.Geteuid() == 0 {
+		if err := os.Chown(dir, 12345, 12345); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resolvStageDir(base); err == nil || !strings.Contains(err.Error(), "uid 12345") {
+			t.Errorf("a directory of uid 12345 = %v, want a refusal naming its owner", err)
+		}
+		if err := os.Chown(dir, os.Geteuid(), os.Getegid()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A symlink at the name is refused too: staging through it would write this
+	// process's files, as this process's user, wherever that account chose.
+	hostile := t.TempDir()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(hostile, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolvStageDir(base); err == nil || !strings.Contains(err.Error(), "remove it") {
+		t.Errorf("a symlink at the staging name = %v, want a refusal naming it", err)
+	}
+	if _, err := e.writeResolvConf("# test\n", []string{"10.0.0.3"}, nil, nil); err == nil {
+		t.Error("a resolv.conf was staged through a symlink another account left at the name")
+	}
+	if ents, _ := os.ReadDir(hostile); len(ents) != 0 {
+		t.Errorf("%d file(s) reached the symlink's target", len(ents))
+	}
+}

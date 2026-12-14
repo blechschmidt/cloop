@@ -2444,6 +2444,24 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **An agent that is not root stages a sandbox's `resolv.conf` in a directory
+  of its own.** A hub and an enrolled device on one machine share `/dev/shm`,
+  which is where a container driver with no stage directory of its own writes
+  the `resolv.conf` it mounts into a sandbox. That directory had one fixed
+  name, `cloop-resolv`, so the first account to run a container payload owned
+  it and no other account could write in it. On the machine where a hub runs
+  as root and an agent runs as its own service user — the usual way to try the
+  remote executor out — every container start by the agent was then refused
+  with `container: stage resolv.conf: open /dev/shm/cloop-resolv/.resolv-…:
+  permission denied`, which no restart, re-enrollment or agent upgrade
+  cleared: only emptying the tmpfs would, and on `/dev/shm` that means a
+  reboot. The directory is now named for the uid that stages in it
+  (`cloop-resolv-0`, `cloop-resolv-993`), so it belongs to the process that
+  has to write in it, and the two never contend for one name. Since the base
+  is world-writable, the driver also refuses a name another account has taken
+  with a symlink or left owning, rather than staging through it, and corrects
+  a mode that would stop the owner writing.
+
 - **A device with podman runs the hub's container payloads with it, with
   nothing to set up by hand.** The service unit that `cloop executor agent
   install` writes is hardened against everything a rootless engine does, so on
