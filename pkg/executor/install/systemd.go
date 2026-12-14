@@ -90,11 +90,77 @@ var hardening = []struct{ directive, why string }{
 }
 
 // relaxationNote is emitted as a comment so an operator whose device runs
-// container workloads through the agent knows exactly which two lines to drop,
+// container workloads through the agent knows which lines stand in the way,
 // instead of discovering the constraint as an unexplained runtime failure.
+//
+// It used to name two directives, and two is not enough. A rootless podman
+// under this unit fails long before it reaches a device or a nested mount: it
+// re-execs itself into a user namespace (RestrictNamespaces=~user), and then
+// maps its subuid range with newuidmap(1), a setuid-root helper that
+// NoNewPrivileges=yes neuters and the empty CapabilityBoundingSet clips. An
+// operator who dropped the two documented lines got "newuidmap: write to
+// uid_map failed" and no indication which of the remaining twenty directives
+// to try next.
+//
+// The note names the four rather than prescribing a drop-in, because what a
+// given engine needs is the engine's and the distribution's business, not
+// this installer's — and because the agent now says so itself: it probes each
+// engine before advertising it and reports the engine's own error, so the
+// authority on what is still blocking is the Executors panel rather than a
+// recipe compiled into a binary.
 const relaxationNote = `# If this device runs CONTAINER workloads through the agent (rootless podman,
-# nested sandboxes), remove PrivateDevices= and RestrictNamespaces= below:
-# both are incompatible with user-namespace container runtimes. Leave the rest.`
+# nested sandboxes), these four stand in the way of a rootless engine:
+#   RestrictNamespaces=~user   — it re-execs itself into a user namespace
+#   NoNewPrivileges=yes        — newuidmap(1)/newgidmap(1), which map its
+#   CapabilityBoundingSet=       subuid range, are setuid root and need both
+#   PrivateDevices=yes         — /dev/fuse for overlay, /dev/kvm for a VM runtime
+# Relax them in a drop-in, not here (this file is overwritten on re-install):
+# NoNewPrivileges=no, RestrictNamespaces=no, PrivateDevices=no, and the
+# capabilities listed by name — "CapabilityBoundingSet=~" sets an EMPTY set,
+# not a full one, while naming capabilities merges them into the unit's.
+# A rootful daemon needs none of this: add the service user to the engine's
+# socket group (docker: usermod -aG docker, and set the executor's engine to
+# docker) and the client here is a thin socket client, with the daemon doing
+# the namespace work. The trade is that the socket is root-equivalent.
+# The agent tests each engine before advertising it, so the Executors panel
+# reports what is still blocking rather than failing at dispatch. Leave the
+# rest.`
+
+// ContainerWorkloadRelaxation names, for an operator reading a diagnostic
+// rather than the unit, why a hardened agent cannot drive a rootless engine.
+//
+// It lives here because the directives it names are the ones SystemdUnit
+// writes a few lines up: the agent's engine probe quotes this constant, so the
+// remedy an operator is given cannot drift from the unit it is about. It stops
+// at "which lines, and where to change them" for the reason relaxationNote
+// does — the engine's own error, which the probe reports beside this, is the
+// better guide to what remains.
+const ContainerWorkloadRelaxation = "the agent's service unit is hardened against exactly this: " +
+	"RestrictNamespaces=~user denies the user namespace a rootless engine re-execs into, and " +
+	"NoNewPrivileges=yes with an empty CapabilityBoundingSet stops newuidmap(1) mapping its subuid " +
+	"range. Three ways out, in rising order of what they cost: point this executor at a rootful " +
+	"daemon instead (on the device, `usermod -aG docker %[2]s` and set this executor's engine to " +
+	"docker — the client is a thin socket client and needs none of the above, at the cost of a " +
+	"root-equivalent socket); leave it on host mode, which needs none of it either; or relax those " +
+	"directives in a drop-in (`systemctl edit %[1]s`), which buys a rootless engine at the price of " +
+	"the agent's own confinement. Re-probe from this panel afterwards"
+
+// ContainerWorkloadRelaxationFor renders ContainerWorkloadRelaxation for a
+// named service and service user, so the sentence an operator reads carries
+// the unit they have to edit and the account they have to grant, rather than
+// placeholders they have to resolve themselves.
+
+func ContainerWorkloadRelaxationFor(service, user string) string {
+	service = strings.TrimSpace(service)
+	if service == "" {
+		service = "<service>"
+	}
+	user = strings.TrimSpace(user)
+	if user == "" {
+		user = "<service-user>"
+	}
+	return fmt.Sprintf(ContainerWorkloadRelaxation, service, user)
+}
 
 // SystemdUnit renders the service unit for spec s.
 //

@@ -364,8 +364,16 @@
           if (seen[e]) return;
           seen[e] = true;
           const present = ((d && d.device_engines) || []).indexOf(e) >= 0;
-          opts += '<option value="' + esc(e) + '">' + esc(e)
-            + (present ? ' — found on the device' : '') + '</option>';
+          // An engine the device has but cannot drive is worse than one it does
+          // not have: selecting it is what produced a container mode that failed
+          // every dispatch, so the option says so rather than reading as absent.
+          const broken = ((d && d.device_engine_issues) || {})[e];
+          let note = '';
+          if (present) note = ' — found on the device';
+          else if (broken) note = ' — installed, but this device cannot drive it';
+          opts += '<option value="' + esc(e) + '"'
+            + (broken ? ' title="' + esc(broken) + '"' : '') + '>' + esc(e)
+            + note + '</option>';
         });
         engine.innerHTML = opts;
         engine.value = s.engine || '';
@@ -400,9 +408,17 @@
       const engineHint = document.getElementById('execSandboxEngineHint');
       if (engineHint) {
         const found = (d && d.device_engines) || [];
-        engineHint.textContent = found.length
-          ? 'This device reported: ' + found.join(', ')
-          : 'This device reported no container engine at its last connect.';
+        const issues = (d && d.device_engine_issues) || {};
+        const broken = Object.keys(issues).sort();
+        const parts = [];
+        if (found.length) parts.push('This device can drive: ' + found.join(', ') + '.');
+        if (broken.length) {
+          // Named with its reason, because "no container engine" sent admins to
+          // install an engine the machine already had (protocol v34).
+          parts.push('Installed but unusable here — ' + broken.map(k => k + ': ' + issues[k]).join(' / '));
+        }
+        if (!parts.length) parts.push('This device reported no container engine at its last connect.');
+        engineHint.textContent = parts.join(' ');
       }
       if (d && d.warning) _execSandboxWarn(d.warning);
       // What the runtime saved last was found to be (Task 20439): the name is a

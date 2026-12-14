@@ -42,6 +42,10 @@ func storeRuntime(t *testing.T, images map[string]string) (Runtime, string) {
 	}
 	script := `#!/bin/sh
 echo "$@" >> '` + calls + `'
+# A working engine: the driver asks this before blaming an absent image on the
+# image rather than on an engine it could not reach, and a stub
+# that stayed silent here would impersonate a client with no daemon behind it.
+if [ "$1" = info ]; then echo "29.0.0"; exit 0; fi
 if [ "$1" = image ] && [ "$2" = inspect ]; then
   ref=; for a in "$@"; do ref=$a; done
   line=$(awk -F '\t' -v r="$ref" '$1 == r { print $2; exit }' '` + store + `')

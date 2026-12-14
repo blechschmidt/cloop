@@ -135,8 +135,17 @@ type sandboxTargetInfo struct {
 	// an admin that an offline device "reported no container engine" would be
 	// blaming the device for being switched off.
 	connected bool
-	// engines is what the device found on its PATH at its last connect.
+	// engines is what the device reported it can drive at its last connect.
 	engines []string
+	// engineIssues maps an engine the device has installed but cannot drive
+	// to the reason, as the device reported it (protocol v34). Empty from an
+	// agent below MinContainerEngineProbeVersion, which is why
+	// enginesProbed is kept beside it: "nothing wrong" and "never asked"
+	// must not render as the same card.
+	engineIssues map[string]string
+	// enginesProbed reports that the agent proved its engines rather than
+	// listing what was on PATH.
+	enginesProbed bool
 	// protocol is the negotiated protocol version, or 0 when offline.
 	protocol int
 	// sandboxCapable reports that the agent can honour a container mode.
@@ -185,6 +194,8 @@ func (s *Server) executorInventory(id string) sandboxTargetInfo {
 	info.protocol = rex.ProtocolVersion()
 	info.sandboxCapable = remote.SupportsSandboxMode(info.protocol)
 	info.engines = rex.AgentCapabilities().ContainerRuntimes
+	info.engineIssues = rex.AgentCapabilities().ContainerRuntimeIssues
+	info.enginesProbed = remote.ProbesContainerEngines(info.protocol)
 	info.virtProbed = remote.SupportsVirtualizationProbe(info.protocol)
 	info.virtualization = rex.AgentCapabilities().Virtualization
 	return info

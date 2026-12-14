@@ -476,6 +476,45 @@ is the guest kernel, but keeps it under `runsc`, whose Sentry never opens
 no, and reading a zero value as a denial would strand every Kata device already
 deployed.
 
+The same argument applies one step down, to the engine itself. Until protocol
+v34 `AgentCapabilities.ContainerRuntimes` was `exec.LookPath` and nothing else,
+which is the container-engine equivalent of a `/dev/kvm` that stats but will not
+open. The hardened unit `cloop executor agent install` writes is exactly where
+the two answers diverge: it denies user namespaces
+(`RestrictNamespaces=~user`) and setuid helpers (`NoNewPrivileges=yes` with an
+empty `CapabilityBoundingSet`), so a rootless podman sitting on that device's
+PATH cannot re-exec itself even once. Such a device advertised podman, the
+panel offered it as an engine chip, an admin selected it, and then every
+dispatch and every isolation probe failed — reporting, because a failed
+`image inspect` was read as a missing image, that the harness image was "not
+present locally" while it sat in the store.
+
+From v34 the agent runs each engine it finds before advertising it, asking the
+one `info` field only the engine's *server* side can answer (`.ServerVersion`
+for docker and nerdctl, `.Host.Kernel` for podman — a client-only field such as
+docker's `.Client.Version` is answered by the binary alone and would call an
+unreachable daemon healthy). An engine that answers is advertised; one that does
+not is reported in `ContainerRuntimeIssues`, keyed by engine name, with the
+engine's own error and — for the two shapes the probe recognises, a blocked user
+namespace and a socket the service user cannot open — the remedy. The Executors
+panel shows the reason beside the engine selector and as a chip on the card, so
+"this device has no container engine" and "this device has two and can drive
+neither" stop being the same sentence. A pre-v34 agent is not demoted: its list
+is the PATH answer, the panel says so, and an empty list from it means "found
+nothing" rather than "nothing works".
+
+Two remedies exist for a device whose agent cannot drive its engine, and they
+are not equivalent. Relaxing the unit — `NoNewPrivileges=no`,
+`RestrictNamespaces=no`, `PrivateDevices=no` and the capabilities named
+explicitly (note that `CapabilityBoundingSet=~` sets an *empty* set, while
+naming capabilities merges them into the unit's) — buys a rootless engine at
+the cost of most of the agent's own confinement, and on a hardened unit a
+rootless runtime may still need more than those four. Pointing the executor at
+a rootful daemon instead — `usermod -aG docker <service-user>` and
+`engine: docker` — needs no change to the unit at all, because the client is a
+thin socket client and the daemon does the namespace work; the trade is that
+the socket is root-equivalent on that host. Host mode needs neither.
+
 Credential files follow the payload into the container. The agent writes a
 lease's files into a directory it owns under `/dev/shm` and points the
 workload's environment at that path. In container mode it also binds that

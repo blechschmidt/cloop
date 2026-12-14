@@ -40,9 +40,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/blechschmidt/cloop/pkg/executor"
+	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
 
@@ -71,11 +73,18 @@ type executorSandboxView struct {
 	Engines  []string `json:"engines"`
 	Networks []string `json:"networks"`
 
-	// DeviceEngines is what this device reported finding on PATH at its last
-	// connect. Empty for a driver the hub runs itself — those are configured in
-	// config.yaml and are not remote devices — and empty for a device that has
-	// never connected.
+	// DeviceEngines is what this device reported it can actually drive at its
+	// last connect. Empty for a driver the hub runs itself — those are
+	// configured in config.yaml and are not remote devices — and empty for a
+	// device that has never connected.
 	DeviceEngines []string `json:"device_engines,omitempty"`
+	// DeviceEngineIssues maps an engine the device has installed but whose
+	// probe failed to the reason (protocol v34). It is why DeviceEngines can be
+	// empty on a machine with podman sitting on its PATH, and the panel shows
+	// it beside the engine selector: without it the only honest thing the
+	// panel could say was "no engine", which sends an admin to install one
+	// they already have.
+	DeviceEngineIssues map[string]string `json:"device_engine_issues,omitempty"`
 	// Remote reports whether this executor is an enrolled device. The setting
 	// only governs those: for a container or Kubernetes executor the hub builds
 	// itself, the mode is implied by the driver and is config.yaml's business.
@@ -283,18 +292,32 @@ func (s *Server) describeSandboxTarget(view *executorSandboxView, id string) {
 	inv := s.executorInventory(id)
 	view.Remote = inv.remote
 	view.DeviceEngines = inv.engines
+	view.DeviceEngineIssues = inv.engineIssues
 	view.AgentSupported = inv.sandboxCapable
 	if ex, err := executor.Get(id); err == nil {
 		view.IsolationEvidence = isolationViewFor(ex)
 	}
+	view.Warning = sandboxWarning(view, inv)
+}
 
+// sandboxWarning is the caveat the panel shows about this executor, or "".
+//
+// Split from describeSandboxTarget so the advice can be tested against a
+// device's reported state directly: every branch here is a sentence an admin
+// acts on, and the one that was wrong — "install docker or podman on it", said
+// to a machine with podman already installed — was wrong in prose rather than
+// in behaviour, which is exactly what a handler test does not catch.
+//
+// The order is most-specific-first; only the first match is shown, because a
+// panel that stacks four caveats is one an admin stops reading.
+func sandboxWarning(view *executorSandboxView, inv sandboxTargetInfo) string {
 	switch {
 	case !inv.remote && inv.known:
-		view.Warning = "This executor is a driver the hub runs itself, so where its payloads run is " +
+		return "This executor is a driver the hub runs itself, so where its payloads run is " +
 			"decided by the hub's own configuration (executors.container / executors.kubernetes in " +
 			"config.yaml). The setting below is applied to enrolled devices."
 	case inv.remote && !inv.sandboxCapable && inv.connected:
-		view.Warning = executor.ProtocolShortfall("This device's agent", inv.protocol, remoteSandboxMinVersion,
+		return executor.ProtocolShortfall("This device's agent", inv.protocol, remoteSandboxMinVersion,
 			"to run payloads in a container — an older agent ignores the instruction and uses its host") +
 			" Until then a container mode is refused at dispatch rather than silently downgraded. " +
 			executor.AgentUpgradePath(inv.protocol, remoteSandboxMinVersion)
@@ -306,16 +329,87 @@ func (s *Server) describeSandboxTarget(view *executorSandboxView, id string) {
 	// can actually provide.
 	case inv.remote && inv.connected && view.Settings.IsVirtualized() &&
 		inv.virtProbed && !inv.virtualization:
-		view.Warning = fmt.Sprintf(
+		return fmt.Sprintf(
 			"This device reports no usable /dev/kvm, so the %q runtime cannot start a VM on it and "+
 				"dispatch here is refused. Enable nested virtualization on the hypervisor hosting "+
 				"the device (GCP: --enable-nested-virtualization; AWS: a metal instance type) and "+
 				"reconnect the agent, or choose runsc — gVisor keeps workload syscalls off the "+
 				"device's kernel without needing a hypervisor.",
 			view.Settings.Runtime)
-	case inv.remote && len(inv.engines) == 0 && inv.connected:
-		view.Warning = "This device reported no container engine on its PATH at its last connect, so a " +
+	// An engine the device has but cannot drive. Above the "no engine" case
+	// because it is the same empty list with a different cause and a
+	// completely different remedy: the machine already has the engine, and
+	// telling this admin to install one would send them to the one place the
+	// answer is not (protocol v34).
+	case inv.remote && inv.connected && len(inv.engines) == 0 && len(inv.engineIssues) > 0:
+		return "This device has " + joinEngineNames(inv.engineIssues) + " installed but its agent " +
+			"cannot drive " + pluralEngine(inv.engineIssues) + ", so a container mode would fail at " +
+			"dispatch — and the isolation probe that verifies the runtime cannot run either. " +
+			describeEngineIssues(inv.engineIssues)
+	case inv.remote && len(inv.engines) == 0 && inv.connected && inv.enginesProbed:
+		return "This device reported no container engine it can drive at its last connect, so a " +
 			"container mode would fail at dispatch. Install docker or podman on it, or leave this " +
 			"executor on host mode."
+	case inv.remote && len(inv.engines) == 0 && inv.connected:
+		return "This device reported no container engine on its PATH at its last connect, so a " +
+			"container mode would fail at dispatch. Install docker or podman on it, or leave this " +
+			"executor on host mode. Its agent predates the engine probe, so an engine it has but " +
+			"cannot drive would also report as absent here; " +
+			executor.AgentUpgradePath(inv.protocol, remote.MinContainerEngineProbeVersion)
+	// An engine the admin selected that this device left out of its list while
+	// naming the reason. The list is not empty here, so the case above does not
+	// fire, and saying nothing would leave the panel endorsing a choice the
+	// device has already reported it cannot honour.
+	case inv.remote && inv.connected && view.Settings.Mode == executor.SandboxModeContainer &&
+		view.Settings.Engine != "" && inv.engineIssues[view.Settings.Engine] != "":
+		return fmt.Sprintf("This device cannot drive %q, the engine selected below, so dispatch "+
+			"here is refused: %s", view.Settings.Engine, inv.engineIssues[view.Settings.Engine])
 	}
+	return ""
+}
+
+// joinEngineNames lists the engines an issue map is about, in a stable order so
+// a panel does not reword itself between two reads of the same device.
+func joinEngineNames(issues map[string]string) string {
+	names := make([]string, 0, len(issues))
+	for name := range issues {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	case 2:
+		return names[0] + " and " + names[1]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// pluralEngine agrees the verb with however many engines failed.
+func pluralEngine(issues map[string]string) string {
+	if len(issues) == 1 {
+		return "it"
+	}
+	return "any of them"
+}
+
+// describeEngineIssues renders each engine's reason as the device reported it.
+//
+// Every reason, not the first: a device with both docker and podman installed
+// usually fails them for two unrelated causes — a socket its user cannot open
+// and a user namespace its unit forbids — and an admin shown one of those
+// fixes it and meets the other.
+func describeEngineIssues(issues map[string]string) string {
+	names := make([]string, 0, len(issues))
+	for name := range issues {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		parts = append(parts, name+": "+issues[name])
+	}
+	return strings.Join(parts, " / ")
 }

@@ -219,6 +219,15 @@
         chips.push('<span class="exec-chip pos" title="Container runtime this device can drive">'
           + esc(r) + '</span>');
       });
+      // An engine the device has but its agent cannot drive (protocol v34).
+      // Shown, rather than simply left out, because the absence is the thing an
+      // operator cannot explain: the machine has podman, the card has no podman
+      // chip, and the reason — usually the agent's own service unit — is only
+      // visible here.
+      Object.keys(inv.container_runtime_issues || {}).sort().forEach(r => {
+        chips.push('<span class="exec-chip neg" title="' + esc(inv.container_runtime_issues[r])
+          + '">' + esc(r) + ' unusable</span>');
+      });
       // Marked when the numbers came from the stored row rather than a live
       // session, so an offline device's inventory does not read as current.
       if (!inv.live && chips.length) {

@@ -65,6 +65,13 @@ type DetectOptions struct {
 	// registered. Nil skips it, for the same reason: the probe runs the
 	// engine.
 	ProbeOCIRuntimes func(engine string) []string
+	// ProbeContainerEngine reports whether an engine found on PATH can
+	// actually be driven from this process, and why not when it cannot. Nil
+	// skips the probe and advertises every engine on PATH — what this package
+	// did before the probe existed, and what a test building capabilities
+	// wants, since the probe shells out to docker and podman on whatever
+	// machine it happens to run on.
+	ProbeContainerEngine func(engine string) (bool, string)
 }
 
 // KVMDevice is the device QEMU opens to use hardware virtualization. Its
@@ -120,10 +127,40 @@ func Detect(opts DetectOptions) remote.AgentCapabilities {
 	// Whether a host payload can be confined (Task 20501).
 	caps.HostSandbox = hostsandbox.Available() == nil
 
+	// An engine is advertised only once it has answered.
+	//
+	// The rule here is detectVirtualization's, applied to the capability that
+	// had been exempt from it: a binary on PATH is the container engine
+	// equivalent of a /dev/kvm that stats but will not open. The installer's
+	// hardened unit is the reason that distinction is not academic — it denies
+	// user namespaces, so a rootless podman on PATH cannot re-exec itself and
+	// every single invocation fails — and a device that advertised it anyway
+	// had container mode chosen from the panel's own chips, then failed every
+	// dispatch and every isolation probe with an error that named the image
+	// rather than the engine.
+	//
+	// Unprobed (ProbeContainerEngine nil) keeps the old answer rather than
+	// reporting none: "not asked" must not render as "broken".
 	for _, rt := range knownContainerRuntimes {
-		if _, err := lookPath(rt); err == nil {
-			caps.ContainerRuntimes = append(caps.ContainerRuntimes, rt)
+		if _, err := lookPath(rt); err != nil {
+			continue
 		}
+		if opts.ProbeContainerEngine == nil {
+			caps.ContainerRuntimes = append(caps.ContainerRuntimes, rt)
+			continue
+		}
+		usable, issue := opts.ProbeContainerEngine(rt)
+		if usable {
+			caps.ContainerRuntimes = append(caps.ContainerRuntimes, rt)
+			continue
+		}
+		if issue == "" {
+			issue = "the engine did not answer, and said nothing about why"
+		}
+		if caps.ContainerRuntimeIssues == nil {
+			caps.ContainerRuntimeIssues = map[string]string{}
+		}
+		caps.ContainerRuntimeIssues[rt] = issue
 	}
 	for _, h := range knownHarnesses {
 		if _, err := lookPath(h); err == nil {

@@ -381,7 +381,21 @@ const (
 	// fail in ways nothing names — or, worse, look like it worked — so the
 	// hub refuses the dispatch and names the upgrade. See
 	// MinEgressTrustVersion.
-	ProtocolVersion = 33
+	//
+	// v34 makes the agent prove it can drive a container engine before
+	// advertising it. Until now AgentCapabilities.ContainerRuntimes was
+	// `exec.LookPath` and nothing else, so a device whose own service unit
+	// forbids user namespaces — which the installer's hardened unit does —
+	// advertised the rootless podman it could not re-exec. The panel offered
+	// that engine as a chip, an admin selected it, and every dispatch and every
+	// isolation probe then failed with an error that blamed the image. The agent
+	// now runs each engine it finds and reports the ones that answer, with
+	// ContainerRuntimeIssues naming why each of the others was left out. No
+	// frame changes: both fields ride in the hello's capabilities. Degraded,
+	// not refused — an older agent simply reports the PATH answer it always
+	// did, and the hub says the list is unprobed rather than inventing a
+	// problem. See MinContainerEngineProbeVersion.
+	ProtocolVersion = 34
 	// MinProtocolVersion is the oldest version this build still accepts.
 	MinProtocolVersion = 1
 	// MinRevocationVersion is the first version whose agents understand the
@@ -483,6 +497,17 @@ const (
 	// that *did* answer can contradict it. An operator upgrading the agent is
 	// what turns the guess into a fact.
 	MinVirtualizationProbeVersion = 9
+	// MinContainerEngineProbeVersion is the first version whose agents prove
+	// a container engine works before advertising it, and report why an
+	// installed engine does not.
+	//
+	// Read by the panel and nothing else: below it, ContainerRuntimes is the
+	// PATH answer and an empty ContainerRuntimeIssues means "not probed"
+	// rather than "nothing wrong", so the advice an admin is given has to
+	// differ. Placement is unchanged — an engine list is still an engine
+	// list, and a device whose list is now correctly empty is refused by the
+	// rule that was always there.
+	MinContainerEngineProbeVersion = 34
 	// MinProjectSeedVersion is the first version whose agents place the hub's
 	// project state into the workspace before starting the harness.
 	//
@@ -737,6 +762,12 @@ func SupportsVirtualExecutor(version int) bool { return version >= MinVirtualExe
 // reads StartPayload.Sandbox and selects its driver from it, rather than always
 // running the payload as a host process.
 func SupportsSandboxMode(version int) bool { return version >= MinSandboxModeVersion }
+
+// ProbesContainerEngines reports whether an agent speaking this protocol
+// version proved its container engines before advertising them.
+func ProbesContainerEngines(version int) bool {
+	return version >= MinContainerEngineProbeVersion
+}
 
 // SupportsVirtualizationProbe reports whether an agent speaking this protocol
 // version answers AgentCapabilities.Virtualization, and therefore whether a
@@ -1096,10 +1127,32 @@ type AgentCapabilities struct {
 	CPUs int `json:"cpus,omitempty"`
 	// MemoryMB is total system memory in megabytes; 0 when undetectable.
 	MemoryMB int `json:"memory_mb,omitempty"`
-	// ContainerRuntimes lists runtimes found on PATH ("docker", "podman"),
-	// so the control plane can route container workloads to a device that
-	// can actually honour them.
+	// ContainerRuntimes lists the container engines this device can actually
+	// drive, so the control plane can route container workloads to a device
+	// that can honour them.
+	//
+	// "Can drive" and not "is installed": an agent with host probes runs each
+	// engine it finds on PATH before advertising it, for the reason
+	// Virtualization is probed rather than inferred. The agent's own service
+	// unit is the common reason the two answers differ — the installer's
+	// hardened unit denies user namespaces, so a rootless podman on PATH
+	// cannot re-exec itself at all — and a device that advertised such an
+	// engine had its container mode selected from the panel's own chips and
+	// then failed every dispatch. ContainerRuntimeIssues says why each
+	// installed engine was left out.
 	ContainerRuntimes []string `json:"container_runtimes,omitempty"`
+	// ContainerRuntimeIssues maps an engine found on PATH that the agent
+	// cannot drive to the reason, as the engine itself reported it, with the
+	// remedy named where the shape of the failure identifies one. Keyed by
+	// engine name so a panel can put the reason beside the engine it is
+	// about.
+	//
+	// It is the pair to ContainerRuntimes in the way PacketFilterIssue is the
+	// pair to PacketFilter: without it, "no container engine" and "two
+	// container engines neither of which answers" are the same card. Absent
+	// below v34 and from an agent without host probes, which is read as "no
+	// engine has a known problem".
+	ContainerRuntimeIssues map[string]string `json:"container_runtime_issues,omitempty"`
 	// Harnesses lists agent CLIs found on PATH ("claude", "codex", ...). A
 	// device without the harness a project needs should not be sent its work.
 	Harnesses []string `json:"harnesses,omitempty"`
@@ -2066,7 +2119,38 @@ func DecodeHello(f Frame) (HelloPayload, error) {
 	err := decodePayload(f, &p)
 	p.Capabilities.USBDevices = CleanUSBInventory(p.Capabilities.USBDevices)
 	p.Capabilities.HostKernel = cleanHostKernel(p.Capabilities.HostKernel)
+	p.Capabilities.ContainerRuntimeIssues = cleanEngineIssues(p.Capabilities.ContainerRuntimeIssues)
 	return p, err
+}
+
+// maxEngineIssueText bounds one engine's reason. The agent bounds it too; this
+// is the hub refusing to take a device's word for how long its own error
+// message is, since the string is stored and rendered.
+const maxEngineIssueText = 1024
+
+// cleanEngineIssues bounds a hello's engine issues and drops the entries that
+// say nothing.
+//
+// Keyed by engine name, and a key is only kept when it is an engine this build
+// knows: the map is rendered next to an engine selector, and an unrecognised
+// key would put a device's free text where a name belongs.
+func cleanEngineIssues(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for name, why := range in {
+		if !executor.ValidContainerEngine(name) || strings.TrimSpace(name) == "" {
+			continue
+		}
+		if why = boundText(why, maxEngineIssueText); why != "" {
+			out[name] = why
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func DecodeWelcome(f Frame) (WelcomePayload, error) {

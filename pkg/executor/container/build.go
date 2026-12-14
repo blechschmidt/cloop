@@ -131,6 +131,20 @@ func InspectImage(ctx context.Context, rt Runtime, ref string) (ImageIdentity, e
 		return ImageIdentity{}, fmt.Errorf("container: inspect image %s: %w", ref, err)
 	}
 	if res.ExitCode != 0 {
+		// "This image is absent" is only one of the two things a failed
+		// inspect can mean, and it was reported for both. An engine that
+		// cannot be driven at all — a rootless podman under a unit that
+		// forbids user namespaces, a docker socket the caller cannot open —
+		// fails this command the same way an absent image does, and the
+		// operator was told to pull an image that was already in the store,
+		// with the engine's real complaint trailing after a diagnosis that
+		// contradicted it. So before blaming the image, ask whether the
+		// engine answers at all. One extra call, on the failure path only.
+		if why, down := engineUnreachable(ctx, rt); down {
+			return ImageIdentity{}, fmt.Errorf(
+				"container: %s cannot be driven from here, so image %s could not be looked up "+
+					"(the image may well be present): %s", rt.Name, ref, why)
+		}
 		return ImageIdentity{}, fmt.Errorf(
 			"container: image %s is not present locally (fix: %s pull %s): %s",
 			ref, rt.Name, ref, firstLine(res.Stderr))
@@ -581,4 +595,49 @@ func lastLines(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// engineServerQuery is the `info` field each engine can only answer from its
+// server side: docker's and nerdctl's daemon, and for podman its own re-exec
+// into the user namespace its store lives in. A client-only field such as
+// docker's .Client.Version is answered by the binary alone and would call an
+// unreachable daemon healthy.
+var engineServerQuery = map[string]string{
+	RuntimePodman: "{{.Host.Kernel}}",
+	RuntimeDocker: "{{.ServerVersion}}",
+}
+
+// engineUnreachable reports whether the engine itself cannot be driven from
+// this process, and what it said.
+//
+// Used to tell "the image is not here" apart from "nothing could be asked",
+// which are the same exit code from `image inspect`. It answers false — not
+// unreachable — for anything it cannot establish, including an engine it has
+// no query for: the caller's existing diagnosis is then left alone rather than
+// replaced by a guess.
+func engineUnreachable(ctx context.Context, rt Runtime) (string, bool) {
+	query, ok := engineServerQuery[rt.Name]
+	if !ok {
+		return "", false
+	}
+	// A caller whose context is already done would fail this probe too, and
+	// "the engine cannot be driven" is the wrong thing to conclude from the
+	// caller's own deadline.
+	if ctx != nil && ctx.Err() != nil {
+		return "", false
+	}
+	res, err := runCLITimeout(ctx, rt, preflightCmdTimeout, "info", "--format", query)
+	switch {
+	case err != nil:
+		return err.Error(), true
+	case res.ExitCode != 0:
+		detail := firstLine(res.Stderr)
+		if detail == "" {
+			detail = fmt.Sprintf("`%s info` exited %d", rt.Name, res.ExitCode)
+		}
+		return detail, true
+	case strings.TrimSpace(res.Stdout) == "":
+		return fmt.Sprintf("`%s info` exited 0 but reported no server", rt.Name), true
+	}
+	return "", false
 }

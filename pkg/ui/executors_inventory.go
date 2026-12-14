@@ -162,7 +162,14 @@ type executorInventoryView struct {
 	MemoryLabel       string   `json:"memory_label,omitempty"`
 	Harnesses         []string `json:"harnesses,omitempty"`
 	ContainerRuntimes []string `json:"container_runtimes,omitempty"`
-	WorkDirRoot       string   `json:"workdir_root,omitempty"`
+	// ContainerRuntimeIssues maps an engine installed on the device that its
+	// agent cannot drive to the reason (protocol v34). Live-only: it is not a
+	// projected inventory column, because an offline device's unusable engine
+	// is not something an operator can act on, while a connected device's is
+	// the explanation for a card with no engine chips on a machine that
+	// plainly has podman.
+	ContainerRuntimeIssues map[string]string `json:"container_runtime_issues,omitempty"`
+	WorkDirRoot            string            `json:"workdir_root,omitempty"`
 	// BuildSequence is the device's build's first-parent position on main
 	// (Task 20380): the order its installer holds every upgrade to, refusing a
 	// build earlier than this. Zero when the build carries none — one from
@@ -217,6 +224,7 @@ func annotateInventory(ctx context.Context, view *executorView, row statedb.Exec
 
 	inv := row.Inventory
 	fromSession := false
+	var engineIssues map[string]string
 	// The full advertisement is stored beside the inventory columns, so an
 	// offline device's last-known sequence survives without a column of its own.
 	sequence := storedBuildSequence(row.Capabilities)
@@ -225,23 +233,25 @@ func annotateInventory(ctx context.Context, view *executorView, row statedb.Exec
 			inv = inventoryFromCaps(caps, live.AgentVersion())
 			fromSession = true
 			sequence = max(caps.BuildSequence, 0)
+			engineIssues = caps.ContainerRuntimeIssues
 		}
 	}
 
 	if inv.Known() || fromSession {
 		view.Inventory = &executorInventoryView{
-			AgentVersion:      inv.AgentVersion,
-			AgentVersionLabel: agentVersionLabel(inv.AgentVersion),
-			OS:                inv.OS,
-			Arch:              inv.Arch,
-			CPUs:              inv.CPUs,
-			MemoryMB:          inv.MemoryMB,
-			MemoryLabel:       memoryLabel(inv.MemoryMB),
-			Harnesses:         inv.Harnesses,
-			ContainerRuntimes: inv.ContainerRuntimes,
-			WorkDirRoot:       inv.WorkDirRoot,
-			BuildSequence:     sequence,
-			Live:              fromSession,
+			AgentVersion:           inv.AgentVersion,
+			AgentVersionLabel:      agentVersionLabel(inv.AgentVersion),
+			OS:                     inv.OS,
+			Arch:                   inv.Arch,
+			CPUs:                   inv.CPUs,
+			MemoryMB:               inv.MemoryMB,
+			MemoryLabel:            memoryLabel(inv.MemoryMB),
+			Harnesses:              inv.Harnesses,
+			ContainerRuntimes:      inv.ContainerRuntimes,
+			ContainerRuntimeIssues: engineIssues,
+			WorkDirRoot:            inv.WorkDirRoot,
+			BuildSequence:          sequence,
+			Live:                   fromSession,
 		}
 	}
 

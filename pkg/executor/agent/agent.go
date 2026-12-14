@@ -683,6 +683,7 @@ func (a *Agent) Capabilities() remote.AgentCapabilities {
 	if a.cfg.HostProbes {
 		opts.ProbePacketFilter = probePacketFilter
 		opts.ProbeOCIRuntimes = probeOCIRuntimes
+		opts.ProbeContainerEngine = probeContainerEngine
 	}
 	caps := Detect(opts)
 	// The devices this agent attached for forwarders are other runs' and are
