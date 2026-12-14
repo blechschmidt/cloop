@@ -2611,7 +2611,7 @@ jobs:
         run: go build -race -o /tmp/cloop-openrouter-bin .
 
       - name: Run OpenRouter projects through the hub's relay
-        timeout-minutes: 10 # observed locally: ~17 s with a plain binary
+        timeout-minutes: 10 # observed locally: ~17 s with a plain binary, ~2 min with -race
         env:
           CLOOP_OPENROUTER_E2E: "1"
           CLOOP_OPENROUTER_BIN: /tmp/cloop-openrouter-bin

@@ -154,15 +154,46 @@ func (s *scene) storeKeys() {
 	}
 }
 
-// relaySessions are the model relay sessions minted for the project: whom
-// each acts for, by session id.
-func (s *scene) relaySessions() map[string]string {
-	out := map[string]string{}
+// relaySession is a model relay session the hub minted for one of the
+// project's runs: whom it charges, and the run it serves.
+type relaySession struct {
+	payer, run string
+}
+
+// relaySessions are the relay sessions minted for the project, by session
+// id, as the hub's audit trail records each one minted. Not from
+// proxy_sessions: the leader retires a closed session's record within a
+// minute, which can be before a run's calls are checked.
+func (s *scene) relaySessions() map[string]relaySession {
+	out := map[string]relaySession{}
 	for _, r := range s.query(s.controlPlane(),
-		`SELECT session_id, actor FROM proxy_sessions WHERE kind = 'model' AND project_id = ?`, s.proj) {
-		out[r[0]] = r[1]
+		`SELECT entity_id, payload FROM audit_events WHERE event_type = 'model_relay.session.minted'`) {
+		var ev struct {
+			Project string `json:"project"`
+			Payer   string `json:"payer"`
+			RunID   string `json:"run_id"`
+		}
+		if json.Unmarshal([]byte(r[1]), &ev) != nil || ev.Project != s.proj {
+			continue
+		}
+		out[r[0]] = relaySession{payer: ev.Payer, run: ev.RunID}
 	}
 	return out
+}
+
+// runsOf is the runs relayed for email, and the SQL placeholders that name
+// them in an IN list.
+func (s *scene) runsOf(email string) ([]any, string) {
+	var runs []any
+	for _, sess := range s.relaySessions() {
+		if sess.payer == email && sess.run != "" {
+			runs = append(runs, sess.run)
+		}
+	}
+	if len(runs) == 0 {
+		s.t.Fatalf("the hub minted no relay session for a run of %s's", email)
+	}
+	return runs, strings.TrimSuffix(strings.Repeat("?,", len(runs)), ",")
 }
 
 // whose names the key an Authorization header presents, without printing
@@ -203,9 +234,9 @@ func (s *scene) checkRelayed(calls []fakeCall, key, email string) {
 			t.Fatalf("request %d (task %d) did not come through the hub's relay: User-Agent %q", i+1, c.TaskID,
 				c.UserAgent)
 		}
-		if actor, ok := sessions[m[1]]; !ok || actor != email {
-			t.Fatalf("request %d came through relay session %s, which acts for %q, not %s (sessions: %v)", i+1,
-				m[1], actor, email, sessions)
+		if sess, ok := sessions[m[1]]; !ok || sess.payer != email {
+			t.Fatalf("request %d came through relay session %s, which charges %q, not %s (sessions: %v)", i+1,
+				m[1], sess.payer, email, sessions)
 		}
 		if c.Model != fakeModel {
 			t.Fatalf("request %d asked for model %q, want the project's %s", i+1, c.Model, fakeModel)
@@ -342,11 +373,11 @@ func (s *scene) checkSpend(calls []fakeCall, email string) {
 	// Every relayed response's usage is written by a goroutine of its own:
 	// wait for as many events as generations, then a moment more for any
 	// that should not be there.
+	runs, in := s.runsOf(email)
 	read := func() []float64 {
 		var out []float64
 		for _, r := range s.query(s.controlPlane(), `SELECT quantity FROM usage_events
-			WHERE project = ? AND kind = 'model_cost_usd' AND run_id IN (SELECT run_id FROM proxy_sessions
-			WHERE kind = 'model' AND project_id = ? AND actor = ?)`, s.proj, s.proj, email) {
+			WHERE project = ? AND kind = 'model_cost_usd' AND run_id IN (`+in+`)`, append([]any{s.proj}, runs...)...) {
 			v, _ := strconv.ParseFloat(r[0], 64)
 			out = append(out, v)
 		}
@@ -376,8 +407,7 @@ func (s *scene) checkSpend(calls []fakeCall, email string) {
 		}
 	}
 	tokens := s.query(s.controlPlane(), `SELECT quantity FROM usage_events WHERE project = ? AND kind = 'model_tokens'
-		AND run_id IN (SELECT run_id FROM proxy_sessions WHERE kind = 'model' AND project_id = ? AND actor = ?)`,
-		s.proj, s.proj, email)
+		AND run_id IN (`+in+`)`, append([]any{s.proj}, runs...)...)
 	if len(tokens) != len(want) {
 		t.Fatalf("the usage ledger holds %d token events for %s's runs, want one per generation (%d)", len(tokens),
 			email, len(want))
@@ -388,17 +418,35 @@ func (s *scene) checkSpend(calls []fakeCall, email string) {
 		}
 	}
 
-	// The person's daily spend, which the relay holds each call to.
-	spent := s.query(s.controlPlane(), `SELECT COALESCE(SUM(value), 0) FROM quota_counters
-		WHERE identity = ? AND resource = 'daily_cost_usd'`, email)
-	if v, _ := strconv.ParseFloat(spent[0][0], 64); math.Abs(v-wantSum) > 1e-9 {
-		t.Fatalf("%s's daily spend counter holds $%v, want what OpenRouter billed her runs, $%v", email, v, wantSum)
+	// The person's daily spend, which the relay holds each call to, and the
+	// project's cost ledger: the run's own rows with any correction the relay
+	// adds when it settles the run. Both are read until they come to the
+	// billed total or a short while passes, then held to it, so a ledger that
+	// books a call twice is caught once its second row lands.
+	sum := func(path, q string) float64 {
+		rows, err := tryQuery(path, q, email)
+		if err != nil || len(rows) != 1 {
+			return -1
+		}
+		v, _ := strconv.ParseFloat(rows[0][0], 64)
+		return v
 	}
-	// And the project's cost ledger, the run's own rows with any correction
-	// the relay added at its end.
-	ledger := s.query(s.projectDB(), `SELECT COALESCE(SUM(estimated_usd), 0), COUNT(*) FROM costs WHERE identity = ?`,
-		email)
-	if v, _ := strconv.ParseFloat(ledger[0][0], 64); math.Abs(v-wantSum) > 1e-9 {
+	counter := func() float64 {
+		return sum(s.controlPlane(), `SELECT COALESCE(SUM(value), 0) FROM quota_counters
+			WHERE identity = ? AND resource = 'daily_cost_usd'`)
+	}
+	ledger := func() float64 {
+		return sum(s.projectDB(), `SELECT COALESCE(SUM(estimated_usd), 0) FROM costs WHERE identity = ?`)
+	}
+	s.eventually(30*time.Second, func() bool {
+		return math.Abs(counter()-wantSum) <= 1e-9 && math.Abs(ledger()-wantSum) <= 1e-9
+	})
+	time.Sleep(time.Second)
+	if v := counter(); math.Abs(v-wantSum) > 1e-9 {
+		t.Fatalf("%s's daily spend counter holds $%v, want what OpenRouter billed for their runs, $%v", email, v,
+			wantSum)
+	}
+	if v := ledger(); math.Abs(v-wantSum) > 1e-9 {
 		rows := s.query(s.projectDB(), `SELECT task_id, task_title, provider, model, estimated_usd FROM costs`)
 		t.Fatalf("the project's cost ledger holds $%v for %s, want $%v: %v", v, email, wantSum, rows)
 	}
@@ -654,8 +702,10 @@ func (s *scene) nowhereElse() {
 		rows[tb.name] += n
 	}
 	// Each kind of record the guarantee is about holds rows, so its search
-	// found something to look in.
-	for _, name := range []string{"events", "audit_events", "provider_calls", "proxy_sessions", "usage_events"} {
+	// found something to look in. proxy_sessions is searched for whatever
+	// it still holds: the leader retires a closed session's record within a
+	// minute, and the trail keeps what each session was minted with.
+	for _, name := range []string{"events", "audit_events", "provider_calls", "usage_events"} {
 		if rows[name] == 0 {
 			t.Fatalf("no %s rows to search: %v", name, rows)
 		}
