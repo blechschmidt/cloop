@@ -2337,6 +2337,21 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **A device offers only the container engines it can run.** An executor
+  agent advertised every engine it found on its PATH. Under the hardened
+  service unit that `cloop executor agent install` writes, which denies user
+  namespaces and setuid helpers, a rootless podman cannot start at all, yet
+  the Executors panel offered it, an admin could choose it, and every
+  dispatch and isolation probe then failed with "runs the default runtime,
+  not verified: the probe could not run" and a reason that blamed a missing
+  image. The agent now asks each engine something only the engine's server
+  side can answer before it advertises it (agent protocol v34). An engine
+  that does not answer is reported with its own error and, where the cause
+  is known, the remedy, and the panel marks it "unusable" on the card. A
+  failed `image inspect` is no longer read as a missing image when the engine
+  itself does not answer, and the unit's note on relaxing it names all four
+  directives that need changing (commit 7ea40b5c).
+
 - **A schedule's task that joined a run as the run was ending gets a run of
   its own.** When a schedule fired while its project's run on the hub's own
   host had already finished its last task and was ending, the hub recorded
