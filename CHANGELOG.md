@@ -2463,8 +2463,8 @@ schema and the hub's HTTP API may change in any release.
   directory with no_new_privs and no way into a user namespace, so it cannot
   plant what the agent runs next; a device that cannot give the sandbox
   refuses them, and the installer and the agent say so. The harness installer
-  runs with no_new_privs and no user namespaces. An agent that systemd starts
-  without no_new_privs restricts its payloads the same way. `--podman=false`
+  runs with no_new_privs and no user namespaces. A unit relaxed by hand can
+  ask for the same with `CLOOP_AGENT_RESTRICT_PAYLOADS=1`. `--podman=false`
   withholds the drop-in, `install --upgrade --podman` adds it to a device
   installed before podman was, and `--upgrade --sandbox` with a limit that
   rules podman out removes it. The agent runs in a `supervisor` child of its

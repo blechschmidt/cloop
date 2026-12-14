@@ -571,8 +571,10 @@ socket: a device that runs one project on its host and another in podman
 lets the first read the second's container output. Run projects that must
 stay apart all in containers (`--sandbox container`) on such a device.
 
-An agent that systemd starts without no_new_privs, as a unit relaxed by hand
-for an engine is, restricts its payloads the same way without being asked.
+A unit relaxed by hand for an engine can ask for the same restrictions by
+setting `CLOOP_AGENT_RESTRICT_PAYLOADS=1` in a drop-in of its own. The agent
+does not guess from how it was started: a CI runner's tests and a desktop
+session's terminals also run under systemd without no_new_privs.
 
 The agent's probe checks that a rootless podman can make a sandbox's cgroup,
 and leaves podman out, naming

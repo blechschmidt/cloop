@@ -400,9 +400,7 @@ or when the control plane revokes its credential.`,
 
 		// What the agent restores on its host payloads when its unit gave it
 		// up for rootless podman (Task 20554): asked for by the podman
-		// drop-in, by way of the environment like the channel, or by the
-		// agent itself when systemd started it without no_new_privs, as a
-		// unit relaxed by hand for an engine does.
+		// drop-in, by way of the environment like the channel.
 		restrictPayloads := agentRestrictsPayloads()
 		// A rootless podman's sandboxes get their cgroups in the one the
 		// unit delegated to the agent, laid out by the driver the first
@@ -948,17 +946,11 @@ func sortedEngineIssues(issues map[string]string) []string {
 
 // agentRestrictsPayloads decides whether the agent restores on its host
 // payloads what its unit gave up for rootless podman (Task 20554): when the
-// installer's drop-in asks, or when systemd started the agent — a service,
-// INVOCATION_ID set — without no_new_privs, which an unprivileged agent's
-// unit only ever does for an engine. Not as root, whose payloads no flag
-// would hold anyway, nor outside systemd, where nobody promised the flag.
+// installer's drop-in asks, and only then. A unit relaxed by hand asks the
+// same way, with the variable in its own drop-in. Guessing from how the agent
+// was started would be wrong both ways: anything run under a systemd service
+// without no_new_privs — a CI runner's tests, a desktop session's terminal —
+// looks like such a unit.
 func agentRestrictsPayloads() bool {
-	if hostsandbox.RestrictPayloadsRequested(os.Getenv(hostsandbox.RestrictPayloadsEnv)) {
-		return true
-	}
-	if os.Getenv("INVOCATION_ID") == "" || os.Geteuid() == 0 {
-		return false
-	}
-	has, err := hostsandbox.ProcessHasNoNewPrivs()
-	return err == nil && !has
+	return hostsandbox.RestrictPayloadsRequested(os.Getenv(hostsandbox.RestrictPayloadsEnv))
 }

@@ -194,7 +194,7 @@ var moveProcesses = func(from, to string) error {
 		}
 		for _, pid := range pids {
 			// Written one at a time: the kernel takes one PID per write.
-			err := os.WriteFile(filepath.Join(to, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0)
+			err := writeCgroupFile(filepath.Join(to, "cgroup.procs"), strconv.Itoa(pid))
 			if err != nil && !errors.Is(err, unix.ESRCH) {
 				return fmt.Errorf("move process %d into %s: %w", pid, to, err)
 			}
@@ -254,10 +254,17 @@ func enableControllers(dir string, controllers []string) error {
 		}
 		b.WriteString("+" + c)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "cgroup.subtree_control"), []byte(b.String()), 0); err != nil {
+	if err := writeCgroupFile(filepath.Join(dir, "cgroup.subtree_control"), b.String()); err != nil {
 		return fmt.Errorf("enable %s for the children of %s: %w", b.String(), dir, err)
 	}
 	return nil
+}
+
+// writeCgroupFile writes one of a cgroup's interface files. On the cgroup
+// filesystem the file is the kernel's and always exists, so the mode never
+// applies there; it is the mode a test's fixture, an ordinary directory, gets.
+func writeCgroupFile(path, body string) error {
+	return os.WriteFile(path, []byte(body), 0o644)
 }
 
 // RootlessCgroupIssue says why a rootless podman started by this process

@@ -205,12 +205,12 @@ func TestPodmanDropInPassesSystemdAnalyzeVerify(t *testing.T) {
 
 // nonRootUnixNames is currentUnixNames for a test that needs an existing user
 // other than root, which the podman grant refuses: the current one, or a
-// system account when the tests run as root (not nobody, which systemd
-// objects to as a service's user).
+// system account when the tests run as root or as nobody, which systemd
+// objects to as a service's user.
 func nonRootUnixNames(t *testing.T) (string, string) {
 	t.Helper()
 	uname, gname := currentUnixNames(t)
-	if PodmanUserAllowed(uname) {
+	if PodmanUserAllowed(uname) && uname != "nobody" {
 		return uname, gname
 	}
 	for _, name := range []string{"daemon", "bin", "sys"} {

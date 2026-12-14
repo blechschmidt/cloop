@@ -203,9 +203,8 @@ type Config struct {
 	// sandbox, with no user namespaces, and the harness installer starts
 	// through hostsandbox's restrict helper (no_new_privs and no user
 	// namespaces). The installer's podman drop-in asks for it by way of
-	// CLOOP_AGENT_RESTRICT_PAYLOADS; an agent systemd started without
-	// no_new_privs asks for it itself. A container payload has no_new_privs
-	// from its engine either way.
+	// CLOOP_AGENT_RESTRICT_PAYLOADS, as a unit relaxed by hand can. A
+	// container payload has no_new_privs from its engine either way.
 	RestrictPayloads bool
 }
 

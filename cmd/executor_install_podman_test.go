@@ -31,27 +31,19 @@ func TestPodmanIsLookedForOnTheDeviceBeingInstalled(t *testing.T) {
 	}
 }
 
-// TestAnAgentRestrictsItsPayloadsWhenItsUnitGaveThemUp: the podman drop-in
-// asks; so does a service systemd started without no_new_privs, as a unit
-// relaxed by hand for an engine does; a run outside systemd does not.
-func TestAnAgentRestrictsItsPayloadsWhenItsUnitGaveThemUp(t *testing.T) {
+// TestAnAgentRestrictsItsPayloadsOnlyWhenAsked: the podman drop-in asks, and
+// nothing else makes the agent restrict its payloads — not a start by systemd
+// without no_new_privs, which is also how a CI runner's tests and a desktop
+// session's terminals start.
+func TestAnAgentRestrictsItsPayloadsOnlyWhenAsked(t *testing.T) {
 	t.Setenv(hostsandbox.RestrictPayloadsEnv, "1")
-	t.Setenv("INVOCATION_ID", "")
 	if !agentRestrictsPayloads() {
 		t.Error("the drop-in's request was ignored")
 	}
 	t.Setenv(hostsandbox.RestrictPayloadsEnv, "")
-	if agentRestrictsPayloads() {
-		t.Error("an agent outside systemd restricted its payloads unasked")
-	}
-	has, err := hostsandbox.ProcessHasNoNewPrivs()
-	if err != nil {
-		t.Skipf("no_new_privs cannot be read here: %v", err)
-	}
 	t.Setenv("INVOCATION_ID", "0123456789abcdef0123456789abcdef")
-	want := !has && os.Geteuid() != 0
-	if got := agentRestrictsPayloads(); got != want {
-		t.Errorf("as a service, with no_new_privs %t and uid %d: %t, want %t", has, os.Geteuid(), got, want)
+	if agentRestrictsPayloads() {
+		t.Error("an agent restricted its payloads unasked, for having been started by systemd")
 	}
 }
 
