@@ -1,0 +1,24 @@
+# A fresh systemd host with podman installed from the distribution and nothing
+# else of cloop's: the device the install script meets in the field. iptables
+# is here because a stock Ubuntu server has it and netavark 1.4 needs it for a
+# bridged network ("netavark: No such file or directory"), which podman's
+# package only suggests. Run it
+# privileged with its own cgroup namespace (run.sh does) so its systemd is PID 1
+# and applies the agent unit's hardening for real.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      systemd systemd-sysv dbus \
+      podman crun uidmap netavark aardvark-dns passt slirp4netns fuse-overlayfs catatonit \
+      ca-certificates curl git iproute2 iptables nftables procps \
+ && rm -rf /var/lib/apt/lists/* \
+ # Privileged, this container sees the host's /dev: no getty may claim a
+ # console, and nothing here may manage the network or the clock.
+ && for u in getty.target console-getty.service getty@tty1.service systemd-logind.service \
+      systemd-resolved.service systemd-networkd.service systemd-timesyncd.service \
+      apt-daily.timer apt-daily-upgrade.timer e2scrub_reap.service systemd-udevd.service \
+      systemd-udevd-control.socket systemd-udevd-kernel.socket; do \
+      ln -sf /dev/null "/etc/systemd/system/$u"; done
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
