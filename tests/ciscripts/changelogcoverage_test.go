@@ -230,10 +230,44 @@ func TestChangelogCoverageNeedsAnEntryFromAFixThatNamesNoTask(t *testing.T) {
 	}
 	wantOutput(t, out, "MISSING  no task  "+bare[:8]+" fix: a typo in an error message",
 		"::error file=CHANGELOG.md,title=No changelog entry::"+bare[:8]+
-			` "fix: a typo in an error message" is a feat, fix or perf commit that names no task and adds no line to CHANGELOG.md.`)
+			` "fix: a typo in an error message" is a feat, fix or perf commit that names no task and adds no line to CHANGELOG.md,`+
+			` and no line added since v0.0.5 names it as "(commit `+bare[:8]+`)".`)
 	if strings.Contains(out, "a breaking change") {
 		t.Errorf("the commit that wrote its own entry was reported:\n%s", out)
 	}
+}
+
+// TestChangelogCoverageTakesALaterEntryThatNamesTheCommit: a fix that names no
+// task and was pushed without its entry cannot be amended, so a later line in
+// [Unreleased] may name it by its id — "(commit 1a2b3c4d)", seven digits or
+// more, wrapped or not. A line in a released section, a shorter id and
+// another commit's id do not count.
+func TestChangelogCoverageTakesALaterEntryThatNamesTheCommit(t *testing.T) {
+	h := releasedHistory(t)
+	bare := h.commit("fix: a typo in an error message", "")
+	other := h.commit("docs: a note", "")
+
+	for _, tc := range []struct {
+		name, changelog string
+	}{
+		{"in a released section", released + "- **The typo is fixed** (commit " + bare[:8] + ").\n"},
+		{"by six digits", withUnreleased(released, "### Fixed\n\n- **The typo is fixed** (commit "+bare[:6]+").\n")},
+		{"another commit's id", withUnreleased(released, "### Fixed\n\n- **The typo is fixed** (commit "+other[:8]+").\n")},
+	} {
+		h.commit("docs(changelog): "+tc.name, tc.changelog)
+		if out, code := h.check(); code != 1 {
+			t.Errorf("an entry %s: exit %d, want 1:\n%s", tc.name, code, out)
+		}
+	}
+
+	entry := withUnreleased(released, "### Fixed\n\n- **The typo in the error message is fixed.** It said\n  \"recieved\" (commit\n  "+
+		bare[:8]+").\n")
+	h.commit("docs(changelog): name the typo fix", entry)
+	out, code := h.check()
+	if code != 0 {
+		t.Fatalf("an entry naming the commit: exit %d, want 0:\n%s", code, out)
+	}
+	wantOutput(t, out, "ok       commit "+bare[:8]+"  CHANGELOG.md:", "fix: a typo in an error message")
 }
 
 // TestChangelogCoveragePicksTheLatestReleaseTag: the highest release tag the

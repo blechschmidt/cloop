@@ -12,9 +12,11 @@ So this lists the commits since the latest release tag — main's first-parent
 line and whatever a merge on it brings in — and fails when a feat, fix or perf
 commit names a task, as "(Task N)" or "(Tasks N, M)" in its subject, that no
 line added to CHANGELOG.md since the tag mentions. A feat, fix or perf commit
-that names no task must add a CHANGELOG.md line itself. Every other type —
-docs, test, ci, release and the rest — is exempt: it changes nothing a user
-runs.
+that names no task must add a CHANGELOG.md line itself, or a later line must
+name the commit as "(commit 1a2b3c4d)", seven or more hexadecimal digits of
+its id: a commit pushed without its entry cannot be amended, and nothing else
+ties an entry to a commit that names no task. Every other type — docs, test,
+ci, release and the rest — is exempt: it changes nothing a user runs.
 
 A mention counts only where the release will carry it: on a line in
 [Unreleased], or in the section of a version newer than the tag (the release
@@ -50,6 +52,10 @@ SUBJECT_TASKS = re.compile(r"\(Tasks?\s+([^)]*)\)")
 # "Task 20421" or "Tasks 20381, 20387 and 20389" in the changelog, where a list
 # may wrap onto the next line.
 CHANGELOG_TASKS = re.compile(r"\bTasks?\s+(\d+(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+)\d+)*)")
+# "(commit 1a2b3c4d)" in the changelog: an entry for a commit that named no
+# task, by at least seven hexadecimal digits of its id. The id may wrap onto
+# the next line.
+CHANGELOG_COMMITS = re.compile(r"\(commit\s+([0-9a-f]{7,40})\)")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 SECTION = re.compile(r"^## \[([^\]]+)\]")
 
@@ -151,6 +157,30 @@ def mentions(text, added, since_key):
     return found
 
 
+def commits_mentioned(text, added, since_key):
+    """{id prefix: line} for every "(commit <id>)" a line both added since the
+    tag and in an unreleased section carries."""
+    lines = text.split("\n")
+    starts = [0]
+    for line in lines[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    counted = added & open_lines(lines, since_key)
+    found = {}
+    for m in CHANGELOG_COMMITS.finditer(text):
+        n = bisect.bisect_right(starts, m.start(1))
+        if n in counted:
+            found.setdefault(m.group(1), n)
+    return found
+
+
+def named_by(sha, commits_found):
+    """The changelog line that names sha by a prefix of its id, or None."""
+    for prefix, line in commits_found.items():
+        if sha.startswith(prefix):
+            return line
+    return None
+
+
 def adds_a_line(repo, sha, path):
     """Whether the commit itself adds a non-blank line to path."""
     diff = git(repo, "diff-tree", "--root", "--no-commit-id", "--no-color", "--no-ext-diff", "-p", "-U0", sha,
@@ -197,10 +227,13 @@ def main(argv=None):
             text = git(args.repo, "show", f"{args.rev}:{path}")
         except RepoError:
             text = ""
-        found = mentions(text, added_lines(args.repo, since, args.rev, path), since_key)
-        unnamed = [(sha, subject) for sha, subject, _ in listed
-                   if (m := SUBJECT.match(subject)) and m.group("type").lower() in CHECKED and not tasks_named(subject)
-                   and not adds_a_line(args.repo, sha, path)]
+        added = added_lines(args.repo, since, args.rev, path)
+        found = mentions(text, added, since_key)
+        commits_found = commits_mentioned(text, added, since_key)
+        untasked = [(sha, subject) for sha, subject, _ in listed
+                    if (m := SUBJECT.match(subject)) and m.group("type").lower() in CHECKED and not tasks_named(subject)
+                    and not adds_a_line(args.repo, sha, path)]
+        unnamed = [(sha, subject) for sha, subject in untasked if named_by(sha, commits_found) is None]
     except RepoError as e:
         print(f"::error::{e}", file=sys.stderr)
         return 2
@@ -228,8 +261,12 @@ def main(argv=None):
         else:
             print(f"  MISSING  Task {task}  ({shas})")
             missing.append(task)
-    for sha, subject in unnamed:
-        print(f"  MISSING  no task  {sha[:8]} {subject}")
+    for sha, subject in untasked:
+        line = named_by(sha, commits_found)
+        if line is not None:
+            print(f"  ok       commit {sha[:8]}  {path}:{line}  {subject}")
+        else:
+            print(f"  MISSING  no task  {sha[:8]} {subject}")
 
     for task in missing:
         for sha, subject in named[task]:
@@ -239,14 +276,15 @@ def main(argv=None):
     for sha, subject in unnamed:
         print(f"::error file={path},title=No changelog entry::"
               + annotate(f"{sha[:8]} \"{subject}\" is a feat, fix or perf commit that names no task and adds no "
-                         f"line to {path}."))
+                         f"line to {path}, and no line added since {since} names it as \"(commit {sha[:8]})\"."))
     if not missing and not unnamed:
         print(f"Every task a feat, fix or perf commit since {since} names has an entry in {path}.")
         return 0
     print(f"Add an entry under ## [Unreleased] in {path} that names the task — \"(Task N)\" — under Security if it "
           "fixes a vulnerability, where scripts/unreleased-security-age.py holds it to 14 days for a release, and "
-          "under Added, Changed or Fixed otherwise. A commit that changes nothing a user runs is typed docs:, "
-          "test:, ci: or release: instead.")
+          "under Added, Changed or Fixed otherwise; for a commit that names no task, the entry names the commit — "
+          "\"(commit 1a2b3c4d)\". A commit that changes nothing a user runs is typed docs:, test:, ci: or "
+          "release: instead.")
     return 1
 
 
