@@ -77,8 +77,8 @@ OpenRouter has no default model, so a project on OpenRouter needs one:
 in the dashboard. `cloop config validate` reports a missing one as an error.
 
 A model is named by its slug, `author/model`. OpenRouter writes version numbers
-with a dot: `anthropic/claude-opus-5.5`, not Anthropic's own
-`claude-opus-5-5`. A slug can start with `~` for an alias that follows a
+with a dot, so Claude Opus 5.5 is `anthropic/claude-opus-5.5`; Anthropic's own
+ID, `claude-opus-5-5`, is refused. A slug can start with `~` for an alias that follows a
 family's newest model (`~anthropic/claude-opus-latest`) and end with a variant
 such as `:free` or `:nitro`. The list of models and their slugs is at
 [openrouter.ai/models](https://openrouter.ai/models). cloop refuses a model
@@ -265,13 +265,13 @@ key stored on the hub it is granted to the new project, or name it with
 
 ## How the key is protected on a hub
 
-**It is stored sealed.** A key is kept as an `openrouter_api_key` secret,
-encrypted at rest like every secret on the hub. No page and no answer of the
-hub's shows it again; the dashboard shows its name and the figures OpenRouter
-reports for it, never the masked label OpenRouter's key endpoint returns.
+**Storage.** A key is kept as an `openrouter_api_key` secret, encrypted at rest
+like every secret on the hub. No page and no answer of the hub's shows it
+again. The dashboard shows its name and the figures OpenRouter reports for it,
+and never the masked label that OpenRouter's key endpoint returns.
 
-**It never enters a sandbox.** A run in a container, a Pod, on an enrolled
-machine or on a pool runner gets no key at all. It gets the relay's address in
+**In a sandbox.** A run in a container, a Pod, on an enrolled machine or on a
+pool runner gets no key at all. It gets the relay's address in
 `CLOOP_OPENROUTER_RELAY_URL`, a session token in `CLOOP_OPENROUTER_RELAY_TOKEN`
 that is good for that run's calls only, and, under `tls: auto`, the hub's CA in
 `CLOOP_OPENROUTER_RELAY_CA`. The provider sends its calls to the relay, and the
@@ -280,23 +280,24 @@ run's output, a push that carries it is refused, and it stops working when the
 run ends. A sandboxed run of a project on another provider has any OpenRouter
 key its project holds taken out of its environment.
 
-**It is yours alone.** On a hub with single sign-on, a key you store from the
-dashboard is a personal secret, and it counts only for runs you start. A
+**Whose key a run spends.** On a hub with single sign-on, a key you store from
+the dashboard is a personal secret, and it counts only for runs you start. A
 colleague's key granted to the same project doesn't count for your runs, and
 the hub's own key, in its environment or its configuration, counts for
 nobody's. If no key counts for you, your run is refused before anything is
 dispatched with `409 harness_credential_missing`, and the dashboard opens the
 card that grants one. You can share your key with named colleagues from the
 Secrets tab; their runs then spend it only through grants they make
-themselves. An automatic resume or failover of your run acts for you, and
-waits paused `starter_unavailable` rather than spend someone else's key.
+themselves. An automatic resume or failover of your run acts for you too: with
+no key of yours it waits, paused `starter_unavailable`, and spends no one
+else's.
 
 A key an administrator stores for the whole hub (with `cloop secret mint`, as
 above) is not anyone's personal secret. Granted to a project, it counts for
 every run of that project, whoever starts it. Use one when a team shares an
 OpenRouter account on purpose.
 
-**On the hub's own host** a run gets your key in `OPENROUTER_API_KEY`, because
+**On the hub's own host.** A run gets your key in `OPENROUTER_API_KEY`, because
 there is no sandbox to keep it out of. On a hub with single sign-on, the
 OpenRouter variables the hub's own environment sets are blanked from what the
 run inherits, and the run is pinned to send the key to OpenRouter, or to the
@@ -316,9 +317,9 @@ lists what remains.
 
 ## Spend and credit
 
-OpenRouter reports what each call cost, in US dollars. cloop records that
-figure rather than pricing the tokens itself, so models cloop has no price for
-are still charged correctly. For a key that brings its own provider account
+OpenRouter reports what each call cost, in US dollars, and that figure is what
+cloop records. cloop doesn't price the tokens itself, so models it has no price
+for are still charged correctly. For a key that brings its own provider account
 (BYOK), the cost is OpenRouter's fee plus what that provider charged.
 
 On your own machine the cost lands in the project's cost ledger and counts
