@@ -93,8 +93,8 @@ to keep requirements in the repository as `.cloop/requirements.yaml`.
 - **Go 1.26 or later** to build it (`go.mod` pins the toolchain).
 - **A model provider.** The default is the
   [Claude Code](https://claude.com/claude-code) CLI: `claude` must be on your
-  `PATH` and signed in. The Anthropic and OpenAI providers only need an API
-  key, and Ollama needs nothing.
+  `PATH` and signed in. The Anthropic, OpenAI and OpenRouter providers only
+  need an API key, and Ollama needs nothing.
 
 To build from source:
 
@@ -155,6 +155,7 @@ Choose one with `--provider`, or set a default with
 | `copilot` | the GitHub Copilot CLI | an existing `copilot` login, or `COPILOT_GITHUB_TOKEN` |
 | `anthropic` | the Anthropic API | `ANTHROPIC_API_KEY` |
 | `openai` | Chat Completions, including OpenAI-compatible endpoints | `OPENAI_API_KEY` |
+| `openrouter` | [OpenRouter](https://openrouter.ai), many vendors' models behind one key | `OPENROUTER_API_KEY` |
 | `ollama` | a local Ollama server, free to use | none |
 
 `cloop providers --test` shows which providers are configured and whether they
@@ -163,7 +164,9 @@ the network.
 
 [Choosing and configuring a provider](docs/getting-started/providers.md)
 explains how cloop decides which provider and model to use, and which
-environment variables override what.
+environment variables override what. [OpenRouter](docs/guides/openrouter.md)
+covers choosing models and fallbacks, routing preferences, and how a hub keeps
+each person's OpenRouter key out of the sandboxes their runs use.
 
 ## Documentation
 

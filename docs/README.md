@@ -33,7 +33,8 @@ Seven pages, best read in order. They are also listed on the
   picks the next one, how it knows a task is finished, what happens when one
   fails, and what auto-evolve does when the plan runs out.
 - **[Providers](getting-started/providers.md)**: the model backends cloop can
-  use, how it decides which provider and model to use, and the environment
+  use (Claude Code, GitHub Copilot, the Anthropic, OpenAI and OpenRouter APIs,
+  Ollama), how it decides which provider and model to use, and the environment
   variables that override that choice.
 - **[Web dashboard](getting-started/web-ui.md)**: `cloop ui`, what each screen
   shows, and what to set up before anyone else can reach it.
@@ -204,6 +205,11 @@ Seven pages, best read in order. They are also listed on the
   credential. Setting up each scheme, from bearer tokens to AWS signatures and
   SSH keys, what this protects against and what it does not, and how to find
   out why a request failed.
+- **[OpenRouter](guides/openrouter.md)**: running projects on any model
+  OpenRouter serves, with one key. Choosing a model, fallback models and
+  provider routing, setting it up on your machine and on a hub, how a hub
+  keeps each person's key out of the sandboxes their runs use and charges each
+  call once, what happens when a call fails, and the limits.
 - **[Letting one project read another](guides/project-readers.md)**: a
   project's readers list, the other projects whose runs get its files
   read-only. Keeping it in the Overview's Readers section, with

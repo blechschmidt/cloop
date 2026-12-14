@@ -1317,3 +1317,46 @@ requirements:
         command: go test ./pkg/authz -run '^(TestPipelineEntryIsStoredAsAUserNoProviderNames|TestPipelineEntryNeverAdmitsAPerson|TestAdmitsPipelineNeedsTheRuleNamed|TestPipelineRuleIDsAreNarrow)$'
       - name: a rule, its sandboxes and its runs are kept together
         command: go test ./pkg/statedb -run '^(TestPipelineSandboxes_AreAccessListEntries|TestPutCIPipelineRuleSandboxes_WritesRuleAndListsTogether|TestDeletingARuleLeavesItsEntries|TestReserveCIRun_CountsTheSessionsRuns|TestPruneCIRuns_NeverCutsAYoungRunShort|TestPipelineTask_IsOnlyItsRunsTask|TestCIPipelineRule_RoundTrip)$'
+  - id: R-54
+    title: A run using OpenRouter shall reach it only with its starter's key, which never enters the sandbox.
+    status: approved
+    priority: must
+    tags: [security, secrets, openrouter]
+    details: |-
+      A project on the openrouter provider spends a person's own OpenRouter
+      key, stored as an openrouter_api_key secret and granted to the project.
+      A run on an executor that isolates from the hub (a container, a Pod, an
+      enrolled device, a pool runner) never receives a key: the hub's model
+      relay takes the key out of what the sandbox is given, hands the run the
+      relay's address and a session token worth only that run's calls, and
+      sends the key to OpenRouter itself. On a hub with single sign-on the key
+      is one that counts for the person the run acts for: their own, one a
+      colleague shared with them that they granted, or a shared key an
+      administrator granted to the project. A colleague's personal key granted
+      to the same project counts only for the colleague's own runs, the hub's
+      own key counts for nobody's, and a person no key counts for is refused
+      with 409 harness_credential_missing before anything is dispatched. Each generation OpenRouter bills is recorded once on the
+      usage ledger, at the cost OpenRouter reported, charged once to that
+      person's daily counters, and the project's cost ledger comes to the same
+      total. A 402 from OpenRouter fails the task with the reason and what to
+      do about it, and never marks it done. The end-to-end suite proves this
+      on real processes: a hub with single sign-on, an enrolled device and a
+      stand-in for openrouter.ai with TLS; it reads the running workload's
+      environment and files while a call is held, and afterwards searches
+      every file, log, event row, audit row and provider call row for every
+      form of each key. The package tests below carry the guarantee where the
+      suite does not run. Promised in docs/guides/openrouter.md and
+      docs/guides/secrets.md, "An OpenRouter key".
+    tests:
+      - name: end to end, on a hub with single sign-on, an enrolled device and a stand-in for OpenRouter
+        command: make test-openrouter
+        timeout: 20m
+      - name: the hub keeps the key out of every sandbox, relays the starter's own key, and refuses a run it cannot relay
+        command: go test ./pkg/ui -run '^(TestAnOpenRouterSandboxHoldsNoKey|TestOpenRouterRelayInjectsMetersAndEndsWithTheRun|TestOpenRouterRelayRefusesWhenItCannotServe|TestAnotherSandboxRunNeverHoldsTheKey|TestAnOpenRouterBindingCannotReplaceTheRelaysKey|TestOpenRouterHostRunSpendsItsPersonsKey|TestOpenRouterModelCallsAndResumesActForTheirPerson|TestASharedOpenRouterKeyCountsOnlyThroughItsShareesOwnGrant|TestAColleaguesGrantCannotSteerAHostRunsOpenRouterCalls|TestOpenRouterRelaySessionSurvivesAHubRestart|TestOpenRouterKey_NothingCarriesTheKey)$'
+        timeout: 20m
+      - name: the relay sends the key upstream alone and meters what OpenRouter reports
+        command: go test ./pkg/claudeproxy -run '^(TestOpenRouterRelayInjectsTheKeyAndMetersReportedCost|TestOpenRouterRelayMetersAStream|TestRelayNeverSendsACredentialToTheOtherAPI|TestOpenRouterSessionEndRefusesItsNextCall|TestOpenRouterAnAbortedStreamIsChargedWhatOpenRouterBilled)$'
+      - name: a run in a sandbox talks to the relay alone, and a 402 says what to do
+        command: go test ./pkg/provider/openrouter -run '^(TestRelayEnvWinsOverEveryKeyAndBaseURL|TestRelayNamedInPartIsRefused|TestRelayCAIsTrustedForTheRelay|TestPinnedBaseURLWinsOverTheSettings|TestTheAdviceSurvivesAShortNote)$'
+      - name: an OpenRouter key is delivered as its one variable and opens for its owner alone
+        command: go test ./pkg/secretbroker -run '^(TestOpenRouterKeyIsDeliveredAsItsOneVariable|TestOpenRouterKeyOpensOnlyForItsOwner)$'

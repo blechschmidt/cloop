@@ -12,6 +12,7 @@ with a single command.
 - [How a model is chosen](#how-a-model-is-chosen)
 - [Reasoning effort](#reasoning-effort)
 - [GitHub Copilot](#github-copilot)
+- [OpenRouter](#openrouter)
 - [Environment variables](#environment-variables)
 - [Named profiles](#named-profiles)
 - [Role-based routing](#role-based-routing)
@@ -26,6 +27,7 @@ with a single command.
 | `copilot` | the GitHub Copilot CLI (`copilot`) as a subprocess | whatever the CLI is already signed in with | none (the CLI decides) |
 | `anthropic` | `https://api.anthropic.com/v1` | `ANTHROPIC_API_KEY` | `claude-opus-4-6` |
 | `openai` | `https://api.openai.com/v1` (Chat Completions) | `OPENAI_API_KEY` | `gpt-4o` |
+| `openrouter` | `https://openrouter.ai/api/v1` (Chat Completions) | `OPENROUTER_API_KEY` | none: set one |
 | `ollama` | `http://localhost:11434` | none | `llama3.2` |
 
 **`claudecode`** is the default. Like `copilot`, it holds no credential of its
@@ -50,8 +52,16 @@ HTTP API, billed per token. Pick it when you want to use an API key instead of a
 subscription. **`openai`** uses the Chat Completions API. Set `openai.base_url`
 to use any other server that implements the same endpoint, such as Azure
 OpenAI, a llama.cpp server or a gateway. This is the supported way to use
-OpenAI-compatible backends. **`ollama`** needs no key and talks to a server on
-your own machine, so nothing leaves it.
+OpenAI-compatible backends. **`openrouter`** reaches models from many vendors
+through [OpenRouter](https://openrouter.ai) with one key, and records what
+OpenRouter reports each call cost (see [OpenRouter](#openrouter) below).
+**`ollama`** needs no key and talks to a server on your own machine, so nothing
+leaves it.
+
+The `anthropic`, `openai`, `openrouter` and `ollama` providers send a prompt and
+read the model's answer. The model gets no tools: it can't edit files or run
+commands itself. `claudecode` and `copilot` run an agent with tools in the
+project directory, which is what a task that changes code needs.
 
 There is also a **`mock`** provider, accepted by `cloop config set provider` and
 by `cloop run --mock`. It answers from `.cloop/mock_responses.yaml` (or
@@ -77,9 +87,11 @@ These are all the provider keys that `cloop config set` accepts:
 
 | Key | Notes |
 | --- | --- |
-| `provider` | one of `anthropic`, `openai`, `ollama`, `claudecode`, `copilot`, `mock`. Anything else is rejected |
+| `provider` | one of `anthropic`, `openai`, `openrouter`, `ollama`, `claudecode`, `copilot`, `mock`. Anything else is rejected |
 | `anthropic.api_key` / `.model` / `.base_url` | |
 | `openai.api_key` / `.model` / `.base_url` | `base_url` is how you reach an OpenAI-compatible server |
+| `openrouter.api_key` / `.model` / `.models` / `.base_url` / `.referer` / `.title` | `models` takes fallback slugs, comma-separated |
+| `openrouter.provider_prefs.*` | OpenRouter's routing preferences; see [the OpenRouter guide](../guides/openrouter.md#fallback-models-and-provider-routing) |
 | `ollama.base_url` / `.model` | |
 | `claudecode.model` | |
 | `claudecode.effort` | `low`, `medium`, `high`, `xhigh`, `max` (see [Reasoning effort](#reasoning-effort)) |
@@ -144,7 +156,8 @@ but doesn't show up here. See [Environment variables](#environment-variables).
    by the dashboard's Provider picker.
 4. **Auto-detection**: `ANTHROPIC_API_KEY` or `CLOOP_ANTHROPIC_API_KEY` selects
    `anthropic`. Otherwise `OPENAI_API_KEY` or `CLOOP_OPENAI_API_KEY` selects
-   `openai`. If neither is set, cloop uses `claudecode`.
+   `openai`, and otherwise `OPENROUTER_API_KEY` or `CLOOP_OPENROUTER_API_KEY`
+   selects `openrouter`. If none is set, cloop uses `claudecode`.
 
 In practice step 2 almost always decides. When `.cloop/config.yaml` doesn't
 exist, the loader returns the built-in defaults, which already contain
@@ -166,14 +179,16 @@ that is set:
 | --- | --- |
 | 1 | `--model` on the command line |
 | 2 | `CLOOP_MODEL` in the environment |
-| 3 | the per-provider key: `anthropic.model`, `openai.model`, `ollama.model`, `claudecode.model`, `copilot.model` |
+| 3 | the per-provider key: `anthropic.model`, `openai.model`, `openrouter.model`, `ollama.model`, `claudecode.model`, `copilot.model` |
 | 4 | the model saved in project state (`cloop init --model`, or the dashboard's picker) |
 | 5 | the provider's own default |
 
 The provider's own default is `claude-opus-4-6` for `anthropic`, `gpt-4o` for
 `openai` and `llama3.2` for `ollama`. `claudecode` and `copilot` have none. If
 no model is set, cloop passes no `--model` to the CLI, and the CLI uses its own
-default.
+default. `openrouter` has none either, and needs one: OpenRouter would answer
+with whatever default the account has, so cloop refuses to call it without a
+model.
 
 For `claudecode` and `anthropic`, the dashboard's model pickers and
 `cloop init --interactive` offer every Claude model Anthropic serves: Claude
@@ -208,7 +223,9 @@ the config, which takes precedence over the effort saved in project state. An
 invalid `--effort` is an error. An invalid value in the file is reported on
 stderr and ignored, so a bad value in the YAML can't make every CLI call fail.
 
-The other backends ignore this setting. OpenAI's o-series models do get a
+`openrouter` sends the level as OpenRouter's `reasoning.effort`, which takes the
+same five values, and a model that doesn't reason ignores it. The other
+backends ignore this setting. OpenAI's o-series models do get a
 `reasoning_effort`, but cloop derives it from its extended-thinking budget, not
 from `--effort`, and only for models whose name begins with `o1`, `o3` or
 `o4-mini`.
@@ -339,6 +356,32 @@ signs the sandbox in.
 
 ---
 
+## OpenRouter
+
+The `openrouter` provider calls [OpenRouter](https://openrouter.ai), which
+serves models from many vendors behind one key. Create a key at
+[openrouter.ai/settings/keys](https://openrouter.ai/settings/keys), then:
+
+```bash
+export OPENROUTER_API_KEY=sk-or-v1-…
+cloop config set provider openrouter
+cloop config set openrouter.model anthropic/claude-opus-5.5
+cloop doctor                            # checks the key and the credit left; costs nothing
+```
+
+Models are named by OpenRouter's slugs, `author/model`, with a dot in the
+version: `anthropic/claude-opus-5.5`, not `claude-opus-5-5`. `openrouter.models`
+names fallback models OpenRouter tries when the model fails, and
+`openrouter.provider_prefs` decides which of OpenRouter's upstream providers may
+serve a request. Each call is charged what OpenRouter reports it cost.
+
+On a hub, each person's runs spend that person's own key, and a run in a
+sandbox never receives it: the hub's model relay spends it there.
+[The OpenRouter guide](../guides/openrouter.md) covers setting it up on a hub,
+every setting, what happens when a call fails, and the limits.
+
+---
+
 ## Environment variables
 
 There are two sets of variables, and they behave differently. The configuration
@@ -351,6 +394,8 @@ loader applies the first set, so these affect every command:
 | `ANTHROPIC_BASE_URL` | `anthropic.base_url` |
 | `OPENAI_API_KEY` | `openai.api_key` |
 | `OPENAI_BASE_URL` | `openai.base_url` |
+| `OPENROUTER_API_KEY` | `openrouter.api_key` |
+| `CLOOP_OPENROUTER_API_KEY` | `openrouter.api_key`, winning over `OPENROUTER_API_KEY` |
 | `OLLAMA_BASE_URL` | `ollama.base_url` |
 | `GITHUB_TOKEN` | `github.token` |
 | `CLOOP_OIDC_CLIENT_SECRET` | `ui.oidc.client_secret` |
@@ -367,9 +412,10 @@ Only `cloop run` applies the second set, on top of the first:
 | `CLOOP_MODEL` | the model for this run (also read by `cloop mcp`) |
 
 Both the loader and `cloop run` apply `CLOOP_PROVIDER`, which is why it works
-everywhere. The other `CLOOP_`-prefixed variables don't: `cloop providers`,
-`cloop config show` and the dashboard won't see a key exported that way. Use the
-unprefixed names unless you need an override for a single `cloop run`.
+everywhere, and the loader applies `CLOOP_OPENROUTER_API_KEY` too. The other
+`CLOOP_`-prefixed variables don't: `cloop providers`, `cloop config show` and
+the dashboard won't see a key exported that way. Use the unprefixed names
+unless you need an override for a single `cloop run`.
 
 Two more sources sit below the config layer. The `anthropic` and `openai`
 providers read `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` themselves when they are
@@ -418,7 +464,8 @@ cloop router clear --all
 
 Routes are stored under `router.routes` in `.cloop/config.yaml`. Roles without
 a route use the project's provider. `set` checks both arguments and accepts
-`anthropic`, `openai`, `ollama`, `claudecode` and `copilot`, but not `mock`. If
+`anthropic`, `openai`, `openrouter`, `ollama`, `claudecode` and `copilot`, but
+not `mock`. If
 a routed provider can't be created, the run fails at startup with an error that
 names the role, so it doesn't fail partway through.
 

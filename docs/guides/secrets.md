@@ -1979,8 +1979,10 @@ carries the difference.
 
 ### An OpenRouter key
 
-A project on the `openrouter` provider spends an OpenRouter key. Store yours as
-an `openrouter_api_key` secret and grant it to the project:
+A project on the `openrouter` provider spends an OpenRouter key.
+[OpenRouter](openrouter.md) covers the provider itself: models, fallbacks,
+routing, what a hub needs turned on and what happens when a call fails. Store
+your key as an `openrouter_api_key` secret and grant it to the project:
 
 ```console
 $ cloop secret mint my-openrouter --kind openrouter_api_key --file key.txt

@@ -638,6 +638,29 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **A guide to OpenRouter, and an end-to-end proof that a run reaches it only
+  with its starter's key.** `docs/guides/openrouter.md` covers using the
+  `openrouter` provider on your own machine and on a hub (the dashboard's
+  model picker and key cards, `cloop secret mint`, `cloop remote init`), every
+  `openrouter.*` setting, fallback models and provider routing, what a hub
+  needs turned on, how it keeps each person's key out of the sandboxes their
+  runs use and charges each call once, what each failure does, and the
+  limits, among them that the model gets no tools and that a run on an
+  enrolled machine or in a Pod gets the project's model but not its
+  fallbacks or routing. The README and the providers page now list
+  `openrouter`. `tests/openrouter` (`make test-openrouter`, CI job
+  `openrouter`, built with the race detector) runs a hub with single sign-on,
+  an enrolled device and a stand-in for openrouter.ai with TLS: a run
+  completes through the model relay with its starter's own key, which is in
+  none of the live workload's environments or files; a 429 is retried; each
+  generation is on the usage ledger, the person's daily counter and the
+  project's cost ledger once, streamed or not; a 402 fails its task with the
+  reason; a person without a key and the administrator get 409
+  `harness_credential_missing` before anything is dispatched; and no form of
+  any key is in a file, log, event row, audit row or provider call row
+  afterwards. Requirement R-54 in `.cloop/requirements.yaml` holds the
+  guarantee to the suite and the package tests behind it (Task 20552).
+
 - **The dashboard offers OpenRouter: a searchable model picker, your own key
   on the Secrets tab, and its credit beside your limits.** `openrouter` is a
   choice wherever a provider is chosen: the New project dialog, the form that
