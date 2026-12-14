@@ -1238,6 +1238,61 @@ runs host-mode payloads as its own user. The agent keeps the projects apart:
   git at another repository, and resets the tree to the fetched commit, except
   for a working copy a project move placed there, which keeps its changes.
 
+A device that runs payloads with rootless podman gives up `NoNewPrivileges`
+and `RestrictNamespaces=~user` on the agent itself: podman re-execs itself
+into a user namespace and maps its subordinate IDs with `newuidmap` and
+`newgidmap`, which are setuid root, and the agent's unit would otherwise pass
+both restrictions on to podman. So the drop-in the installer writes on such a
+device, `12-rootless-podman.conf`, also asks the agent to put both back on
+what the hub runs on the host. Every host payload, and every terminal opened
+beside a workload, a container's included, runs in the host sandbox, whatever
+the hub asked: it writes its own directory, its home and its caches and nothing
+else, so it cannot plant a program, a git configuration or a podman
+configuration that the agent itself, which runs without the two restrictions,
+would run next. The sandbox sets no_new_privs and a seccomp filter that refuses
+every way into a user namespace (`unshare` and `clone` with `CLONE_NEWUSER`,
+`clone3`, and `setns` into one), and a device that cannot give the sandbox
+refuses host payloads and terminals. The harness's own installer, which the
+agent fetches from the vendor and trusts as far as itself, starts through a
+helper that sets the same two before it execs the script. For it that is a
+restriction rather than a boundary: what it installs, the agent runs
+(`pkg/hostsandbox/restrict.go`,
+`TestRestrictHelperRefusesEveryWayIntoAUserNamespace`,
+`TestTheHostSandboxDeniesUserNamespacesWhenAsked`,
+`TestARestrictedAgentKeepsEveryHostPayloadToItsProject`,
+`TestARestrictedAgentKeepsEveryTerminalToItsWorkload`). Container payloads
+get no_new_privs from podman. The five capabilities the drop-in adds to the
+bounding set (`CAP_SETUID`, `CAP_SETGID`, `CAP_DAC_OVERRIDE`, `CAP_SYS_ADMIN`,
+`CAP_SYS_PTRACE`) can only be gained by running a setuid binary, which nothing
+the hub runs can do. The agent and the engine processes it starts can, so on
+such a device a flaw in a setuid program, or in the kernel's user namespaces,
+reaches further from the agent and the engine than under the full unit. An
+agent that runs as root is never given the drop-in: root's podman is rootful
+and needs none of it, and for root the bounding set is what the process holds
+(`TestNormalizeRefusesPodmanForRoot`, `TestUpgradeNeverGrantsPodmanToARootUnit`).
+What the drop-in changes, and what it keeps, is checked against
+`systemd-analyze security` (`TestPodmanDropInMergesAsSystemdReadsIt`). Without
+podman on the device, or with `--podman=false`, the unit keeps both
+restrictions and none of this applies.
+
+Rootless podman keeps each container's console socket, through which
+`podman attach` reads its output and writes its input, under the agent's
+private `/tmp`, owned by the agent's user. The host sandbox does not stop a
+connection to a Unix socket (see [what is not mitigated](#what-is-not-mitigated)),
+and the containers' names can be read under `/sys/fs/cgroup`, so on a device
+that runs one project's payloads on its host and another's in podman, the
+first can read the second's container output. A device that serves projects
+which must stay apart should run them all in containers (`--sandbox
+container`), or use a rootful engine.
+
+Both helpers are the cloop binary itself, started with the workload's
+environment. A cgo build of it is dynamically linked, so the variables the
+dynamic loader acts on as a program starts (`LD_*`, `GLIBC_TUNABLES`) are held
+under other names while a helper starts and given back to the program once it
+is confined (`TestHelpersHoldTheLoadersVariables`): otherwise a library an
+`LD_PRELOAD` in the workload's environment named would run before the sandbox
+existed.
+
 ### In a container
 
 The container driver, under runc, Kata or gVisor alike, binds one directory

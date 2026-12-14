@@ -503,17 +503,111 @@ neither" stop being the same sentence. A pre-v34 agent is not demoted: its list
 is the PATH answer, the panel says so, and an empty list from it means "found
 nothing" rather than "nothing works".
 
-Two remedies exist for a device whose agent cannot drive its engine, and they
-are not equivalent. Relaxing the unit — `NoNewPrivileges=no`,
-`RestrictNamespaces=no`, `PrivateDevices=no` and the capabilities named
-explicitly (note that `CapabilityBoundingSet=~` sets an *empty* set, while
-naming capabilities merges them into the unit's) — buys a rootless engine at
-the cost of most of the agent's own confinement, and on a hardened unit a
-rootless runtime may still need more than those four. Pointing the executor at
-a rootful daemon instead — `usermod -aG docker <service-user>` and
-`engine: docker` — needs no change to the unit at all, because the client is a
-thin socket client and the daemon does the namespace work; the trade is that
-the socket is root-equivalent on that host. Host mode needs neither.
+On a device that has podman, the installer relaxes the unit for it. When
+podman is on the PATH at install time, the agent does not run as root, and the
+device's own `--sandbox` limit could run podman, `cloop executor agent install`
+(and so the install script) writes a drop-in beside the unit,
+`12-rootless-podman.conf`, and gives the service user a range of subordinate
+IDs in `/etc/subuid` and `/etc/subgid`, the lowest one clear of every range
+already there. `--podman=false` withholds both, and has to be given again on
+every install. `install --upgrade --podman` adds them to a device installed
+before podman was, and `--upgrade --podman=false` removes the drop-in. A plain
+upgrade, and every upgrade the hub asks for, leaves the grant as it is, except
+that `--upgrade --sandbox` with a limit that rules podman out removes it too.
+An agent that runs as root never gets it: its podman is rootful and needs
+none of it. The drop-in changes only what running podman under the unit on
+systemd 255 was measured to need, one failure at a time, and its comments
+quote each failure:
+
+| Directive | What podman needs it for |
+|---|---|
+| `RestrictNamespaces=no` | podman re-execs itself into a user namespace, and its containers need the rest |
+| `NoNewPrivileges=no` | `newuidmap` and `newgidmap` map the subordinate IDs, and they are setuid root |
+| `CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_SYS_ADMIN CAP_SYS_PTRACE` | what those helpers do as root: map IDs, open and write the target's `uid_map`, and find it in a `/proc` that hides other users' processes |
+| `RestrictSUIDSGID=no` | an image's setuid and setgid files are unpacked as they are |
+| `RestrictAddressFamilies=AF_NETLINK` | the OCI runtime and netavark configure network interfaces over netlink |
+| `SystemCallFilter=@mount seccomp sethostname setdomainname` | mounting the container's root and `/proc`, installing its seccomp filter (crun calls `seccomp` itself), and naming its host |
+| `ProcSubset=all` | podman reads `/proc/meminfo` and the rest of `/proc` |
+| `ProtectKernelTunables=no`, `ProtectKernelLogs=no`, `ProtectHostname=no` | each covers part of `/proc`, and the kernel refuses a container a fresh `/proc` while anything covers the one it can see |
+| `PrivateDevices=no` | `/dev/net/tun` for the rootless network, `/dev/fuse` for fuse-overlayfs, and the devices a sandbox is given |
+| `Delegate=yes`, `ProtectControlGroups=no` | a cgroup of the agent's own for each sandbox's CPU, memory and PID limits: the agent runs in its `supervisor` child, and the driver has podman make each sandbox's cgroup under its `sandboxes` child (`--cgroup-parent`) |
+| `DelegateSubgroup=supervisor` | systemd 254 and later start the agent in that child, so the unit's own cgroup never holds a process; an older systemd ignores the line, and the agent moves itself there |
+
+The rest of the unit stays: `ProtectSystem=strict`, `ProtectHome`,
+`PrivateTmp`, `ProtectProc=invisible`, `ProtectKernelModules`, `ProtectClock`
+and the syscall filter for everything else. The capabilities in the bounding
+set are reachable only through a setuid binary; the agent itself holds none of
+them.
+
+Giving up `NoNewPrivileges` and `RestrictNamespaces=~user` is the real cost, so
+the drop-in also sets `CLOOP_AGENT_RESTRICT_PAYLOADS=1`, and the agent puts both
+back on what it runs on its host for the hub:
+
+- Every host payload runs in the [host sandbox](../security/model.md#on-a-device),
+  whatever the hub asked: it can write its project, its home, its caches and
+  its temporary directory and nothing else, so it cannot plant a program on
+  the agent's `PATH`, a git configuration or a podman configuration that the
+  agent itself would run next. The sandbox sets no_new_privs and refuses it
+  every way into a user namespace.
+- A terminal opened beside a workload runs in the same sandbox, kept to the
+  workload's directory, beside a container too.
+- The harness's own installer, which the agent fetches from the vendor and
+  trusts as it trusts itself, starts through a helper that sets no_new_privs
+  and the same user-namespace filter before it runs the script.
+- A container payload gets no_new_privs from podman
+  (`--security-opt=no-new-privileges`).
+
+A device whose kernel cannot give the host sandbox (it needs Landlock ABI 3,
+Linux 6.2) refuses host payloads and terminals once it has the grant, and the
+refusal says to use container mode or `--podman=false`. The installer and the
+agent's banner both say so on such a machine.
+
+Two things a host payload could rely on change with the grant. A harness login
+kept in the agent's own home is out of a confined payload's reach, so give the
+project its credential on the hub instead. And podman keeps each container's
+console socket in the agent's private `/tmp`, where a host payload can
+connect to it, since the host sandbox does not stop a connection to a Unix
+socket: a device that runs one project on its host and another in podman
+lets the first read the second's container output. Run projects that must
+stay apart all in containers (`--sandbox container`) on such a device.
+
+An agent that systemd starts without no_new_privs, as a unit relaxed by hand
+for an engine is, restricts its payloads the same way without being asked.
+
+The agent's probe checks that a rootless podman can make a sandbox's cgroup,
+and leaves podman out, naming
+`sudo cloop executor agent install --upgrade --podman`, when it cannot.
+Because each sandbox's cgroup sits inside the agent's, stopping or restarting
+the agent (an upgrade does) ends its podman sandboxes, as it ends its host
+payloads. A daemon's containers belong to the daemon and outlive the agent.
+Podman's containers also run under the unit's own syscall filter, so a
+debugger or `strace` inside one (ptrace is not in `@system-service`), or a
+32-bit image (`SystemCallArchitectures=native`), fails with EPERM where it
+would run under docker.
+
+A rootless podman builds a derived image (`setup:` in `sandbox.yaml`) on
+`--network private`, a user-mode network of the build's own, because buildah
+refuses a named network to a rootless build. That network has no route to the
+sandbox bridges, which exist only inside podman's rootless network namespace.
+
+The driver never pulls an image, and a rootless podman keeps its images per
+user, so put the sandbox's image into the agent user's own store, as that user:
+
+```bash
+sudo -u cloop-executor -H podman pull ghcr.io/blechschmidt/cloop-harness:latest
+```
+
+An image pulled as root lands in root's store, where the agent never looks.
+`scripts/e2e/podman-device` runs this whole path on a fresh systemd host:
+the install command the Executors panel prints, sandboxes with no network, a
+bridged network and a derived image, a host payload, and the grant withdrawn
+and given back with `--upgrade`.
+
+Pointing the executor at a rootful daemon instead, with
+`usermod -aG docker <service-user>` and `engine: docker`, needs no change to
+the unit at all, because the client is a thin socket client and the daemon does
+the namespace work. The trade is that the socket is root-equivalent on that
+host. Host mode needs neither.
 
 Credential files follow the payload into the container. The agent writes a
 lease's files into a directory it owns under `/dev/shm` and points the
@@ -3844,9 +3938,9 @@ The generated unit runs the agent as a dedicated non-login system user with
 `PrivateTmp`, `PrivateDevices`, `ProtectProc=invisible`, an empty
 `CapabilityBoundingSet`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`,
 `SystemCallFilter=@system-service` and `UMask=0077`, with the hub's SPKI pin in
-`ExecStart`. `StateDirectory=` gives it one writable directory. A device that
-runs container workloads through the agent must drop `PrivateDevices=` and
-`RestrictNamespaces=`, and a comment in the unit says so.
+`ExecStart`. `StateDirectory=` gives it one writable directory. On a device
+with podman, the installer relaxes what rootless podman needs in a drop-in of
+its own (see above), and a comment in the unit names it.
 
 A second `SystemCallFilter=` line allows `landlock_create_ruleset`,
 `landlock_add_rule` and `landlock_restrict_self`, which `@system-service` does
