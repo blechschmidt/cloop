@@ -77,6 +77,7 @@ cloop secret mint <name> --kind <kind> [--file <path> | --value <literal>]
 | `host_device` | an inventory of device nodes on the executor's host, one `name=/dev/path` per line |
 | `host_interface` | an inventory of network interfaces on the executor's host, one `name=ifname` per line. Using one **moves** the interface into the sandbox, so the executor loses it for the life of the run. [Worked example](#host-network-interfaces) |
 | `egress_credential` | a JSON document naming one authentication scheme and its fields. It is never granted or delivered to a sandbox: the hub's egress proxy presents it for the projects it is bound to. [Worked example](#credentials-only-the-egress-proxy-holds) |
+| `openrouter_api_key` | one OpenRouter API key (`sk-or-v1-…`). A sandboxed run never receives it: the hub's model relay spends it for the run. [Worked example](#an-openrouter-key) |
 
 Pass the credential on stdin or with `--file`. `--value` puts it in your shell
 history and the host's process table, as the flag's help text warns:
@@ -1975,6 +1976,96 @@ responses; the run reported 0 tokens ($0.00). The identity
 "alice@corp.example" was charged the relay's count, and the project's ledger now
 carries the difference.
 ```
+
+### An OpenRouter key
+
+A project on the `openrouter` provider spends an OpenRouter key. Store yours as
+an `openrouter_api_key` secret and grant it to the project:
+
+```console
+$ cloop secret mint my-openrouter --kind openrouter_api_key --file key.txt
+$ cloop secret grant my-openrouter --to project:/srv/app --ttl 720h
+```
+
+Or open the project's Overview and paste the key into its *OpenRouter key*
+card, which stores it as your personal secret and grants it in one step. The
+mint refuses anything that is not one key starting `sk-or-`, so a key pasted
+with its variable name or a quote around it is caught there.
+
+Where the key goes depends on where the run goes:
+
+- **A run on the hub's own host** gets it as `OPENROUTER_API_KEY`. On a hub
+  with single sign-on that is always the key of the person the run acts for:
+  `OPENROUTER_API_KEY`, `CLOOP_OPENROUTER_API_KEY` and the relay variables
+  below are blanked from what the run inherits from the hub's own environment,
+  so a key the hub's service exports is never spent on a person's run. The
+  run is also given `CLOOP_OPENROUTER_BASE_URL`, which sends the key to
+  OpenRouter, or to the gateway the hub names in
+  `executors.model_relay.openrouter_upstream_base_url`, whatever `base_url`
+  the project's own `config.yaml` names, and the relay variables blanked. A
+  colleague's personal secret that sets any of these variables is withheld
+  from your runs, as their key is.
+- **A run in a sandbox** (a container, a Kubernetes Pod, an enrolled device, a
+  pool runner) never gets it. The hub's [model relay](../reference/configuration.md#the-model-relay-for-sandboxed-runs)
+  spends it, and the sandbox gets a relay session instead:
+
+| Variable | Value |
+| --- | --- |
+| `CLOOP_OPENROUTER_RELAY_URL` | OpenRouter's API root as the relay serves it, e.g. `https://hub.internal:8443/_openrouter/api/v1` |
+| `CLOOP_OPENROUTER_RELAY_TOKEN` | a `cloop_relay_…` session token, good for this run's calls and nothing else |
+| `CLOOP_OPENROUTER_RELAY_CA` | under `tls: auto`, the hub's CA, which the provider trusts for the relay alone |
+| `CLOOP_MODEL_RELAY` | the session's id, as the run's history and the audit trail name it |
+
+The provider in the sandbox sends its calls to the relay with the token, and
+the relay sends them to OpenRouter with your key. A relay token without its
+URL is refused by the provider, so the token can't be sent to OpenRouter by
+mistake. The token is marked sensitive: it is scrubbed from the run's output,
+and a push that carries it is refused by the git proxy.
+
+There is no fallback. If the relay is off, not running, or has no address the
+sandbox can reach, the run is refused with `409 openrouter_relay_unavailable`
+and the reason, before anything starts. A device whose agent speaks a protocol
+older than v35 is refused the same way, because its `cloop` cannot be pointed
+at the relay; upgrade the agent. A run of another provider whose project also
+holds an OpenRouter grant has the key taken out of its sandbox, and the
+project's history says so.
+
+**What the relay checks.** Every model a call can be billed on, its `model` and
+each entry of its `models` fallback list, must match
+`executors.model_relay.openrouter_models` (default `*/*`, every model). A call
+that names no model is refused, since OpenRouter would answer it with the
+account's default model, which the hub can't see, and so is a call naming a
+`preset`, whose model is the account's to set. The relay reads these fields by
+their exact names: a body that names one twice, or as `MODEL`, is refused, so
+the model it checks is the model OpenRouter bills. Only
+`POST /api/v1/chat/completions` is relayed; the key endpoint and the rest of
+the account API are not. Each call is admitted against the daily budgets of the
+person the run acts for and the holds on the project's customer. An output
+limit above `max_output_tokens` is lowered to it, and when the hub sets
+`max_output_tokens`, a call that names no limit is given it.
+
+**What it counts.** OpenRouter reports what each call cost. The relay charges
+that figure to the person's `daily_cost_usd`, with the call's tokens to
+`daily_token_budget`, and records it once on the usage ledger, keyed on the
+generation id OpenRouter gives the response. An answer that ends before its
+usage does, such as a stream the run breaks off, is still billed to the key
+for what was generated, so the relay asks OpenRouter for that generation's cost
+by its id (`GET /api/v1/generation`) over the next eleven minutes and charges
+that. While four of a run's answers wait for their cost, its next call is
+answered `429`, which the provider retries. If OpenRouter never says, the call
+is charged nothing and the hub's log and the project's history name the
+generation. When the run ends its session ends with
+it, and any later call with its token is refused with `403` and the reason.
+
+**Who may spend it.** On a hub with single sign-on, a personal OpenRouter key
+counts only for runs its owner starts. You can share it with named colleagues
+from the Secrets panel, as you would a Claude credential; a colleague's runs
+then count it only through grants they make themselves, and only while you are
+in good standing on the hub. Your own grant of it to a shared project still
+counts for your runs alone. A run that finds no key that counts for its person
+is refused with `409 harness_credential_missing`; an automatic resume or
+failover of such a run waits paused `starter_unavailable` instead of spending
+anyone else's key.
 
 ---
 

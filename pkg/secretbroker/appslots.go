@@ -563,7 +563,7 @@ func (b *Broker) EnvUpstream(leaseID, grantID, key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if s.Kind != KindEnv {
+	if !s.Kind.DeliversEnv() {
 		return "", wrapf(ErrInvalidKind, "grant %s carries a %s secret, not an env secret", g.ID, s.Kind)
 	}
 	if !deliverableEnvKey(g.Constraints, key) {
@@ -574,7 +574,7 @@ func (b *Broker) EnvUpstream(leaseID, grantID, key string) (string, error) {
 		return "", err
 	}
 	defer zero(plaintext)
-	v, ok := jsonUnmarshalEnv(plaintext, s.Name)[key]
+	v, ok := envView(s.Kind, plaintext, s.Name)[key]
 	if !ok || strings.TrimSpace(v) == "" {
 		return "", wrapf(ErrInvalidKind, "env secret %s holds no %s", s.Name, key)
 	}

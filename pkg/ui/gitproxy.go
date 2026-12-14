@@ -246,7 +246,11 @@ func startGitProxy(cfg *config.Config, dir string) (*gitProxyService, error) {
 		// The model relay for sandboxed runs (Task 20435), served beside the
 		// proxy so a sandbox reaches both at one address, over one
 		// certificate, through one firewall rule.
-		Routes: []gitproxy.Route{{Prefix: modelRelayMount, Handler: http.HandlerFunc(serveModelRelayOnGitProxy)}},
+		// OpenRouter's API beside it (Task 20550).
+		Routes: []gitproxy.Route{
+			{Prefix: modelRelayMount, Handler: http.HandlerFunc(serveModelRelayOnGitProxy)},
+			{Prefix: openRouterRelayMount, Handler: http.HandlerFunc(serveModelRelayOnGitProxy)},
+		},
 		// A foreign read — a run fetching another project's repository — is
 		// served only while that project's readers list names the run's,
 		// asked at every request (Task 20499).

@@ -250,19 +250,25 @@ func (s *Server) handleProviderCallReplay(w http.ResponseWriter, r *http.Request
 		jsonErr(w, "load config: "+cfgErr.Error(), http.StatusInternalServerError)
 		return
 	}
-	prov, provErr := buildReplayProvider(cfg, original.Provider)
-	if provErr != nil {
-		jsonErr(w, "build provider: "+provErr.Error(), http.StatusInternalServerError)
-		return
-	}
 
-	// On the caller's Claude account, not the hub's (Task 20442), and on
-	// their own Copilot credential and home (Task 20449).
+	// On the caller's Claude account, not the hub's (Task 20442), on their
+	// own Copilot credential and home (Task 20449), and on their own
+	// OpenRouter key (Task 20550) — settled before the provider is built,
+	// which reads the key from the configuration.
 	env, done, ok := s.inlineHarnessEnv(w, r, workDir, original.Provider)
 	if !ok {
 		return
 	}
 	defer done()
+	if err := s.pinInlineOpenRouter(cfg, env, original.Provider); err != nil {
+		jsonErr(w, err.Error(), http.StatusConflict)
+		return
+	}
+	prov, provErr := buildReplayProvider(cfg, original.Provider)
+	if provErr != nil {
+		jsonErr(w, "build provider: "+provErr.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()

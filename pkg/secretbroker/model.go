@@ -137,7 +137,19 @@ const (
 	// project through an injection binding naming the destinations it may be
 	// used for (injection.go), never through a grant.
 	KindEgressCredential Kind = "egress_credential"
+	// KindOpenRouterKey is an OpenRouter API key (Task 20550): the bare
+	// sk-or-v1-… key, which belongs to the person who stores it. It is
+	// delivered as one environment variable, OpenRouterKeyVar, and only where
+	// the run spends it itself: on the hub's own host. A run on an executor
+	// that isolates from the hub never receives it — the hub's model relay
+	// spends it on the run's behalf (pkg/ui, model_relay_openrouter.go). A
+	// personal one may be shared with named people, each of whom spends it
+	// only through grants they make themselves, as a Claude credential is.
+	KindOpenRouterKey Kind = "openrouter_api_key"
 )
+
+// OpenRouterKeyVar is the variable a KindOpenRouterKey secret is delivered in.
+const OpenRouterKeyVar = "OPENROUTER_API_KEY"
 
 // Kinds returns every valid Kind, sorted, for CLI help and validation
 // messages.
@@ -145,7 +157,7 @@ func Kinds() []Kind {
 	return []Kind{
 		KindEgressCredential, KindEgressProxy, KindEnv, KindGitHubApp,
 		KindGitHubPAT, KindHostDevice, KindHostInterface, KindKubeconfig,
-		KindLocalRepo, KindRegistry,
+		KindLocalRepo, KindOpenRouterKey, KindRegistry,
 	}
 }
 
@@ -156,20 +168,26 @@ func Kinds() []Kind {
 func (k Kind) ProxyOnly() bool { return k == KindEgressCredential }
 
 // Shareable reports whether a personal secret of kind k may be shared with
-// other people (Task 20533). Only env: a share lets its person grant the secret
-// and have their runs count it, which is what a Claude credential needs, and
-// none of the other kinds was designed for — a shared repository token pushes
-// as its owner, a shared kubeconfig acts as them in a cluster. Which env
-// secrets may be shared is narrowed further by the hub, which knows which
-// variables are a harness credential.
-func (k Kind) Shareable() bool { return k == KindEnv }
+// other people (Task 20533). Only env and, since Task 20550, an OpenRouter
+// key: a share lets its person grant the secret and have their runs count it,
+// which is what a model credential needs, and none of the other kinds was
+// designed for — a shared repository token pushes as its owner, a shared
+// kubeconfig acts as them in a cluster. Which env secrets may be shared is
+// narrowed further by the hub, which knows which variables are a harness
+// credential; an OpenRouter key is one by construction.
+func (k Kind) Shareable() bool { return k == KindEnv || k == KindOpenRouterKey }
+
+// DeliversEnv reports whether a secret of kind k is delivered as environment
+// variables a grant may narrow by name: env, and an OpenRouter key, whose one
+// variable is OpenRouterKeyVar.
+func (k Kind) DeliversEnv() bool { return k == KindEnv || k == KindOpenRouterKey }
 
 // Valid reports whether k is a known kind.
 func (k Kind) Valid() bool {
 	switch k {
 	case KindGitHubPAT, KindGitHubApp, KindKubeconfig,
 		KindRegistry, KindEnv, KindEgressProxy, KindLocalRepo, KindHostDevice,
-		KindHostInterface, KindEgressCredential:
+		KindHostInterface, KindEgressCredential, KindOpenRouterKey:
 		return true
 	}
 	return false

@@ -39,6 +39,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/authz"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/provider/copilot"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/redact"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 )
@@ -216,6 +217,12 @@ func (s *Server) harnessCredentialView(r *http.Request, entry projectEntry) harn
 	if rep.Applies && rep.State != "ok" {
 		view.Reason, view.Remedy = rep.explain()
 	}
+	if rep.Applies && rep.RelayProblem != "" {
+		// An OpenRouter run here is refused whatever is granted (Task 20550).
+		view.Reason = "OpenRouter runs on this executor reach OpenRouter only through the hub's model relay, and " +
+			rep.RelayProblem + "."
+		view.Remedy = rep.RelayRemedy
+	}
 	view.Relay = modelRelaySummaryFor(entry.Path, rep)
 	// Nothing to offer where nothing is checked — a host executor, a provider
 	// that reads no Claude credential. The card is hidden there and the dialog
@@ -309,7 +316,7 @@ func (s *Server) harnessCandidates(bs *brokerSet, ex executor.Executor, viewer s
 		}
 	}
 	for _, sec := range secrets {
-		if sec.Kind != secretbroker.KindEnv || !sec.SpendableBy(viewer) || (!sec.Personal() && !canShared) {
+		if !sec.Kind.DeliversEnv() || !sec.SpendableBy(viewer) || (!sec.Personal() && !canShared) {
 			continue
 		}
 		held, kerr := b.EnvKeyNamesFor(sec.ID, viewer)
@@ -479,16 +486,22 @@ func (s *Server) handleProjectHarnessCredentialGrant(w http.ResponseWriter, r *h
 		if personal {
 			owner = viewer.Identity
 		}
+		kind := secretbroker.KindEnv
 		payload, err := json.Marshal(map[string]string{key: strings.TrimSpace(req.Token)})
 		if err != nil {
 			apierror.WriteError(w, apierror.New(apierror.CodeInternal, "encode the credential"))
 			return
 		}
+		if key == envOpenRouterKey {
+			// An OpenRouter key is stored as what it is (Task 20550): the bare
+			// key, checked as one, delivered as OPENROUTER_API_KEY.
+			kind, payload = secretbroker.KindOpenRouterKey, []byte(strings.TrimSpace(req.Token))
+		}
 		// Mint seals the payload and zeroes the slice; the request's decoded
 		// string is not zeroable in Go, which is why nothing here logs it.
 		sec, err = bs.secret.Mint(ctx, secretbroker.MintRequest{
 			Name:     name,
-			Kind:     secretbroker.KindEnv,
+			Kind:     kind,
 			Payload:  payload,
 			Metadata: map[string]string{"purpose": harnessCredentialNoun(provider), "project": filepath.Base(target)},
 			Actor:    actor,
@@ -507,9 +520,10 @@ func (s *Server) handleProjectHarnessCredentialGrant(w http.ResponseWriter, r *h
 			writeBrokerError(w, err, "find the secret")
 			return
 		}
-		if sec.Kind != secretbroker.KindEnv {
+		if !sec.Kind.DeliversEnv() {
 			apierror.WriteError(w, apierror.New(apierror.CodeInvalidInput, fmt.Sprintf(
-				"%s is a %s secret; a Claude credential is an env secret", sec.Name, sec.Kind)))
+				"%s is a %s secret; a %s is an env secret or an openrouter_api_key secret", sec.Name, sec.Kind,
+				harnessCredentialNoun(provider))))
 			return
 		}
 		if !sec.Personal() && !canShared {
@@ -565,9 +579,14 @@ func (s *Server) handleProjectHarnessCredentialGrant(w http.ResponseWriter, r *h
 // credential never supersedes another's.
 func harnessFamily(keys []string) string {
 	for _, k := range keys {
-		switch k {
-		case envCopilotGitHubToken, envCopilotProviderURL, envCopilotProviderKey, envCopilotProviderAuth:
+		switch {
+		case k == envCopilotGitHubToken || k == envCopilotProviderURL || k == envCopilotProviderKey ||
+			k == envCopilotProviderAuth:
 			return copilot.ProviderName
+		case isOpenRouterKey(k):
+			// An OpenRouter key never supersedes a Claude grant, nor one it
+			// (Task 20550).
+			return openrouter.ProviderName
 		}
 	}
 	return "claude"
@@ -716,6 +735,10 @@ var (
 	errCopilotTokenShape   = errors.New("that does not look like a GitHub token the Copilot CLI signs in with — a fine-grained personal access token (github_pat_…), an OAuth token (gho_…) or a GitHub App user token (ghu_…); paste the token alone, on one line")
 	errCopilotTokenClassic = errors.New("that is a classic personal access token (ghp_…), which the Copilot CLI does not accept; create a fine-grained token (github_pat_…) with the Copilot Requests permission instead")
 	errCopilotTokenNotUser = errors.New("that GitHub token does not act for a person — an installation (ghs_…) or refresh (ghr_…) token — and the Copilot CLI signs in as someone with a Copilot seat; paste a fine-grained token (github_pat_…) with the Copilot Requests permission")
+
+	// OpenRouter's (Task 20550): the person's API key.
+	errOpenRouterTokenEmpty = errors.New("paste a key: an OpenRouter API key (sk-or-v1-…) from https://openrouter.ai/settings/keys")
+	errOpenRouterTokenShape = errors.New("that does not look like an OpenRouter API key (sk-or-v1-…); paste the key alone, on one line")
 )
 
 // classifyPastedToken decides which variable a pasted token is, by its shape,
@@ -725,8 +748,11 @@ var (
 // CLI signs in with. provider words the refusals.
 func classifyPastedToken(token, provider string) (string, error) {
 	empty, shape := errTokenEmpty, errTokenShape
-	if provider == copilot.ProviderName {
+	switch provider {
+	case copilot.ProviderName:
 		empty, shape = errCopilotTokenEmpty, errCopilotTokenShape
+	case openrouter.ProviderName:
+		empty, shape = errOpenRouterTokenEmpty, errOpenRouterTokenShape
 	}
 	t := strings.TrimSpace(token)
 	if t == "" {
@@ -747,6 +773,13 @@ func classifyPastedToken(token, provider string) (string, error) {
 			return "", errTokenIsRefresh
 		case "anthropic-api-key":
 			return envAnthropicAPIKey, nil
+		case "openrouter-api-key":
+			// An OpenRouter key signs in only an openrouter project's runs
+			// (Task 20550); for any other it is not the key asked for.
+			if provider != openrouter.ProviderName {
+				continue
+			}
+			return envOpenRouterKey, nil
 		case "github-fine-grained-pat", "github-token", "github-token-long":
 			// A GitHub token signs in only the Copilot CLI; for any other
 			// project it is just not the token asked for.
@@ -772,6 +805,8 @@ func tokenNoun(key string) string {
 		return "Claude Code OAuth token"
 	case envCopilotGitHubToken:
 		return "GitHub token for the Copilot CLI"
+	case envOpenRouterKey:
+		return "OpenRouter API key"
 	}
 	return "Anthropic API key"
 }
@@ -786,6 +821,8 @@ func pastedSecretName(key, target string) (string, error) {
 		stem = "anthropic-api-key"
 	case envCopilotGitHubToken:
 		stem = "copilot-token"
+	case envOpenRouterKey:
+		stem = "openrouter-key"
 	}
 	var b strings.Builder
 	for _, r := range filepath.Base(target) {

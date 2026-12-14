@@ -74,6 +74,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/provider/anthropic"
 	"github.com/blechschmidt/cloop/pkg/provider/claudecode"
 	"github.com/blechschmidt/cloop/pkg/provider/copilot"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/sandbox"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 	"github.com/blechschmidt/cloop/pkg/state"
@@ -155,6 +156,10 @@ func harnessKeySets(provider string) [][]string {
 			// one needs no key, so the URL is the part the hub can check.
 			{envCopilotProviderURL},
 		}
+	case openrouter.ProviderName:
+		// A person's OpenRouter key (Task 20550): an openrouter_api_key
+		// secret delivers the first, an env secret either.
+		return [][]string{{envOpenRouterKey}, {envCloopOpenRouterKey}}
 	}
 	return nil
 }
@@ -181,24 +186,33 @@ func harnessGrantableSets(provider string) [][]string {
 // preflight's sentences: a Claude credential for claudecode and anthropic,
 // a Copilot one for copilot.
 func harnessCredentialNoun(provider string) string {
-	if provider == copilot.ProviderName {
+	switch provider {
+	case copilot.ProviderName:
 		return "Copilot credential"
+	case openrouter.ProviderName:
+		return "OpenRouter key"
 	}
 	return "Claude credential"
 }
 
 // harnessLoginNoun names what a sandbox lacks without one.
 func harnessLoginNoun(provider string) string {
-	if provider == copilot.ProviderName {
+	switch provider {
+	case copilot.ProviderName:
 		return "Copilot sign-in"
+	case openrouter.ProviderName:
+		return "OpenRouter key"
 	}
 	return "Claude login"
 }
 
 // harnessPasteHint says what the dialog takes as a pasted token.
 func harnessPasteHint(provider string) string {
-	if provider == copilot.ProviderName {
+	switch provider {
+	case copilot.ProviderName:
 		return "a fine-grained GitHub token with the Copilot Requests permission"
+	case openrouter.ProviderName:
+		return "an OpenRouter API key (sk-or-v1-…, from https://openrouter.ai/settings/keys)"
 	}
 	return "a token from `claude setup-token`"
 }
@@ -215,7 +229,9 @@ func isHarnessKey(k string) bool {
 		envCopilotGitHubToken, envCopilotProviderURL, envCopilotProviderKey, envCopilotProviderAuth:
 		return true
 	}
-	return slices.Contains(copilotauth.CredentialVars, k)
+	// A person's OpenRouter key (Task 20550) is withheld from everyone else's
+	// lease exactly as their Claude credential is.
+	return isOpenRouterVar(k) || slices.Contains(copilotauth.CredentialVars, k)
 }
 
 // describeKeySets renders alternatives for a sentence:
@@ -614,6 +630,11 @@ type harnessReport struct {
 	// checked as a sandbox is, since what it would otherwise sign in with is
 	// the hub's own.
 	PerPerson bool
+	// RelayProblem is why the hub's model relay cannot serve an OpenRouter
+	// run on the executor (Task 20550), with RelayRemedy what fixes it: such
+	// a run reaches OpenRouter only through the relay, so it is refused.
+	RelayProblem string
+	RelayRemedy  string
 	// PinCopilot says the dispatch runs a harness on an executor that shares
 	// the hub's host, on a hub with single sign-on, whatever its provider: a
 	// Copilot CLI it starts — the project's harness, or a review gate's
@@ -714,10 +735,17 @@ func harnessPreflight(workDir string, ex executor.Executor, who harnessWho, prov
 	// executor exemption applies to it: the credential an exempt executor
 	// brings is, on the hub's own host, the hub's.
 	rep.PinCopilot = check && !rep.Isolates && who.personal
-	rep.PerPerson = rep.PinCopilot && rep.Provider == copilot.ProviderName
+	// An OpenRouter run there spends its person's own key, granted to the
+	// project, and never one in the hub's environment (Task 20550).
+	rep.PerPerson = rep.PinCopilot && (rep.Provider == copilot.ProviderName || rep.Provider == openrouter.ProviderName)
 	rep.Nobody = who.personal && who.identity == ""
 	rep.Personal = who.personal
 	rep.Applies = check && len(rep.Needed) > 0 && ((rep.Isolates && !rep.Exempt) || rep.PerPerson)
+	// And in a sandbox it reaches OpenRouter only through the relay, whose
+	// absence no grant makes up for (Task 20550).
+	if rep.Applies && rep.Isolates && rep.Provider == openrouter.ProviderName {
+		rep.RelayProblem, rep.RelayRemedy = openRouterRelayProblem(ex)
+	}
 	if !rep.Applies && !who.personal {
 		return rep // nothing to check, and nobody's credential to withhold
 	}
@@ -837,14 +865,23 @@ func harnessKeysOf(o secretbroker.EnvOffer) []string {
 }
 
 // offerNoun names the credential an offer carries: a Copilot one when every
-// harness key in it is the Copilot CLI's, a Claude one otherwise.
+// harness key in it is the Copilot CLI's, an OpenRouter key when every one is
+// OpenRouter's, a Claude one otherwise.
 func offerNoun(o secretbroker.EnvOffer) string {
+	copilotOnly, openRouterOnly := true, true
 	for _, k := range harnessKeysOf(o) {
-		switch k {
-		case envCopilotGitHubToken, envCopilotProviderURL, envCopilotProviderKey, envCopilotProviderAuth:
+		switch {
+		case k == envCopilotGitHubToken || k == envCopilotProviderURL || k == envCopilotProviderKey ||
+			k == envCopilotProviderAuth:
+			openRouterOnly = false
+		case isOpenRouterVar(k):
+			copilotOnly = false
 		default:
 			return harnessCredentialNoun(claudecode.ProviderName)
 		}
+	}
+	if openRouterOnly && !copilotOnly {
+		return harnessCredentialNoun(openrouter.ProviderName)
 	}
 	return harnessCredentialNoun(copilot.ProviderName)
 }
@@ -1048,6 +1085,11 @@ func (e *harnessCredentialError) Summary() string {
 
 // refusal returns the error the dispatch must stop on, or nil.
 func (rep harnessReport) refusal() error {
+	if rep.Applies && rep.RelayProblem != "" {
+		// First: no grant the person can make fixes a hub with no relay.
+		return &openRouterRelayError{Project: projectDisplayName(rep.WorkDir), ExecutorID: rep.ExecutorID,
+			Reason: rep.RelayProblem, Remedy: rep.RelayRemedy}
+	}
 	if !rep.Applies || rep.State == "ok" {
 		return nil
 	}
@@ -1081,6 +1123,9 @@ func (rep harnessReport) explain() (cause, remedy string) {
 		describeKeySets(harnessGrantableSets(rep.Provider)) + ", or paste " + harnessPasteHint(rep.Provider) +
 		" there. From a shell on the hub: cloop secret grant <secret> --to project:" +
 		policyProjectPath(rep.WorkDir) + " --env-keys " + rep.Needed[0][0] + "."
+	if rep.Provider == openrouter.ProviderName {
+		grantStep = openRouterGrantStep(rep.WorkDir)
+	}
 	switch {
 	case rep.State == "expiring" && rep.EndedBy != nil:
 		ended := "a grant of another user's personal secret"
@@ -1144,6 +1189,7 @@ func (rep harnessReport) explain() (cause, remedy string) {
 func (rep harnessReport) explainPerPerson() (cause, remedy string) {
 	project := filepath.Base(rep.WorkDir)
 	where := fmt.Sprintf("the hub's own host (executor %s)", rep.ExecutorID)
+	noun := harnessCredentialNoun(rep.Provider)
 	rule := "On this hub with single sign-on a Copilot run on " + where + " signs in as the person it acts for, " +
 		"with a Copilot credential granted to its project — never with the hub's own Copilot sign-in, GH_TOKEN or " +
 		"GITHUB_TOKEN"
@@ -1151,10 +1197,19 @@ func (rep harnessReport) explainPerPerson() (cause, remedy string) {
 		harnessPasteHint(copilot.ProviderName) + " — stored as your personal secret, it is spent only on runs you " +
 		"start — or to grant one you have. From a shell on the hub: cloop secret grant <secret> --to project:" +
 		policyProjectPath(rep.WorkDir) + " --env-keys " + envCopilotGitHubToken + "."
+	nobodyStep := "Start it signed in as yourself, or have an administrator grant the project a Copilot " +
+		"credential shared with it: cloop secret grant <secret> --to project:" + policyProjectPath(rep.WorkDir) +
+		" --env-keys " + envCopilotGitHubToken + "."
+	if rep.Provider == openrouter.ProviderName {
+		// Task 20550: the person's own OpenRouter key, never the hub's.
+		rule = "On this hub with single sign-on an OpenRouter run on " + where + " spends the OpenRouter key of the " +
+			"person it acts for, granted to its project — never a key in the hub's own environment"
+		grantStep = openRouterGrantStep(rep.WorkDir)
+		nobodyStep = "Start it signed in as yourself, or have an administrator grant the project an OpenRouter key " +
+			"shared with it: cloop secret grant <secret> --to project:" + policyProjectPath(rep.WorkDir) + "."
+	}
 	if rep.Nobody {
-		grantStep = "Start it signed in as yourself, or have an administrator grant the project a Copilot " +
-			"credential shared with it: cloop secret grant <secret> --to project:" + policyProjectPath(rep.WorkDir) +
-			" --env-keys " + envCopilotGitHubToken + "."
+		grantStep = nobodyStep
 	}
 	switch {
 	case rep.State == "expiring" && rep.EndedBy != nil:
@@ -1162,34 +1217,34 @@ func (rep harnessReport) explainPerPerson() (cause, remedy string) {
 		if !rep.EndedBy.Foreign {
 			ended = rep.EndedBy.SecretName
 		}
-		cause = fmt.Sprintf("%s's runs on %s would lose their Copilot credential at %s, in under %d minutes: a "+
+		cause = fmt.Sprintf("%s's runs on %s would lose their %s at %s, in under %d minutes: a "+
 			"lease ends with the first of the project's grants to expire, and that is %s (grant %s).",
-			project, where, rep.ExpiresAt.UTC().Format(time.RFC3339), int(harnessExpiryMargin/time.Minute),
+			project, where, noun, rep.ExpiresAt.UTC().Format(time.RFC3339), int(harnessExpiryMargin/time.Minute),
 			ended, rep.EndedBy.GrantID)
 		return cause, "Grant " + rep.EndedBy.GrantID + " again for longer, or revoke it, before starting the run."
 	case rep.State == "expiring":
 		sat := rep.Satisfied[0]
-		cause = fmt.Sprintf("The only Copilot credential granted to %s that counts for this run (%s, grant %s) "+
-			"expires at %s — in under %d minutes, before a run could finish its first task.", project,
+		cause = fmt.Sprintf("The only %s granted to %s that counts for this run (%s, grant %s) "+
+			"expires at %s — in under %d minutes, before a run could finish its first task.", noun, project,
 			sat.SecretName, sat.GrantID, rep.ExpiresAt.UTC().Format(time.RFC3339), int(harnessExpiryMargin/time.Minute))
 		return cause, "Grant it again for longer, or grant another credential, before starting the run. " + grantStep
 	case rep.BrokerProblem != "":
 		cause = rule + " — and " + rep.BrokerProblem + "."
-		remedy = "Fix the secret broker, then grant the project your Copilot credential."
+		remedy = "Fix the secret broker, then grant the project your " + noun + "."
 		if rep.BrokerUnset {
 			remedy = "Configure the broker by setting CLOOP_SECRET_KEY in the hub's environment, then grant the " +
-				"project your Copilot credential."
+				"project your " + noun + "."
 		}
 		return cause, remedy
 	}
 	var b strings.Builder
 	if rep.Nobody {
 		fmt.Fprintf(&b, "%s. This request acts for no one — the hub's static token, or an API token minted on "+
-			"nobody's behalf — so only a Copilot credential an administrator shared with %s could sign it in "+
-			"(%s), and none is granted.", rule, project, describeKeySets(rep.Needed))
+			"nobody's behalf — so only a %s an administrator shared with %s could stand in for it "+
+			"(%s), and none is granted.", rule, noun, project, describeKeySets(rep.Needed))
 	} else {
-		fmt.Fprintf(&b, "%s. No active grant gives %s a Copilot credential that counts for this run (%s): one of "+
-			"your own, or one an administrator shared with the project.", rule, project, describeKeySets(rep.Needed))
+		fmt.Fprintf(&b, "%s. No active grant gives %s a %s that counts for this run (%s): one of "+
+			"your own, or one an administrator shared with the project.", rule, project, noun, describeKeySets(rep.Needed))
 	}
 	for _, l := range rep.Lapsed {
 		fmt.Fprintf(&b, " The grant of %s (%s) expired at %s.", l.SecretName, l.GrantID,
@@ -1200,6 +1255,16 @@ func (rep harnessReport) explainPerPerson() (cause, remedy string) {
 			strings.Join(rep.Unreadable, ", "))
 	}
 	return b.String(), grantStep
+}
+
+// openRouterGrantStep is how a person gives a project their OpenRouter key
+// (Task 20550): pasted into the project's card, which stores it as their own
+// personal secret, or minted and granted from a shell.
+func openRouterGrantStep(workDir string) string {
+	return "Open the project's Overview and use OpenRouter key to paste " + harnessPasteHint(openrouter.ProviderName) +
+		" — stored as your personal secret, it is spent only on runs you start — or to grant one you have. From a " +
+		"shell on the hub: cloop secret mint <name> --kind openrouter_api_key, then cloop secret grant <name> " +
+		"--to project:" + policyProjectPath(workDir) + "."
 }
 
 // harnessClearance carries a dispatch's preflight from the handler that knows
@@ -1241,6 +1306,10 @@ func (c *harnessClearance) actsFor() string {
 	}
 	return c.who.actsFor()
 }
+
+// runsHarness reports whether dispatch c runs the project's provider: a
+// clearance built to check, rather than only to withhold.
+func (c *harnessClearance) runsHarness() bool { return c != nil && c.check }
 
 // pipeline is the CI/CD pipeline rule dispatch c acts for, "" for none (Task
 // 20548).
@@ -1305,7 +1374,7 @@ func (c *harnessClearance) settle(ex executor.Executor, workDir string) (map[str
 		// credential it may use: held for them, as for a Claude home that is
 		// gone, rather than tried again every sweep (Task 20449).
 		if c.account != nil && c.report.PerPerson {
-			return nil, c.account.noCopilot(*c.report, err)
+			return nil, c.account.noPersonalCredential(*c.report, err)
 		}
 		return c.report.Withhold, err
 	}
@@ -1337,7 +1406,9 @@ func (c *harnessClearance) resolveCopilotHome() (string, error) {
 	switch {
 	case err == nil:
 		return home, nil
-	case !c.report.PerPerson:
+	case !c.report.PerPerson || c.report.Provider != copilot.ProviderName:
+		// Not a Copilot run: a Copilot CLI it might start is pinned where it
+		// is refused, and the dispatch goes on.
 		return noCopilotHomePath, nil
 	case c.account != nil:
 		return "", c.account.noCopilot(*c.report, err)
@@ -1379,7 +1450,12 @@ func (c *harnessClearance) copilotEnv(ex executor.Executor) (blanks, pin []strin
 	if home == "" {
 		home = noCopilotHomePath
 	}
-	return copilotauth.HubBlanks(os.Environ()), []string{copilotauth.Pin(home)}
+	// The hub's OpenRouter variables too (Task 20550): a person's run here
+	// spends the key its lease delivers for them, and never the service's —
+	// and sends it where the hub says, never where the project's own
+	// configuration points it.
+	blanks = append(copilotauth.HubBlanks(os.Environ()), openRouterHubBlanks(os.Environ())...)
+	return blanks, append(openRouterPins(), copilotauth.Pin(home))
 }
 
 // pinCopilotHome makes pin, from copilotEnv, the last word of spec's

@@ -271,6 +271,7 @@ func (r *reproduceRunner) run(ctx context.Context, rs runSpec) (*taskreplay.RunO
 	var relayed string
 	if spec, relayed, err = applyModelRelay(spec, ex, rs.ProjectDir, lease, relayDispatch{
 		runID: runID, payer: harnessClear.relayPayerFor(), provider: harnessClear.relayProviderFor(ex, rs.ProjectDir),
+		harness: harnessClear.runsHarness(),
 	}); err != nil {
 		return nil, err
 	}

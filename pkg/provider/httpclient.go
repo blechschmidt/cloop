@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"net/http"
 	"sync/atomic"
@@ -49,14 +51,30 @@ func SetHTTPMiddleware(fn func(http.RoundTripper) http.RoundTripper) func(http.R
 // matter: TCP connect hang, TLS handshake hang, server stalling before the
 // first response byte, and dead peers (via TCP keepalive).
 func NewHTTPClient() *http.Client {
-	tr := http.RoundTripper(NewHTTPTransport())
+	return clientFor(NewHTTPTransport())
+}
+
+// NewHTTPClientTrusting is NewHTTPClient for a client that verifies the
+// servers it talks to against roots instead of the system's trust store. The
+// openrouter provider uses it for the hub's model relay when the hub issued
+// the relay's certificate itself (Task 20550): the client talks to the relay
+// and nothing else, so nothing beyond the relay is trusted to the hub's CA.
+func NewHTTPClientTrusting(roots *x509.CertPool) *http.Client {
+	tr := NewHTTPTransport()
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return clientFor(tr)
+}
+
+// clientFor wraps tr with the installed middleware, if any.
+func clientFor(tr *http.Transport) *http.Client {
+	rt := http.RoundTripper(tr)
 	if mw := httpMiddleware.Load(); mw != nil && *mw != nil {
 		// Wrap with the installed middleware (chaos fault injection in
 		// practice). The middleware is fully transparent when no fault is
 		// active, so the wrap is safe to perform unconditionally.
-		tr = (*mw)(tr)
+		rt = (*mw)(rt)
 	}
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: rt}
 }
 
 // NewHTTPTransport returns an *http.Transport with the same timeout policy as

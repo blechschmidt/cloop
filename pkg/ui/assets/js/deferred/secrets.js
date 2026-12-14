@@ -943,7 +943,8 @@
       egress_proxy: 'The proxy endpoint, e.g. http://user:pass@proxy.internal:3128.',
       local_repo:   'One name=/absolute/path per line, naming git repositories on the executor\u2019s host. Grants then select from it by name.',
       host_device:  'The host\u2019s device inventory: one name=/dev/path[:/dev/target][:mode] per line, where mode is r, rw (the default) or rwm. Grants then select from it by name.',
-      host_interface: 'The host\u2019s interface inventory: one name=ifname[,target=eth1][,address=172.31.99.200/24][,gateway=\u2026][,mtu=\u2026] per line. Moving one into a sandbox takes it away from the executor for the life of the run, so never name the interface this host is reached on.'
+      host_interface: 'The host\u2019s interface inventory: one name=ifname[,target=eth1][,address=172.31.99.200/24][,gateway=\u2026][,mtu=\u2026] per line. Moving one into a sandbox takes it away from the executor for the life of the run, so never name the interface this host is reached on.',
+      openrouter_api_key: 'Your OpenRouter API key (sk-or-v1-\u2026), from openrouter.ai/settings/keys. A run in a sandbox never receives it: the hub\u2019s model relay spends it there, and on the hub\u2019s own host only your own runs do.'
     };
 
     // The proxy-only credential's form (Task 20542) is a script of its own,
@@ -961,7 +962,7 @@
     }
     // What the type select calls a kind: the proxy-only credential by what it
     // does, the rest by their names.
-    const SEC_KIND_LABELS = {egress_credential: 'Injected by egress proxy'};
+    const SEC_KIND_LABELS = {egress_credential: 'Injected by egress proxy', openrouter_api_key: 'OpenRouter API key'};
 
     function openSecretModal() {
       const kind = document.getElementById('secretKind');

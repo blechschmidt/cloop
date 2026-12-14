@@ -29,6 +29,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -38,6 +39,7 @@ import (
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/gitproxy"
+	"github.com/blechschmidt/cloop/pkg/redact/redacttest"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 )
 
@@ -77,6 +79,11 @@ func pushScanLease(t *testing.T) *secretbroker.Lease {
 		secretbroker.Constraints{Registries: []string{"ghcr.io"}})
 	grant(mint("corp-proxy", secretbroker.KindEgressProxy, "http://svc:proxy-pass%2F81c2d@proxy.example.invalid:3128"),
 		secretbroker.Constraints{Hosts: []string{"example.com"}})
+	// A person's OpenRouter key (Task 20550), delivered on the hub's own host
+	// and scanned for in every push there; built when the test runs, so no
+	// key-shaped literal is in the source.
+	grant(mint("alice-openrouter", secretbroker.KindOpenRouterKey,
+		redacttest.OpenRouterKey(rand.New(rand.NewPCG(20550, 1)))), secretbroker.Constraints{})
 
 	lease, err := b.LeaseFor(ctx, secretbroker.Requester{ExecutorID: "exec-1", ProjectID: "/srv/app"}, "conformance")
 	if err != nil {
@@ -154,7 +161,7 @@ func TestAPushCarryingALeasedCredentialNeverReachesTheForge(t *testing.T) {
 		kinds[c.Kind] = true
 	}
 	for _, k := range []secretbroker.Kind{secretbroker.KindEnv, secretbroker.KindGitHubPAT, secretbroker.KindKubeconfig,
-		secretbroker.KindRegistry, secretbroker.KindEgressProxy} {
+		secretbroker.KindRegistry, secretbroker.KindEgressProxy, secretbroker.KindOpenRouterKey} {
 		if !kinds[k] {
 			t.Fatalf("CredentialValues names no %s credential, so no push is scanned for one", k)
 		}

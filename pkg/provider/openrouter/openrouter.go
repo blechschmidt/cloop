@@ -17,7 +17,9 @@ package openrouter
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"math"
@@ -42,6 +44,33 @@ const (
 	EnvAPIKey      = "OPENROUTER_API_KEY"
 	EnvCloopAPIKey = "CLOOP_OPENROUTER_API_KEY"
 
+	// EnvRelayURL and EnvRelayToken are how a run in a sandbox reaches
+	// OpenRouter through the hub's model relay (Task 20550): the relay's
+	// address — OpenRouter's API root as the relay serves it — and the run's
+	// session token, which the relay replaces with the person's key on its
+	// way upstream. When they are set they are the provider's base URL and
+	// key, whatever the settings and the other variables say, so the token
+	// goes to the relay and nowhere else; one without the other is refused.
+	// EnvRelayCA, when set, holds the certificates (PEM) of the CA the hub
+	// issued the relay's certificate under, which the provider then trusts
+	// for the relay — and the relay is all it talks to.
+	EnvRelayURL   = "CLOOP_OPENROUTER_RELAY_URL"
+	EnvRelayToken = "CLOOP_OPENROUTER_RELAY_TOKEN"
+	EnvRelayCA    = "CLOOP_OPENROUTER_RELAY_CA"
+
+	// EnvBaseURL, when set, is the API root the key is sent to, whatever the
+	// settings say. A hub with single sign-on sets it on a person's run on its
+	// own host (Task 20550), so the person's key goes where the hub's
+	// administrator decided, never where a project's config.yaml points it.
+	// The relay's variables win over it.
+	EnvBaseURL = "CLOOP_OPENROUTER_BASE_URL"
+
+	// MaxRelayCACerts bounds EnvRelayCA: the hub's CA, and while it is being
+	// rotated the one replacing it or the one it replaced.
+	MaxRelayCACerts = 2
+	// maxRelayCABytes bounds EnvRelayCA's PEM.
+	maxRelayCABytes = 64 << 10
+
 	// defaultTimeout bounds a call whose options set no timeout.
 	defaultTimeout = 10 * time.Minute
 )
@@ -60,6 +89,9 @@ type Provider struct {
 	// retry is the retry and breaker policy every call goes through: the
 	// defaults, under the provider's own breaker.
 	retry provider.RetryConfig
+	// relayed: the provider talks to the hub's model relay (EnvRelayURL),
+	// which holds the key; apiKey is the run's relay session token.
+	relayed bool
 }
 
 // ResolveAPIKey returns the key a provider built with configured uses: the
@@ -82,14 +114,33 @@ func New(s provider.OpenRouterSettings) (*Provider, error) {
 	if err := ValidateSettings(s); err != nil {
 		return nil, fmt.Errorf("openrouter: %w", err)
 	}
+	relay, err := relayFromEnv()
+	if err != nil {
+		return nil, fmt.Errorf("openrouter: %w", err)
+	}
 	key := ResolveAPIKey(s.APIKey)
+	base := strings.TrimRight(s.BaseURL, "/")
+	if pinned := strings.TrimSpace(os.Getenv(EnvBaseURL)); pinned != "" {
+		if err := ValidateBaseURL(pinned); err != nil {
+			return nil, fmt.Errorf("openrouter: %s: %w", EnvBaseURL, err)
+		}
+		base = strings.TrimRight(pinned, "/")
+	}
+	client := provider.NewHTTPClient()
+	if relay != nil {
+		// The hub's relay holds the key; the run holds a token worth only its
+		// own calls, and it goes to the relay and nowhere else.
+		key, base = relay.token, relay.url
+		if relay.roots != nil {
+			client = provider.NewHTTPClientTrusting(relay.roots)
+		}
+	}
 	if key == "" {
 		return nil, ErrNoAPIKey
 	}
 	if err := validateKey(key); err != nil {
 		return nil, fmt.Errorf("openrouter: %w", err)
 	}
-	base := strings.TrimRight(s.BaseURL, "/")
 	if base == "" {
 		base = DefaultBaseURL
 	}
@@ -100,8 +151,9 @@ func New(s provider.OpenRouterSettings) (*Provider, error) {
 		models:  append([]string(nil), s.Models...),
 		referer: s.Referer,
 		title:   s.Title,
-		client:  provider.NewHTTPClient(),
+		client:  client,
 		retry:   provider.RetryConfig{BreakerKey: ProviderName},
+		relayed: relay != nil,
 	}
 	if !s.Routing.IsZero() {
 		r := s.Routing
@@ -112,6 +164,98 @@ func New(s provider.OpenRouterSettings) (*Provider, error) {
 
 // Name returns "openrouter".
 func (p *Provider) Name() string { return ProviderName }
+
+// Relayed reports whether the provider reaches OpenRouter through the hub's
+// model relay (EnvRelayURL), which holds the key.
+func (p *Provider) Relayed() bool { return p.relayed }
+
+// relayEnv is the hub's model relay as a sandbox's environment names it.
+type relayEnv struct {
+	url, token string
+	// roots, when the hub issued the relay's certificate itself, are the
+	// CAs it is verified with instead of the system's.
+	roots *x509.CertPool
+}
+
+// relayFromEnv reads EnvRelayURL, EnvRelayToken and EnvRelayCA: nil when none
+// is set, and an error for a relay named in part — a token with no address is
+// never sent to the default one, and an address with no token is no relay.
+func relayFromEnv() (*relayEnv, error) {
+	url := strings.TrimSpace(os.Getenv(EnvRelayURL))
+	token := strings.TrimSpace(os.Getenv(EnvRelayToken))
+	ca := os.Getenv(EnvRelayCA)
+	if url == "" && token == "" && strings.TrimSpace(ca) == "" {
+		return nil, nil
+	}
+	switch {
+	case url == "":
+		return nil, fmt.Errorf("%s is set without %s: the run's relay session names no relay, and its token "+
+			"is sent nowhere else", nonEmpty(EnvRelayToken, token, EnvRelayCA), EnvRelayURL)
+	case token == "":
+		return nil, fmt.Errorf("%s is set without %s: the hub's model relay accepts only the run's session "+
+			"token", EnvRelayURL, EnvRelayToken)
+	}
+	if err := ValidateBaseURL(url); err != nil {
+		return nil, fmt.Errorf("%s: %w", EnvRelayURL, err)
+	}
+	r := &relayEnv{url: strings.TrimRight(url, "/"), token: token}
+	if strings.TrimSpace(ca) != "" {
+		roots, err := relayRoots([]byte(ca))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", EnvRelayCA, err)
+		}
+		r.roots = roots
+	}
+	return r, nil
+}
+
+// nonEmpty names the first variable whose value is set.
+func nonEmpty(name, value, other string) string {
+	if value != "" {
+		return name
+	}
+	return other
+}
+
+// relayRoots parses the relay's CA bundle: one or two CA certificates, and
+// nothing else — a private key in the variable would be a mistake upstream,
+// and is refused rather than ignored.
+func relayRoots(pemData []byte) (*x509.CertPool, error) {
+	if len(pemData) > maxRelayCABytes {
+		return nil, fmt.Errorf("the bundle is %d bytes, at most %d", len(pemData), maxRelayCABytes)
+	}
+	pool := x509.NewCertPool()
+	n := 0
+	rest := pemData
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("the bundle holds a %q block; only CA certificates belong in it", block.Type)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("a certificate in the bundle does not parse: %w", err)
+		}
+		if !cert.IsCA {
+			return nil, errors.New("a certificate in the bundle is not a CA's")
+		}
+		if n++; n > MaxRelayCACerts {
+			return nil, fmt.Errorf("the bundle holds more than %d certificates", MaxRelayCACerts)
+		}
+		pool.AddCert(cert)
+	}
+	if strings.TrimSpace(string(rest)) != "" {
+		return nil, errors.New("the bundle holds something that is not PEM")
+	}
+	if n == 0 {
+		return nil, errors.New("the bundle holds no certificate")
+	}
+	return pool, nil
+}
 
 // DefaultModel returns the model the settings name, which a call that names
 // none uses. It is empty when they name none: OpenRouter has no default
@@ -499,6 +643,11 @@ type KeyInfo struct {
 // accept fails with an error wrapping ErrUnauthorized. The response's label
 // field, which holds part of the key, is never read.
 func (p *Provider) CheckKey(ctx context.Context) (*KeyInfo, error) {
+	if p.relayed {
+		// The key is the hub's to look after; the relay serves the run's
+		// calls and nothing about the account.
+		return nil, ErrRelayedKey
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.baseURL+"/key", nil)
 	if err != nil {
 		return nil, fmt.Errorf("openrouter: building the request: %w", err)

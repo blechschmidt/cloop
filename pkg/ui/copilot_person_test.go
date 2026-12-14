@@ -403,7 +403,9 @@ func TestAnUnsettledClearancePinsNobodysHome(t *testing.T) {
 	host := newHarnessExec("unsettled-host", executor.KindLocalProcess, executor.IsolationNone)
 	c := newHarnessClearance(t.TempDir(), harnessWho{identity: "alice@corp.example", personal: true}, "")
 	blanks, pin := c.copilotEnv(host)
-	if len(blanks) == 0 || len(pin) != 1 || pin[0] != copilotauth.Pin(noCopilotHomePath) {
+	// The Copilot pin last, after the OpenRouter ones (Task 20550).
+	want := append(openRouterPins(), copilotauth.Pin(noCopilotHomePath))
+	if len(blanks) == 0 || strings.Join(pin, "\n") != strings.Join(want, "\n") {
 		t.Errorf("copilotEnv = %v / %v, want the hub's Copilot variables blanked and a home that never exists", blanks, pin)
 	}
 	sandbox := newHarnessExec("unsettled-sandbox", executor.KindContainer, executor.IsolationContainer)
@@ -453,7 +455,10 @@ func TestResumeClearanceFindsTheStartersCopilotHome(t *testing.T) {
 		t.Fatalf("settle: %v", err)
 	}
 	blanks, pin := c.copilotEnv(host)
-	if len(blanks) == 0 || len(pin) != 1 || pin[0] != copilotauth.Pin(filepath.Join(identity, "copilot")) {
+	// The Copilot pin is the last word; the OpenRouter base URL a person's
+	// key is sent to is pinned beside it (Task 20550).
+	want := append(openRouterPins(), copilotauth.Pin(filepath.Join(identity, "copilot")))
+	if len(blanks) == 0 || strings.Join(pin, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("copilotEnv = %v / %v", blanks, pin)
 	}
 	other := newHarnessExec("rc-sandbox", executor.KindContainer, executor.IsolationContainer)

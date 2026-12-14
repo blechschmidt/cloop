@@ -48,7 +48,7 @@ func (b *Broker) materialFor(ctx context.Context, s Secret, g Grant, req Request
 
 	mat := baseMaterial(s, g, req, actor, leaseID)
 	switch s.Kind {
-	case KindEnv:
+	case KindEnv, KindOpenRouterKey:
 		return b.envMaterial(mat, plaintext)
 	case KindGitHubPAT:
 		return b.githubMaterial(ctx, mat, plaintext)
@@ -91,7 +91,7 @@ func (b *Broker) materialFor(ctx context.Context, s Secret, g Grant, req Request
 // an empty Material and no error.
 func (b *Broker) rederiveMaterial(s Secret, g Grant, req Requester, actor, leaseID string) (Material, error) {
 	switch s.Kind {
-	case KindEnv, KindGitHubPAT, KindKubeconfig, KindRegistry, KindEgressProxy:
+	case KindEnv, KindOpenRouterKey, KindGitHubPAT, KindKubeconfig, KindRegistry, KindEgressProxy:
 	default:
 		return Material{}, nil
 	}
@@ -105,7 +105,7 @@ func (b *Broker) rederiveMaterial(s Secret, g Grant, req Requester, actor, lease
 	mat.rederive = true
 	ctx := context.Background()
 	switch s.Kind {
-	case KindEnv:
+	case KindEnv, KindOpenRouterKey:
 		return b.envMaterial(mat, plaintext)
 	case KindGitHubPAT:
 		return b.githubMaterial(ctx, mat, plaintext)
@@ -146,9 +146,10 @@ func baseMaterial(s Secret, g Grant, req Requester, actor, leaseID string) Mater
 	}
 }
 
-// envMaterial delivers the allowed subset of an env secret's keys.
+// envMaterial delivers the allowed subset of an env secret's keys — for an
+// OpenRouter key, its one variable.
 func (b *Broker) envMaterial(mat Material, plaintext []byte) (Material, error) {
-	all := jsonUnmarshalEnv(plaintext, mat.SecretName)
+	all := envView(mat.Kind, plaintext, mat.SecretName)
 	var delivered []string
 	for k, v := range all {
 		if !deliverableEnvKey(mat.Constraints, k) {

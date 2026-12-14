@@ -98,6 +98,11 @@ type modelRelayService struct {
 
 	reg   *claudeproxy.Registry
 	proxy *claudeproxy.Proxy
+	// orProxy serves OpenRouter's API at openRouterRelayMount (Task 20550),
+	// over the same registry: one session store, one lease tie, one record
+	// kind. Each proxy relays only the sessions whose credential is for its
+	// API, so a token presented at the other mount spends nothing.
+	orProxy *claudeproxy.Proxy
 
 	// auditDB is the control plane, open for the service's life: the relay
 	// writes one audit row per decision and one record per session, and a
@@ -239,6 +244,24 @@ func startModelRelay(mr config.ModelRelayConfig, dir string) (*modelRelayService
 		return nil, err
 	}
 	svc.proxy = px
+	orpx, err := claudeproxy.New(reg, claudeproxy.Options{
+		API:              claudeproxy.APIOpenRouter,
+		PathPrefix:       openRouterRelayMount,
+		SessionUpstreams: true,
+		ExplainClosed:    true,
+		UserAgent:        "cloop-model-relay/1",
+		Unauthenticated: "the model relay session token was not accepted: this run's session is not one " +
+			"this hub serves",
+		Admit:       svc.admit,
+		OnSpend:     svc.onSpend,
+		OnUnmetered: noteUnmetered,
+		Fallback:    clusterProxyFallback(ownerModelRelay, clusterAPIProxyModel),
+	})
+	if err != nil {
+		_ = svc.auditDB.Close()
+		return nil, err
+	}
+	svc.orProxy = orpx
 	ctx, stop := context.WithCancel(context.Background())
 	svc.stop = stop
 	go svc.maintain(ctx)
@@ -295,9 +318,20 @@ func closeModelRelay() {
 	}
 }
 
-// ServeHTTP serves a relay call that reached this process.
+// ServeHTTP serves a relay call that reached this process: OpenRouter's API
+// at its mount, the Anthropic API's at the other.
 func (svc *modelRelayService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if isOpenRouterRelayPath(r.URL.Path) && svc.orProxy != nil {
+		svc.orProxy.ServeHTTP(w, r)
+		return
+	}
 	svc.proxy.ServeHTTP(w, r)
+}
+
+// isOpenRouterRelayPath reports whether p is under the OpenRouter relay's
+// mount.
+func isOpenRouterRelayPath(p string) bool {
+	return p == openRouterRelayMount || strings.HasPrefix(p, openRouterRelayMount+"/")
 }
 
 // serveModelRelayOnGitProxy is the git proxy listener's route for the relay:
@@ -307,7 +341,7 @@ func (svc *modelRelayService) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 func serveModelRelayOnGitProxy(w http.ResponseWriter, r *http.Request) {
 	svc := activeModelRelay()
 	if svc == nil || svc.cfg.ListenerName() != config.ModelRelayListenerGitProxy {
-		writeRelayNotHere(w)
+		writeRelayNotHere(w, r)
 		return
 	}
 	svc.ServeHTTP(w, r)
@@ -317,15 +351,22 @@ func serveModelRelayOnGitProxy(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleModelRelay(w http.ResponseWriter, r *http.Request) {
 	svc := activeModelRelay()
 	if svc == nil || svc.cfg.ListenerName() != config.ModelRelayListenerDashboard {
-		writeRelayNotHere(w)
+		writeRelayNotHere(w, r)
 		return
 	}
 	svc.ServeHTTP(w, r)
 }
 
-func writeRelayNotHere(w http.ResponseWriter) {
+// writeRelayNotHere answers a relay call where no relay is served, shaped as
+// the API it was meant for answers an error, so the client says so.
+func writeRelayNotHere(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusNotFound)
+	if r != nil && isOpenRouterRelayPath(r.URL.Path) {
+		_, _ = w.Write([]byte(`{"error":{"code":404,"message":"the cloop hub's model relay: this hub serves no ` +
+			`model relay on this listener"}}`))
+		return
+	}
 	_, _ = w.Write([]byte(`{"type":"error","error":{"type":"not_found_error",` +
 		`"message":"this hub serves no model relay on this listener"}}`))
 }
@@ -336,7 +377,7 @@ func writeRelayNotHere(w http.ResponseWriter) {
 // run — and the sandbox presenting it holds no hub session by design.
 func isModelRelayEndpoint(r *http.Request) bool {
 	p := r.URL.Path
-	return p == modelRelayMount || strings.HasPrefix(p, modelRelayMount+"/")
+	return p == modelRelayMount || strings.HasPrefix(p, modelRelayMount+"/") || isOpenRouterRelayPath(p)
 }
 
 // modelRelaySessionEvent extracts (session id, served, ended) for cluster
@@ -354,9 +395,23 @@ func modelRelaySessionEvent(ev claudeproxy.Event) (string, bool, bool) {
 // call is relayed: daily_token_budget and daily_cost_usd, from the bindings
 // and overrides that apply to it. A refusal is a 403 naming the cap — Claude
 // Code ends the task on a 403 at once — and the next UTC day clears it.
+//
+// An OpenRouter session is held to its project's customer as well (Task
+// 20550): a customer whose budget, credit or billing holds its runs has its
+// OpenRouter calls refused at the next call, as the CI relay's are, rather than
+// at the run's next task boundary.
 func (svc *modelRelayService) admit(s *claudeproxy.Session, _ string) *claudeproxy.Denial {
 	hub := modelRelayHub.Load()
-	if hub == nil || s.Payer == "" {
+	if hub == nil {
+		return nil
+	}
+	if s.UpstreamKind() == relayKindOpenRouter {
+		if hold, err := hub.cachedProjectHold(s.Project); err == nil && hold != nil {
+			return &claudeproxy.Denial{Reason: claudeproxy.DenyBudget, Status: http.StatusForbidden,
+				Message: hold.Detail + ". The model relay refuses this run's OpenRouter calls until the hold lifts"}
+		}
+	}
+	if s.Payer == "" {
 		return nil
 	}
 	if hub.quotas() == nil {
@@ -399,6 +454,11 @@ func budgetRefusal(d *quota.Denial) string {
 // quotas read — and keeps the session's priced account.
 func (svc *modelRelayService) onSpend(s *claudeproxy.Session, sp claudeproxy.Spend) {
 	usd := relayCallUSD(sp)
+	if sp.CostReported {
+		// OpenRouter says what the call cost (Task 20550): its own figure,
+		// which a price table that does not know its models cannot make.
+		usd = sp.CostUSD
+	}
 	svc.mu.Lock()
 	acct := svc.spend[s.ID]
 	if acct == nil {

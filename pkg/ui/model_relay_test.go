@@ -140,7 +140,7 @@ func newRelayRig(t *testing.T, limits quota.Limits) *relayRig {
 			svc.ServeHTTP(w, req)
 			return
 		}
-		writeRelayNotHere(w)
+		writeRelayNotHere(w, req)
 	}))
 	t.Cleanup(r.front.Close)
 	return r

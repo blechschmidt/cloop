@@ -1416,6 +1416,9 @@ func (s *Server) routeTable() []routeSpec {
 		// minted for its run, and holds no hub session by design — and
 		// answering 404 on any other configuration.
 		{Pattern: modelRelayMount + "/", Handler: s.handleModelRelay, Methods: []string{"GET", "POST"}, Perm: public, Scope: scopeGlobal},
+		// OpenRouter's API through the same relay (Task 20550): authenticated
+		// by the run's relay session token, as the Anthropic mount is.
+		{Pattern: openRouterRelayMount + "/", Handler: s.handleModelRelay, Methods: []string{"GET", "POST"}, Perm: public, Scope: scopeGlobal},
 		// The relay's settings ask for a recent sign-in (Task 20448): its
 		// upstream URL is where the hub's Anthropic key is sent, and its issuer
 		// decides whose tokens the rules are matched against.

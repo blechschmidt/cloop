@@ -379,6 +379,16 @@ func (c Constraints) ValidateFor(kind Kind) error {
 		}
 	case KindEnv:
 		// EnvKeys may be empty: an env secret's own keys bound it.
+	case KindOpenRouterKey:
+		// One variable, which a grant may name or leave implied; any other
+		// name would narrow the key to nothing, which is a mistake to say
+		// now rather than a lease to deny later.
+		for _, k := range c.EnvKeys {
+			if k != OpenRouterKeyVar {
+				return fmt.Errorf("%w: an openrouter_api_key secret is delivered as %s; --env-keys %s names "+
+					"nothing it holds", ErrInvalidConstraint, OpenRouterKeyVar, k)
+			}
+		}
 	}
 	if c.Writable && kind != KindLocalRepo && kind != KindHostDevice {
 		return fmt.Errorf(

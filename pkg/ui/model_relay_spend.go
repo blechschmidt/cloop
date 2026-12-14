@@ -34,6 +34,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/cost"
 	"github.com/blechschmidt/cloop/pkg/hubmetrics"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/sessionrecord"
 	"github.com/blechschmidt/cloop/pkg/state"
 	"github.com/blechschmidt/cloop/pkg/statedb"
@@ -374,12 +375,20 @@ func modelRelaySummaryFor(workDir string, rep harnessReport) *modelRelaySummary 
 	case cfg != nil:
 		mr, known = cfg.Executors.ModelRelay, true
 	}
+	openRouter := rep.Provider == openrouter.ProviderName
 	if known {
 		out.Listener = mr.ListenerName()
 		out.HubModels = mr.EffectiveModels()
 		out.HubCredential = mr.HubCredentialAllowed(policyProjectPath(workDir), rep.ExecutorID)
+		if openRouter {
+			// An OpenRouter run's models are the hub's OpenRouter list, and
+			// the hub's own key is never its to spend (Task 20550).
+			out.HubModels, out.HubCredential = mr.EffectiveOpenRouterModels(), false
+		}
 	}
-	out.ProjectModels = projectRelayModels(workDir)
+	if !openRouter {
+		out.ProjectModels = projectRelayModels(workDir)
+	}
 	out.Models = out.HubModels
 	if len(out.ProjectModels) > 0 {
 		out.Models = claudeproxy.IntersectModels(out.ProjectModels, out.HubModels)
@@ -394,9 +403,21 @@ func modelRelaySummaryFor(workDir string, rep harnessReport) *modelRelaySummary 
 			". Runs it would serve are refused until they load."
 		return out
 	}
+	if openRouter {
+		switch {
+		case !rep.Isolates:
+			out.Note = "Runs here are not relayed: they run on the hub's own host, which spends the key itself."
+		case rep.RelayProblem != "":
+			out.Note = "This project's OpenRouter runs cannot be relayed: " + rep.RelayProblem + "."
+		default:
+			out.Kind, out.Relayed = relayKindOpenRouter, true
+		}
+		sort.Strings(out.Models)
+		return out
+	}
 	if !rep.Isolates || len(relayKeysFor(rep.Provider)) == 0 {
-		out.Note = "Runs here are not relayed: the relay serves claudecode and anthropic runs on executors that " +
-			"isolate from the hub."
+		out.Note = "Runs here are not relayed: the relay serves claudecode, anthropic and openrouter runs on " +
+			"executors that isolate from the hub."
 		return out
 	}
 	keys := map[string]string{}

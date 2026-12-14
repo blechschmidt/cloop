@@ -46,6 +46,11 @@ var (
 	ErrRequest = errors.New("openrouter: the request failed")
 	// ErrStreamCut is a stream that ended before the model finished.
 	ErrStreamCut = errors.New("openrouter: the stream ended before the model finished")
+	// ErrRelayedKey is CheckKey on a provider that reaches OpenRouter through
+	// the hub's model relay (Task 20550): the key is on the hub, and the
+	// relay answers a run's calls, not questions about the account.
+	ErrRelayedKey = errors.New("openrouter: this run reaches OpenRouter through the hub's model relay, " +
+		"which holds the key; ask the hub about it")
 )
 
 // APIError is an error OpenRouter answered a request with: a status other

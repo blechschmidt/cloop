@@ -413,6 +413,15 @@ func (b *Broker) Mint(ctx context.Context, req MintRequest) (Secret, error) {
 			ev.Reason = CertificateExpiryNote(end, b.now())
 		}
 	}
+	// An OpenRouter key is one key (Task 20550): anything else in its place
+	// would be sent to OpenRouter as one, or worse, be a different secret
+	// pasted into the wrong field.
+	if req.Kind == KindOpenRouterKey {
+		if err := ValidateOpenRouterKey(req.Payload); err != nil {
+			zero(req.Payload)
+			return Secret{}, b.denyf(ev, ErrInvalidSecret, "%v", err)
+		}
+	}
 	meta = withEgressCredentialMetadata(meta, egressDoc)
 	if egressDoc != nil {
 		// When the value last changed is shown in its place (Task 20542).
@@ -1590,6 +1599,15 @@ func zero(b []byte) {
 // a JSON object of key→value, and a bare value, which is treated as the
 // single variable named after the secret (which is how every entry imported
 // from the legacy flat store arrives).
+// envView is what a secret that DeliversEnv defines: an env secret's
+// variables, or an OpenRouter key under OpenRouterKeyVar.
+func envView(kind Kind, payload []byte, secretName string) map[string]string {
+	if kind == KindOpenRouterKey {
+		return map[string]string{OpenRouterKeyVar: strings.TrimSpace(string(payload))}
+	}
+	return jsonUnmarshalEnv(payload, secretName)
+}
+
 func jsonUnmarshalEnv(payload []byte, secretName string) map[string]string {
 	trimmed := strings.TrimSpace(string(payload))
 	if strings.HasPrefix(trimmed, "{") {

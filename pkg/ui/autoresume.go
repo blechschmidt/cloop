@@ -297,7 +297,7 @@ func (s *Server) resumeRefusalFor(workDir string, acct *resumeAccount) error {
 	// starter's (Task 20449): settled as the dispatch will settle it, and only
 	// that refusal answered here — every other one the dispatch names itself.
 	if _, err := newResumeClearance(acct).settle(ex, workDir); err != nil {
-		if su, ok := errStarterUnavailable(err); ok && su.Copilot {
+		if su, ok := errStarterUnavailable(err); ok && (su.Copilot || su.OpenRouter) {
 			return su
 		}
 	}

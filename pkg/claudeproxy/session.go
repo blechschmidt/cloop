@@ -108,6 +108,11 @@ type Session struct {
 	bytesUp    atomic.Int64
 	bytesDown  atomic.Int64
 	lastUsed   atomic.Int64 // unix nanos
+
+	// costLookups are the OpenRouter answers of this session whose cost is
+	// still being asked of OpenRouter (Task 20550): a session with
+	// MaxCostLookups of them is relayed nothing more until one ends.
+	costLookups atomic.Int32
 }
 
 // Expired reports whether the session has lapsed.

@@ -102,8 +102,12 @@ func (s *Server) secretShareability(sec secretbroker.Secret, viewer secretbroker
 		return false, "a shared secret belongs to the organisation, and a grant decides who uses it"
 	case !sec.OwnedBy(viewer.Identity):
 		return false, "only its owner can share it"
+	case sec.Kind == secretbroker.KindOpenRouterKey:
+		// An OpenRouter key and nothing else, by construction (Task 20550).
+		return true, ""
 	case sec.Kind != secretbroker.KindEnv:
-		return false, fmt.Sprintf("only a Claude credential can be shared, and this is a %s secret", sec.Kind)
+		return false, fmt.Sprintf("only a Claude credential or an OpenRouter key can be shared, and this is a %s "+
+			"secret", sec.Kind)
 	case !claudeShareable(keys):
 		held := append([]string(nil), keys...)
 		sort.Strings(held)

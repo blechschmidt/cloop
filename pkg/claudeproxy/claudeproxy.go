@@ -106,6 +106,12 @@ type Upstream struct {
 	// and a header the API ignores costs nothing where one it starts to
 	// require would cost every relayed run.
 	OAuth bool
+
+	// API is the API the credential is for (Task 20550): the zero value, the
+	// Anthropic API; or APIOpenRouter, whose key is an AuthToken sent as a
+	// bearer to OpenRouter and never to Anthropic. A proxy relays a session
+	// only to the API it serves, so a credential cannot be sent to the other.
+	API API
 }
 
 // OAuthBeta is the anthropic-beta value the API documents for requests
@@ -127,6 +133,16 @@ func (u Upstream) Validate() error {
 	}
 	if u.OAuth && strings.TrimSpace(u.AuthToken) == "" {
 		return errors.New("claudeproxy: an OAuth upstream is an AuthToken")
+	}
+	switch u.API {
+	case APIAnthropic:
+	case APIOpenRouter:
+		// OpenRouter takes its key as a bearer and nothing else.
+		if strings.TrimSpace(u.AuthToken) == "" || u.OAuth {
+			return errors.New("claudeproxy: an OpenRouter upstream is a key sent as an AuthToken")
+		}
+	default:
+		return fmt.Errorf("claudeproxy: unknown upstream API %q", u.API)
 	}
 	base := u.Base()
 	parsed, err := url.Parse(base)
@@ -150,6 +166,9 @@ func (u Upstream) Validate() error {
 func (u Upstream) Base() string {
 	b := strings.TrimSpace(u.BaseURL)
 	if b == "" {
+		if u.API == APIOpenRouter {
+			return DefaultOpenRouterUpstream
+		}
 		return DefaultUpstream
 	}
 	return strings.TrimSuffix(b, "/")
@@ -163,6 +182,8 @@ func (u Upstream) Redacted() string {
 		return "none"
 	case strings.TrimSpace(u.APIKey) != "":
 		return u.Base() + " (api key)"
+	case u.API == APIOpenRouter:
+		return u.Base() + " (openrouter key)"
 	default:
 		return u.Base() + " (oauth token)"
 	}
@@ -170,13 +191,16 @@ func (u Upstream) Redacted() string {
 
 // Kind names the credential for logs, audit rows and the dashboard: "api_key",
 // "oauth_token" or "auth_token" (a bearer that is not a claude.ai OAuth
-// token, as a gateway issues), "" with none.
+// token, as a gateway issues), OpenRouterKeyKind for an OpenRouter key, ""
+// with none.
 func (u Upstream) Kind() string {
 	switch {
 	case strings.TrimSpace(u.APIKey) != "":
 		return "api_key"
 	case strings.TrimSpace(u.AuthToken) == "":
 		return ""
+	case u.API == APIOpenRouter:
+		return OpenRouterKeyKind
 	case u.OAuth:
 		return "oauth_token"
 	default:

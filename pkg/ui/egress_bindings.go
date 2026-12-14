@@ -48,6 +48,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/fwpolicy"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/sandbox"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 	"github.com/blechschmidt/cloop/pkg/secretstore"
@@ -387,6 +388,12 @@ const anthropicAPIHost = "api.anthropic.com"
 // an OAuth sign-in, beside the model API itself.
 var claudeAccountHosts = []string{"platform.claude.com", "console.anthropic.com"}
 
+// openRouterAPIHost is where the openrouter provider sends its calls when no
+// base URL says otherwise (Task 20550). An OpenRouter run in a sandbox reaches
+// it through the hub's model relay, which holds the key; a binding there would
+// present a credential of the project's in the relay's place.
+const openRouterAPIHost = "openrouter.ai"
+
 // harnessEndpoint is a host a run's harness reaches with a credential of its
 // own, and the port it reaches it on.
 type harnessEndpoint struct {
@@ -440,6 +447,11 @@ func harnessEndpoints(provider string, env []string) []harnessEndpoint {
 		if base := envText(env, "OPENAI_BASE_URL"); base != "" {
 			addURL(base)
 		}
+	case p == openrouter.ProviderName:
+		add(openRouterAPIHost, 443)
+		if base := envText(env, openrouter.EnvRelayURL); base != "" {
+			addURL(base)
+		}
 	}
 	return out
 }
@@ -474,13 +486,23 @@ func applyEgressCoexistence(spec executor.Spec, egr *runEgress, ex executor.Exec
 	type claim struct{ host, why string }
 	var claims []claim
 	endpoints := harnessEndpoints(provider, spec.Env)
-	if claudeProviders[strings.TrimSpace(provider)] {
+	switch p := strings.TrimSpace(provider); {
+	case claudeProviders[p]:
 		why := "this run's harness authenticates there with its own Claude credential, which cloop's extra-usage " +
 			"hold also reads usage with, and the proxy would replace it"
 		if relayed {
 			why = "the hub's model relay serves this run's harness for it, and a credential presented there " +
 				"would let spend past the relay's meter"
 		}
+		for _, e := range endpoints {
+			claims = append(claims, claim{e.host, why})
+		}
+	case strings.EqualFold(p, openrouter.ProviderName):
+		// The relay presents the person's key upstream (Task 20550): a
+		// binding on OpenRouter would present the project's instead, or let
+		// the run spend past the relay's meter and its person's budget.
+		why := "the hub's model relay presents this run's OpenRouter key for it, and a credential the proxy " +
+			"presented there would replace it and let spend past the relay's meter"
 		for _, e := range endpoints {
 			claims = append(claims, claim{e.host, why})
 		}

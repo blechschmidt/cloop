@@ -1930,6 +1930,12 @@ func jsonWorkloadErr(w http.ResponseWriter, err error) {
 		}, "")
 		return
 	}
+	// An OpenRouter run in a sandbox the model relay cannot serve (Task
+	// 20550): refused, never handed the key instead.
+	if refused, ok := asOpenRouterRelayRefusal(err); ok {
+		writeOpenRouterRelayRefusal(w, refused)
+		return
+	}
 	// The sandbox would get no Claude login (Task 20379). A 409 with its own
 	// code, so the dashboard opens the dialog that grants one rather than
 	// showing a remediation the user would have to act on elsewhere.

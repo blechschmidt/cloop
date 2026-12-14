@@ -79,7 +79,7 @@ var runCredentialKinds = []runCredentialKind{
 	{
 		name: "model_relay_session", prefix: redact.RelayTokenPrefix,
 		label:   "a sandboxed run's model relay token",
-		opens:   "the model relay under " + modelRelayMount,
+		opens:   "the model relay under " + modelRelayMount + " and " + openRouterRelayMount,
 		session: statedb.ProxySessionModel, sessionID: idAfterPrefix(redact.RelayTokenPrefix),
 	},
 	{

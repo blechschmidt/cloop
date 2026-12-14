@@ -141,11 +141,20 @@ var secretMintCmd = &cobra.Command{
 constrained and delivered.
 
 Kinds: github_pat, github_app, kubeconfig, registry, env, egress_proxy,
-local_repo, host_device, host_interface, egress_credential
+local_repo, host_device, host_interface, egress_credential, openrouter_api_key
 
 An egress_credential is a JSON document naming an authentication scheme (see
 docs/guides/secrets.md). It is never granted: the hub's egress proxy presents
 it for the projects it is bound to, and no sandbox receives it.
+
+An openrouter_api_key is one OpenRouter key (sk-or-v1-…). Granted to a project,
+it is spent by the hub's model relay for the project's sandboxed runs, which
+never receive it; on a hub with single sign-on a personal one counts only for
+its owner's runs and for the runs of people they share it with, through grants
+those people make themselves:
+
+  cloop secret mint my-openrouter --kind openrouter_api_key --file key.txt
+  cloop secret grant my-openrouter --to project:/srv/app --ttl 720h
 
 The payload comes from --value, from --file, or from stdin. Prefer --file or
 stdin: a --value argument is visible in the process table and in shell history.
@@ -849,7 +858,7 @@ func materialFileNames(m secretbroker.Material) string {
 func init() {
 	secretMintCmd.Flags().StringVar(&mintKindFlag, "kind", "env",
 		"secret kind: github_pat, github_app, kubeconfig, registry, env, egress_proxy, "+
-			"local_repo, host_device, host_interface, egress_credential")
+			"local_repo, host_device, host_interface, egress_credential, openrouter_api_key")
 	secretMintCmd.Flags().StringVar(&mintFileFlag, "file", "", "read the payload from a file (\"-\" for stdin)")
 	secretMintCmd.Flags().StringVar(&mintGitHubHostFlag, "github-host", "",
 		"for a github_pat issued by a GitHub Enterprise Server: its host (e.g. ghes.example.com); "+

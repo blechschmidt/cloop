@@ -1692,6 +1692,8 @@ executors:
     # max_output_tokens: 32000    # 0 means 32000
     # upstream_base_url: https://api.anthropic.com
     # hub_credential: ["project:/srv/app", "executor:build-box"]
+    # openrouter_models: ["anthropic/*", "openai/gpt-5*"]   # default: every model
+    # openrouter_upstream_base_url: https://openrouter.ai
 ```
 
 With it on, each such dispatch creates a relay session bound to the run's
@@ -1714,12 +1716,26 @@ for what a run and its card show.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `false` | Sends the model calls of every `claudecode` and `anthropic` run on an isolating executor through the relay. Off by default, because it changes the endpoint every sandboxed harness talks to; the operator decides whether to turn it on. |
+| `enabled` | `false` | Sends the model calls of every `claudecode`, `anthropic` and `openrouter` run on an isolating executor through the relay. Off by default, because it changes the endpoint every sandboxed harness talks to; the operator decides whether to turn it on. `openrouter` runs on such executors need it. |
 | `listener` | `git_proxy` | Where sandboxes reach it. `git_proxy` serves it on the git interception proxy's listener at `<advertise_url>/_anthropic`, so `executors.git_proxy` must be on; under `tls: auto` the harness gets the hub's CA in a separate file through `NODE_EXTRA_CA_CERTS`. `dashboard` serves it on the hub's own listener at `<ui.external_url>/_anthropic`, which must be `https` with a certificate the sandbox already trusts; nothing is added to the sandbox's trust store. |
 | `models` | every Claude model (`claude-*`) | The hub's model allowlist for relayed runs, as globs. A project's maintainers can narrow it for their project from its Claude credential card (`PUT /api/projects/{idx}/model-relay`), but never widen it. A call for any other model is refused before it reaches the API. |
-| `max_output_tokens` | `32000` | Clamps `max_tokens` on every relayed call, as the CI relay does. It also lowers an extended-thinking budget that would otherwise end up at or above `max_tokens`, which the API refuses. |
+| `max_output_tokens` | `32000` | Clamps `max_tokens` on every relayed call, as the CI relay does. It also lowers an extended-thinking budget that would otherwise end up at or above `max_tokens`, which the API refuses. On an OpenRouter call it clamps `max_completion_tokens` and `max_tokens`, and keeps `reasoning.max_tokens` below the limit; a call naming no limit is given this one only when you set it, since OpenRouter, unlike the Anthropic API, takes a call without one. |
 | `upstream_base_url` | `https://api.anthropic.com` | Your own gateway in front of the API: an `https` origin, or loopback, with no path. |
 | `hub_credential` | none | Where the hub's own `anthropic.api_key` may be used for a run that has no Claude credential granted: `project:<path>` (a feature through its parent) or `executor:<id>`. It is never a fallback: if nothing is listed, the hub's key is used nowhere. Has no effect until API keys are relayed (see below). |
+| `openrouter_models` | every model (`*/*`) | The allowlist for `openrouter` runs, as globs over OpenRouter's `author/model` slugs. A call is relayed only when its `model` and every entry of its `models` fallback list match. |
+| `openrouter_upstream_base_url` | `https://openrouter.ai` | A gateway in front of OpenRouter: an `https` origin, or loopback, with no path. The relay forwards `/api/v1/chat/completions` to it. |
+
+**OpenRouter runs.** An `openrouter` run on an isolating executor reaches
+OpenRouter only through the relay, at `/_openrouter` beside `/_anthropic` on the
+same listener. Its lease's OpenRouter key stays on the hub, and the sandbox gets
+`CLOOP_OPENROUTER_RELAY_URL` and a session token in
+`CLOOP_OPENROUTER_RELAY_TOKEN` (and, under `tls: auto`, the hub's CA in
+`CLOOP_OPENROUTER_RELAY_CA`, which the provider trusts for the relay and nothing
+else). The relay charges each call the cost OpenRouter reports for it. There is
+no delivery to fall back to: with the relay off, or unable to serve, such a run
+is refused with `409 openrouter_relay_unavailable`, and so is one on a device
+whose agent is older than protocol v35. The hub's own OpenRouter key is never
+spent for a run. See [an OpenRouter key](../guides/secrets.md#an-openrouter-key).
 
 **Only tested credential kinds are relayed.** A Claude OAuth token (`claude
 setup-token`, `CLAUDE_CODE_OAUTH_TOKEN`) is relayed. This was tested on

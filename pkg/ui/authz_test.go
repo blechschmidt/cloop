@@ -250,6 +250,12 @@ var publicRouteAllowlist = map[string]string{
 		"the output, the payer's daily budgets are checked before a call is relayed, and the run's Claude " +
 		"credential is attached only after both. Answers 404 unless executors.model_relay serves on the " +
 		"dashboard's listener",
+	"/_openrouter/": "OpenRouter's API through the same model relay (Task 20550): the same cloop_relay_ " +
+		"session token, standing on the same lease, and relayed only when the session's credential is an " +
+		"OpenRouter key — a Claude session's token is refused there, as an OpenRouter session's is at " +
+		"/_anthropic/. Every model the request may be billed on must be permitted, the payer's daily budgets " +
+		"and the project's customer holds are checked first, and the person's key is attached only after " +
+		"all of them. Answers 404 unless executors.model_relay serves on the dashboard's listener",
 
 	// The run-scoped knowledge search (Task 20472), and the questions a run
 	// asks with the same session about the projects it reads (Task 20501):

@@ -89,7 +89,7 @@ func (b *Broker) EnvOffers(r Requester) ([]EnvOffer, error) {
 					break
 				}
 				sk = secretKeys{err: fmt.Errorf("%w: grant %s points at missing secret %s", ErrSecretNotFound, g.ID, g.SecretID)}
-			case sec.Kind != KindEnv:
+			case !sec.Kind.DeliversEnv():
 				sk = secretKeys{sec: sec}
 			default:
 				keys, kerr := b.envKeyNames(sec)
@@ -97,7 +97,7 @@ func (b *Broker) EnvOffers(r Requester) ([]EnvOffer, error) {
 			}
 			read[g.SecretID] = sk
 		}
-		if sk.err == nil && sk.sec.Kind != KindEnv {
+		if sk.err == nil && !sk.sec.Kind.DeliversEnv() {
 			continue
 		}
 		offer := EnvOffer{Grant: g, Secret: sk.sec, Err: sk.err}
@@ -122,7 +122,7 @@ func (b *Broker) EnvKeyNamesFor(ref string, v Viewer) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sec.Kind != KindEnv {
+	if !sec.Kind.DeliversEnv() {
 		return nil, fmt.Errorf("%w: %s is a %s secret, not env", ErrInvalidKind, sec.Name, sec.Kind)
 	}
 	return b.envKeyNames(sec)
@@ -130,7 +130,7 @@ func (b *Broker) EnvKeyNamesFor(ref string, v Viewer) ([]string, error) {
 
 // envKeyNames opens an env secret and keeps only its keys.
 //
-// The payload is decoded by jsonUnmarshalEnv, the function envMaterial uses, so
+// The payload is decoded by envView, the function envMaterial uses, so
 // a preview and a lease cannot disagree about which keys a payload defines — a
 // JSON object with a non-string value, for one, is the bare-value shape to
 // both. Keys K=V cannot carry are dropped, as envMaterial drops them.
@@ -140,7 +140,7 @@ func (b *Broker) envKeyNames(sec Secret) ([]string, error) {
 		return nil, err
 	}
 	defer zero(plaintext)
-	env := jsonUnmarshalEnv(plaintext, sec.Name)
+	env := envView(sec.Kind, plaintext, sec.Name)
 	keys := make([]string, 0, len(env))
 	for k := range env {
 		if validateEnvKey(k) == nil {

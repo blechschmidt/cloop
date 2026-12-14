@@ -65,6 +65,8 @@ func relayKeyMatchesKind(key, kind string) bool {
 		return key == envClaudeOAuthToken
 	case relayKindAPIKey:
 		return key == envAnthropicAPIKey || key == envCloopAnthropicKey
+	case relayKindOpenRouter:
+		return isOpenRouterKey(key)
 	}
 	return false
 }
@@ -96,10 +98,17 @@ func (sl *secretLease) restoreModelSession(row statedb.ProxySessionRow, from str
 	if err := json.Unmarshal(rec.Claims, &b); err != nil || strings.TrimSpace(b.WorkDir) == "" {
 		return refusedf("its run binding cannot be read")
 	}
-	if !relayProven(rec.UpstreamKind) {
+	// An OpenRouter key is relayed whenever its run is (Task 20550): there
+	// is no delivery for the relay to be weighed against.
+	openRouter := rec.UpstreamKind == relayKindOpenRouter
+	if !openRouter && !relayProven(rec.UpstreamKind) {
 		return refusedf("a %s is not relayed by this hub", relayKindLabel(rec.UpstreamKind))
 	}
-	now, err := svc.policyFor(b.WorkDir)
+	policyNow := func() (claudeproxy.Policy, error) { return svc.policyFor(b.WorkDir) }
+	if openRouter {
+		policyNow = svc.openRouterPolicy
+	}
+	now, err := policyNow()
 	if err != nil {
 		return refusedf("%v", err)
 	}
@@ -122,13 +131,22 @@ func (sl *secretLease) restoreModelSession(row statedb.ProxySessionRow, from str
 		return refusedf("%v", err)
 	}
 	var cred relayCredential
-	if b.Hub {
+	switch {
+	case openRouter:
+		// Never the hub's own: an OpenRouter session spends the key its
+		// grant holds, re-derived from the lease that took the run over.
+		c, err := sl.openRouterCredential(rec.GrantID, b.Key)
+		if err != nil {
+			return err
+		}
+		cred = c
+	case b.Hub:
 		c, ok := svc.hubCredentialForIDs(b.WorkDir, rec.ExecutorID)
 		if !ok {
 			return refusedf("the hub's own key is no longer allowed for its project or executor")
 		}
 		cred = c
-	} else {
+	default:
 		if !relayKeyMatchesKind(b.Key, rec.UpstreamKind) {
 			return refusedf("its record names %s for a %s", b.Key, relayKindLabel(rec.UpstreamKind))
 		}
@@ -139,6 +157,9 @@ func (sl *secretLease) restoreModelSession(row statedb.ProxySessionRow, from str
 		cred = relayCredential{Key: b.Key, Kind: rec.UpstreamKind, GrantID: rec.GrantID, value: v}
 	}
 	up := svc.upstream(cred)
+	if openRouter {
+		up = svc.openRouterUpstream(cred.value)
+	}
 	if up.Kind() != rec.UpstreamKind {
 		return refusedf("its credential is now a %s, not a %s", relayKindLabel(up.Kind()),
 			relayKindLabel(rec.UpstreamKind))

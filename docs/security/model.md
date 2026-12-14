@@ -2069,7 +2069,7 @@ data the request reaches.
 | Credential | Shape | Minted for | Accepted at | Its project comes from | Another project |
 | --- | --- | --- | --- | --- | --- |
 | Knowledge session | `cloop_know1_<id>.<secret>` | A run of a project with knowledge sources bound to it, or to a project it may read, or a run given another project's tree to read, or a run seeded into its sandbox (for its tasks' input files and the files they attach) | `POST /api/run/knowledge/search`, `/get`, `/citations`, `/readonly`, `/readonly/snapshot`, `/inputs`, `/inputs/file` and `/results` | The session's record | A search or a lookup may name one whose readers list names the run's project. A tree the run was given at dispatch is answered for, and served as a snapshot, only while that list still names it. Citations, input files and the files a run sends never |
-| Model relay session | `cloop_relay_<id>.<secret>` | A sandboxed run, on its secret lease | `/_anthropic/` | The lease the session stands on | No request names one |
+| Model relay session | `cloop_relay_<id>.<secret>` | A sandboxed run, on its secret lease | `/_anthropic/`, or `/_openrouter/` for an OpenRouter run's | The lease the session stands on | No request names one |
 | Git proxy session, a workspace's included | `cloop_git1_…` password | The repositories the run's grants name, or its workspace's remote | The git proxy | The lease or workspace it was minted for | A repository outside its scope gets 403. A foreign read fetches, and only while the readers list allows it |
 | Kubernetes monitor session | `cloop_kube1_<id>.<secret>` | The run's kubeconfig grant | The access monitor | The grant | A namespace or verb outside the grant gets 403 |
 | Egress session | `cloop_egress1_…` password | A grant aimed at the run's project | The egress proxy | The grant's subject | A host outside the grant gets 403, and nothing is dialled |
@@ -6780,6 +6780,16 @@ through `curl --cacert $NODE_EXTRA_CA_CERTS`, against a stand-in for the API.
 | On the git proxy's listener, the relay answers its own prefix ahead of git, and git answers everything else | `pkg/gitproxy: TestRoutesServeTheirPrefixAheadOfGit` |
 | cloop's own `anthropic` provider is also pointed at the relay, with the session token as its key | `pkg/ui: TestModelRelayEnvForTheAnthropicProvider` |
 | Live, opt-in: real calls relayed to the real API with a real credential. The sandbox's spec holds no credential, a plain and a streamed call are answered, the payer is charged what the API reported, and a model outside the allowlist is refused before the API | `pkg/ui: TestLiveModelRelay` |
+| An OpenRouter run in a sandbox holds no OpenRouter key: not its starter's, not a colleague's, in its environment, its bindings, its files, its mounts or the stored spec. It holds the relay's address and a session token its output is scrubbed of and its pushes are scanned for | `pkg/ui: TestAnOpenRouterSandboxHoldsNoKey`; `pkg/provider/openrouter: TestRelayEnvWinsOverEveryKeyAndBaseURL` |
+| The relay sends an OpenRouter session's key to OpenRouter as its bearer and nothing else, checks every model a call can be billed on (the fallbacks too), reads those fields by their exact names (a body naming one twice or in another case is refused), refuses a call that names no model, a preset and every path but chat completions, and charges the cost OpenRouter reports, once per generation on the usage ledger, read from the edges of an answer too large to keep | `pkg/claudeproxy: TestOpenRouterRelayInjectsTheKeyAndMetersReportedCost`, `TestOpenRouterRelayMetersAStream`, `TestOpenRouterRelayChecksEveryModelABillCanLandOn`, `TestOpenRouterALargeAnswerIsMeteredFromItsEdges`, `TestMessagesBodyIsReadByExactNames`; `pkg/ui: TestOpenRouterRelayInjectsMetersAndEndsWithTheRun` |
+| An OpenRouter answer that ends before its usage is charged the cost OpenRouter reports for its generation, asked for by id after the answer; while four of a session's answers wait for theirs it is relayed nothing more; one OpenRouter never reports is named in the hub's log and the project's history | `pkg/claudeproxy: TestOpenRouterAnAbortedStreamIsChargedWhatOpenRouterBilled`, `TestOpenRouterPendingCostsHoldTheSession`, `TestOpenRouterAnUnknowableCostIsReported`, `TestOpenRouterAnAnswerThatNamesNoGenerationIsReported` |
+| When the hub sets `max_output_tokens`, an OpenRouter call naming no output limit is given it, and a reasoning budget, read strictly, is kept below the output limit the call is held to | `pkg/claudeproxy: TestOpenRouterOutputCapIsSetWhenTheHubSetsOne`, `TestOpenRouterReasoningIsReadStrictlyAndKeptUnderTheLimit` |
+| A session is relayed only to the API its credential is for: a Claude token is never sent to OpenRouter, nor an OpenRouter key to Anthropic, whichever mount the token is presented at | `pkg/claudeproxy: TestRelayNeverSendsACredentialToTheOtherAPI` |
+| Each OpenRouter call is admitted against the daily spend budget of the person the run acts for, which OpenRouter's reported cost fills, and against the holds on the project's customer; a refused call never reaches OpenRouter | `pkg/ui: TestOpenRouterCallsAreHeldToTheBudgetsAndHolds` |
+| An OpenRouter session survives a hub restart: the process that adopts the run restores it with the lease, its key derived again from the grant and never read from the record, and serves the call held meanwhile | `pkg/ui: TestOpenRouterRelaySessionSurvivesAHubRestart` |
+| An OpenRouter run the relay cannot serve, with the relay off or on a device before protocol v35, is refused with `409 openrouter_relay_unavailable` and never handed the key; a run of another provider has its project's OpenRouter key withheld | `pkg/ui: TestOpenRouterRelayRefusesWhenItCannotServe`, `TestAnotherSandboxRunNeverHoldsTheKey` |
+| On a hub with single sign-on an OpenRouter run, model call or resume on the hub's own host spends its own person's key, never one in the hub's environment, and sends it to OpenRouter whatever `base_url` the project or a colleague's grant names; without one it is refused with `409`, and a resume waits paused `starter_unavailable`. A key shared with a colleague counts for them only through a grant they made | `pkg/ui: TestOpenRouterHostRunSpendsItsPersonsKey`, `TestOpenRouterModelCallsAndResumesActForTheirPerson`, `TestASharedOpenRouterKeyCountsOnlyThroughItsShareesOwnGrant`, `TestAColleaguesGrantCannotSteerAHostRunsOpenRouterCalls`; `pkg/provider/openrouter: TestPinnedBaseURLWinsOverTheSettings` |
+| A binding of the project's own on `openrouter.ai` for an OpenRouter run is refused: the relay presents the key there | `pkg/ui: TestAnOpenRouterBindingCannotReplaceTheRelaysKey` |
 
 ### Result write-back — `writeback_bundle_test.go`
 
@@ -7309,8 +7319,27 @@ holds: the workload holds a session token instead, usable for its run's model
 calls until the run's lease ends
 (`TestARelayedRunNeverHoldsItsClaudeCredential`). An Anthropic API key isn't
 relayed yet and still reaches the sandbox
-(`TestModelRelayLeavesAnUnprovenCredentialAsBefore`), as does every credential
-on a hub with the relay off.
+(`TestModelRelayLeavesAnUnprovenCredentialAsBefore`), as does every Claude
+credential on a hub with the relay off. An OpenRouter key never does: an
+OpenRouter run in a sandbox goes through the relay or is refused
+(`TestAnOpenRouterSandboxHoldsNoKey`, `TestOpenRouterRelayRefusesWhenItCannotServe`).
+On the hub's own host a person's OpenRouter run holds its own key in its
+environment, as a Copilot run holds its token, and is pinned to send it to
+OpenRouter or the hub's own gateway for it. The relay meters an OpenRouter call
+from the usage object OpenRouter sends at the end of its answer. When an answer
+ends without one, a stream the sandbox breaks off for instance, the relay asks
+OpenRouter for the generation's cost by its id and charges that once
+OpenRouter knows it (`TestOpenRouterAnAbortedStreamIsChargedWhatOpenRouterBilled`).
+While four of a session's answers wait for their cost, its next call is
+refused with `429` (`TestOpenRouterPendingCostsHoldTheSession`). What remains:
+those four are admitted against the budget as it stood before them; a
+generation whose cost OpenRouter has not reported after about eleven minutes is
+charged nothing, which the hub's log and the project's history name
+(`TestOpenRouterAnUnknowableCostIsReported`,
+`TestOpenRouterAnAnswerThatNamesNoGenerationIsReported`); a lookup still
+waiting when its hub process stops is not taken over by another; and a cost
+booked after its run was settled reaches the person's budget and the usage
+ledger but not the run's settlement row.
 
 **Shape matching knows only the shapes it was given.** A credential format the
 registry doesn't know (a new vendor's key, or a reshaped token such as GitHub's

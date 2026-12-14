@@ -664,6 +664,7 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 	// whose CA the relay on that listener is verified with.
 	spec, relaySession, err := applyModelRelay(spec, ex, workDir, lease, relayDispatch{
 		runID: runID, payer: identity, provider: clear.relayProviderFor(ex, workDir), run: true,
+		harness: clear.runsHarness(),
 	})
 	if err != nil {
 		lease.Close()
@@ -1233,6 +1234,7 @@ func runWorkloadEnvFor(ctx context.Context, workDir string, argv []string, envFo
 	var relayed string
 	spec, relayed, err = applyModelRelay(spec, ex, workDir, lease, relayDispatch{
 		runID: runID, payer: clear.relayPayerFor(), provider: clear.relayProviderFor(ex, workDir),
+		harness: clear.runsHarness(),
 	})
 	if err != nil {
 		return nil, err

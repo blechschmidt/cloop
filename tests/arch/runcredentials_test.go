@@ -131,6 +131,10 @@ var publicRoutes = map[string]runRoute{
 	// which names the project; the request is the Anthropic API's.
 	"/_anthropic/": {class: ownProject, scope: "project", handlers: []string{"handleModelRelay"},
 		authenticates: "activeModelRelay"},
+	// OpenRouter's API through the same relay (Task 20550): the same session,
+	// standing on the same lease; the request is OpenRouter's.
+	"/_openrouter/": {class: ownProject, scope: "project", handlers: []string{"handleModelRelay"},
+		authenticates: "activeModelRelay"},
 	// The CI relay (Task 20278): the session's project is its rule's,
 	// recorded when it was minted.
 	"/api/ci/anthropic/": {class: ownProject, scope: "rule", handlers: []string{"handleCIRelay"},
@@ -274,7 +278,7 @@ var beforeAuth = map[string]string{
 	"isCIFederationEndpoint":   "/api/ci/token, /api/ci/anthropic/ and /api/ci/runs",
 	"isDeviceGrantEndpoint":    "/api/device/code and /api/device/token",
 	"isSCIMEndpoint":           "/scim/v2",
-	"isModelRelayEndpoint":     "/_anthropic/",
+	"isModelRelayEndpoint":     "/_anthropic/ and /_openrouter/",
 	"isKnowledgeRunEndpoint":   "/api/run/knowledge/",
 	"isPoolControllerEndpoint": "/api/pool-controller/",
 	"isPublicChart":            "/charts/cloop-executor-controller.tgz",

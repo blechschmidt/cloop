@@ -533,6 +533,10 @@ func poolRunFault(err error) bool {
 	if _, ok := asHarnessRefusal(err); ok {
 		return true
 	}
+	// An OpenRouter run the hub's relay cannot serve (Task 20550).
+	if _, ok := asOpenRouterRelayRefusal(err); ok {
+		return true
+	}
 	// The project's customer is suspended or closed, or the runner is not
 	// its customer's (Task 20522): no runner would start it either.
 	var held *customerHoldError

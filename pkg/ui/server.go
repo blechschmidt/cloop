@@ -7304,6 +7304,21 @@ func (s *Server) handleReplayRunCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// On the caller's Claude account, not the hub's (Task 20442), on their
+	// own Copilot credential and home, the target's or the judge's (Task
+	// 20449), and on their own OpenRouter key (Task 20550) — settled before
+	// the providers are built, which read the key from the configuration.
+	judgeName, _, _ := splitProviderModelToken(req.Judge)
+	env, done, ok := s.inlineHarnessEnv(w, r, workDir, req.Provider, judgeName)
+	if !ok {
+		return
+	}
+	defer done()
+	if err := s.pinInlineOpenRouter(cfg, env, req.Provider, judgeName); err != nil {
+		jsonErr(w, err.Error(), http.StatusConflict)
+		return
+	}
+
 	target, err := buildReplayProvider(cfg, req.Provider)
 	if err != nil {
 		jsonErr(w, "build target provider: "+err.Error(), http.StatusBadRequest)
@@ -7327,16 +7342,6 @@ func (s *Server) handleReplayRunCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		judgeModel = jModel
 	}
-
-	// On the caller's Claude account, not the hub's (Task 20442), and on
-	// their own Copilot credential and home, the target's or the judge's
-	// (Task 20449).
-	judgeName, _, _ := splitProviderModelToken(req.Judge)
-	env, done, ok := s.inlineHarnessEnv(w, r, workDir, req.Provider, judgeName)
-	if !ok {
-		return
-	}
-	defer done()
 
 	// Generous timeout for the synchronous call; the underlying provider
 	// honours ctx, so request cancellation propagates naturally.

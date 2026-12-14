@@ -118,6 +118,15 @@ type Options struct {
 	// "cloop-ci-proxy/1".
 	UserAgent string
 
+	// RecoverDelays are the waits before each time an OpenRouter
+	// generation's cost is asked of OpenRouter when its answer carried none
+	// (Task 20550). Nil uses defaultRecoverDelays; tests shorten them.
+	RecoverDelays []time.Duration
+
+	// OnUnmetered, when set, is told of a relayed OpenRouter answer whose
+	// cost could not be read, from the answer or by asking for it.
+	OnUnmetered func(s *Session, requestID, why string)
+
 	// Unauthenticated is the message a request with no usable token gets.
 	// Empty uses the CI relay's, which tells a pipeline to federate again.
 	Unauthenticated string
@@ -128,6 +137,14 @@ type Options struct {
 	// proxy's Upstream may then be empty, and a session without a credential
 	// of its own is refused rather than relayed with something else.
 	SessionUpstreams bool
+
+	// API is the model API this proxy serves (Task 20550): the zero value,
+	// Anthropic's Messages API, or APIOpenRouter. It decides the paths a
+	// request may reach, how its body is checked, the headers and credential
+	// it is sent with, how its spend is read and how a refusal is worded. A
+	// session whose credential is for another API is refused here, so a
+	// token minted for one is never spent on the other.
+	API API
 }
 
 // Spend is what one relayed response spent, as the upstream reported it.
@@ -140,10 +157,16 @@ type Spend struct {
 	// counts; CacheWrite1h is the part of CacheWrite written to the
 	// one-hour cache, which the API prices higher than the five-minute one.
 	Input, Output, CacheRead, CacheWrite, CacheWrite1h int64
-	// RequestID names the response: the upstream's request-id header, or one
-	// the proxy made up when the upstream sent none. A usage ledger keys the
-	// response's spend on it (Task 20524), so it is recorded once.
+	// RequestID names the response: the upstream's request-id header — for
+	// OpenRouter, the generation id its body carries — or one the proxy made
+	// up when the upstream sent none. A usage ledger keys the response's
+	// spend on it (Task 20524), so it is recorded once.
 	RequestID string
+	// CostUSD is what the upstream said the response cost, in US dollars,
+	// when CostReported: OpenRouter reports it with every response (Task
+	// 20550). The Anthropic API reports tokens only, which the hub prices.
+	CostUSD      float64
+	CostReported bool
 }
 
 // Tokens is every token the response accounts for.
@@ -163,6 +186,10 @@ type Proxy struct {
 	explainClosed bool
 	userAgent     string
 	unauth        string
+	api           API
+
+	recoverDelays []time.Duration
+	onUnmetered   func(s *Session, requestID, why string)
 }
 
 // New returns a Proxy serving sessions from reg.
@@ -170,12 +197,20 @@ func New(reg *Registry, opts Options) (*Proxy, error) {
 	if reg == nil {
 		return nil, errors.New("claudeproxy: nil registry")
 	}
+	switch opts.API {
+	case APIAnthropic, APIOpenRouter:
+	default:
+		return nil, fmt.Errorf("claudeproxy: unknown API %q", opts.API)
+	}
 	if opts.SessionUpstreams {
 		if opts.Upstream.Configured() {
 			return nil, errors.New("claudeproxy: a proxy whose sessions carry their own credentials holds none")
 		}
 	} else if err := opts.Upstream.Validate(); err != nil {
 		return nil, err
+	} else if opts.Upstream.API != opts.API {
+		return nil, fmt.Errorf("claudeproxy: a proxy serving the %s API holds a credential for the %s API",
+			opts.API, opts.Upstream.API)
 	}
 	rt := opts.Transport
 	if rt == nil {
@@ -208,6 +243,9 @@ func New(reg *Registry, opts Options) (*Proxy, error) {
 		explainClosed: opts.ExplainClosed,
 		userAgent:     ua,
 		unauth:        unauth,
+		api:           opts.API,
+		recoverDelays: opts.RecoverDelays,
+		onUnmetered:   opts.OnUnmetered,
 		// No client timeout: a streamed agent turn legitimately runs for
 		// minutes, and the request context already cancels when the pipeline
 		// gives up.
@@ -235,7 +273,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					Kind: EventRejected, SessionID: id, Method: r.Method, Path: p.apiPath(r),
 					Status: http.StatusForbidden, Detail: "session ended: " + why, At: p.now(),
 				})
-				writeAPIError(w, http.StatusForbidden, "permission_error",
+				p.writeError(w, http.StatusForbidden, "permission_error",
 					"this run's model relay session has ended: "+why)
 				return
 			}
@@ -247,11 +285,20 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The WWW-Authenticate header is what makes an SDK's error message
 		// say "authentication" rather than "unexpected response".
 		w.Header().Set("WWW-Authenticate", `Bearer realm="cloop-ci"`)
-		writeAPIError(w, http.StatusUnauthorized, "authentication_error", p.unauth)
+		p.writeError(w, http.StatusUnauthorized, "authentication_error", p.unauth)
 		return
 	}
 
 	apiPath := p.apiPath(r)
+	// A session is relayed only to the API its credential is for (Task
+	// 20550): an Anthropic credential is never sent to OpenRouter, nor an
+	// OpenRouter key to Anthropic, whichever mount the token is presented at.
+	if api := p.sessionAPI(sess); api != p.api {
+		p.denied(w, sess, r, apiPath, "", &Denial{Reason: DenyAPIMismatch, Status: http.StatusForbidden,
+			Message: fmt.Sprintf("this session relays calls to the %s API, not the %s API this address serves",
+				api, p.api)})
+		return
+	}
 	// A session that starts runs in a sandbox and relays nothing (Task
 	// 20548), before any other check: whatever it asks for, the answer is
 	// the same.
@@ -261,7 +308,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"runs there and relays nothing"})
 		return
 	}
-	if d := AllowsPath(r.Method, apiPath); d != nil {
+	if d := allowsPathFor(p.api, r.Method, apiPath); d != nil {
 		p.denied(w, sess, r, apiPath, "", d)
 		return
 	}
@@ -273,7 +320,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	model := ""
-	if apiPath == "/v1/messages" || apiPath == "/v1/messages/count_tokens" {
+	switch {
+	case p.api == APIOpenRouter && apiPath == OpenRouterChatPath:
+		rewritten, req, dd := sess.Policy.DecideChat(body)
+		if dd != nil {
+			p.denied(w, sess, r, apiPath, req.Model, dd)
+			return
+		}
+		body, model = rewritten, req.Model
+	case p.api == APIAnthropic && (apiPath == "/v1/messages" || apiPath == "/v1/messages/count_tokens"):
 		rewritten, req, dd := sess.Policy.DecideMessages(body)
 		if dd != nil {
 			p.denied(w, sess, r, apiPath, req.Model, dd)
@@ -285,11 +340,22 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The run's spend is admitted before its request is counted, for the
 	// reason the budget is claimed last: a request refused for its payer's
 	// budget consumed nothing.
-	if p.admit != nil && apiPath == "/v1/messages" {
+	if p.admit != nil && p.billable(apiPath) {
 		if d := p.admit(sess, model); d != nil {
 			p.denied(w, sess, r, apiPath, model, d)
 			return
 		}
+	}
+
+	// While the cost of a session's earlier OpenRouter answers is still being
+	// asked for, a few more calls may go; past that the session waits, so
+	// spend nobody has counted yet cannot pile up (Task 20550). A 429, which
+	// the provider retries after a pause.
+	if p.api == APIOpenRouter && sess.costLookups.Load() >= MaxCostLookups {
+		p.denied(w, sess, r, apiPath, model, &Denial{Reason: DenyCostPending, Status: http.StatusTooManyRequests,
+			Message: fmt.Sprintf("the cost of %d of this run's earlier calls is still being read from OpenRouter; "+
+				"try again shortly", MaxCostLookups)})
+		return
 	}
 
 	// Budget is claimed only once every other check has passed, so a request
@@ -313,9 +379,37 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ev.Method, ev.Path, ev.Model = r.Method, apiPath, model
 		ev.Detail = "upstream unreachable: " + err.Error()
 		p.reg.emit(ev)
-		writeAPIError(w, http.StatusBadGateway, "api_error",
-			"the cloop hub could not reach the Anthropic API")
+		p.writeError(w, http.StatusBadGateway, "api_error",
+			fmt.Sprintf("the cloop hub could not reach the %s API", p.api))
 	}
+}
+
+// sessionAPI is the API a session's requests are relayed to: its own
+// credential's, else the proxy's.
+func (p *Proxy) sessionAPI(sess *Session) API {
+	if sess != nil && sess.upstream != nil {
+		return sess.upstream.API
+	}
+	return p.up.API
+}
+
+// billable reports whether a request to apiPath spends: the calls Admit is
+// asked about. Counting tokens and listing models spend nothing.
+func (p *Proxy) billable(apiPath string) bool {
+	if p.api == APIOpenRouter {
+		return apiPath == OpenRouterChatPath
+	}
+	return apiPath == "/v1/messages"
+}
+
+// writeError answers in the error shape of the API the proxy serves, so the
+// client's SDK surfaces the message.
+func (p *Proxy) writeError(w http.ResponseWriter, status int, kind, message string) {
+	if p.api == APIOpenRouter {
+		writeOpenRouterError(w, status, message)
+		return
+	}
+	writeAPIError(w, status, kind, message)
 }
 
 // authenticate resolves the session from either credential form.
@@ -417,7 +511,7 @@ func (p *Proxy) denied(w http.ResponseWriter, sess *Session, r *http.Request,
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		kind = "not_found_error"
 	}
-	writeAPIError(w, status, kind, d.Message)
+	p.writeError(w, status, kind, d.Message)
 }
 
 // forward relays the request with the hub's credential attached.
@@ -432,14 +526,25 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, sess *Session,
 		return errNoCredential
 	}
 	target := up.Base() + apiPath
-	if q := r.URL.RawQuery; q != "" {
+	// OpenRouter's chat completions take no query; nothing the client adds
+	// there is sent beside the person's key.
+	if q := r.URL.RawQuery; q != "" && p.api != APIOpenRouter {
 		target += "?" + q
+	}
+	if up.API != p.api {
+		// ServeHTTP refused such a session already; this is the one place
+		// the credential is attached, so it is checked here as well.
+		return errWrongAPI
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	for _, h := range forwardedRequestHeaders {
+	forwarded := forwardedRequestHeaders
+	if p.api == APIOpenRouter {
+		forwarded = forwardedOpenRouterHeaders
+	}
+	for _, h := range forwarded {
 		if v := r.Header.Get(h); v != "" {
 			req.Header.Set(h, v)
 		}
@@ -447,7 +552,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, sess *Session,
 	if req.Header.Get("Content-Type") == "" && len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if req.Header.Get("Anthropic-Version") == "" {
+	if p.api == APIAnthropic && req.Header.Get("Anthropic-Version") == "" {
 		// A missing version is a 400 from the API. Supplying one keeps a
 		// minimal client working rather than failing in a way that looks
 		// like the proxy is broken.
@@ -459,9 +564,12 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, sess *Session,
 	req.Header.Set("User-Agent", p.userAgent+" (session "+sess.ID+")")
 
 	// The one place the credential is attached.
-	if k := strings.TrimSpace(up.APIKey); k != "" {
-		req.Header.Set("X-Api-Key", k)
-	} else {
+	switch {
+	case up.API == APIOpenRouter:
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(up.AuthToken))
+	case strings.TrimSpace(up.APIKey) != "":
+		req.Header.Set("X-Api-Key", strings.TrimSpace(up.APIKey))
+	default:
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(up.AuthToken))
 		if up.OAuth {
 			req.Header.Set("Anthropic-Beta", withBeta(req.Header.Get("Anthropic-Beta"), OAuthBeta))
@@ -487,7 +595,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, sess *Session,
 	}
 	w.WriteHeader(resp.StatusCode)
 
-	meter := newUsageMeter(resp.Header.Get("Content-Type"))
+	meter := newUsageMeter(resp.Header.Get("Content-Type"), p.api)
 	n, copyErr := streamBody(w, resp.Body, meter)
 	sess.bytesDown.Add(n)
 
@@ -497,22 +605,55 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, sess *Session,
 	// arrival does not mean the counters include it. The event below does:
 	// it is emitted on this goroutine after them.
 	u := meter.result()
+	if p.api == APIOpenRouter && u.generation == "" {
+		// Every OpenRouter answer names its generation in a header too, so
+		// one whose body never got that far is still known by it.
+		if g := strings.TrimSpace(resp.Header.Get("X-Generation-Id")); validGenerationID(g) {
+			u.generation = g
+		}
+	}
 	sess.inTok.Add(u.input)
 	sess.outTok.Add(u.output)
 	sess.cacheRead.Add(u.cacheRead)
 	sess.cacheWrite.Add(u.cacheWrite)
 
-	if p.onSpend != nil {
+	// An OpenRouter answer that ended before its usage — a stream the client
+	// broke off, a body too large to read — is still billed to the key for
+	// what was generated. Its cost is asked of OpenRouter by its generation
+	// id, after the answer, and booked then rather than as nothing now.
+	askCost := p.api == APIOpenRouter && p.onSpend != nil && !u.costReported &&
+		resp.StatusCode == http.StatusOK && u.generation != ""
+	if p.api == APIOpenRouter && !u.costReported && resp.StatusCode == http.StatusOK && u.generation == "" {
+		// Nothing to ask about: the answer ended before it named itself.
+		p.unmetered(sess, "", "the answer ended before OpenRouter named its generation, so its cost cannot "+
+			"be asked for")
+	}
+	if p.onSpend != nil && !askCost {
 		spent := Spend{
 			Model: u.model, Status: resp.StatusCode,
 			Input: u.input, Output: u.output, CacheRead: u.cacheRead,
 			CacheWrite: u.cacheWrite, CacheWrite1h: u.cacheWrite1h,
 			RequestID: responseRequestID(resp.Header),
+			CostUSD:   u.costUSD, CostReported: u.costReported,
+		}
+		if u.generation != "" {
+			spent.RequestID = u.generation
 		}
 		if spent.Model == "" {
 			spent.Model = model
 		}
 		p.onSpend(sess, spent)
+	}
+	if askCost {
+		m := u.model
+		if m == "" {
+			m = model
+		}
+		// The tokens the answer did report are counted already; the lookup
+		// adds what it learns beyond them.
+		sess.costLookups.Add(1)
+		go p.recoverOpenRouterSpend(sess, up, Spend{Model: m, Status: resp.StatusCode, RequestID: u.generation,
+			Input: u.input, Output: u.output, CacheRead: u.cacheRead})
 	}
 
 	detail := ""
@@ -546,6 +687,10 @@ func responseRequestID(h http.Header) string {
 // errNoCredential is forward's answer for a session with no credential to
 // relay with: neither its own nor the proxy's.
 var errNoCredential = errors.New("no upstream credential is held for this session")
+
+// errWrongAPI is forward's answer for a session whose credential is for
+// another API than the proxy serves.
+var errWrongAPI = errors.New("the session's credential is for another API")
 
 // withBeta adds beta to an anthropic-beta header value, a comma-separated
 // list, unless it is already named there.
@@ -628,6 +773,11 @@ type usageTotals struct {
 	cacheWrite1h int64
 	// model is the model the response says answered, "" when it does not.
 	model string
+	// costUSD is the cost the response reported, when costReported; and
+	// generation the id it names itself by. OpenRouter only (Task 20550).
+	costUSD      float64
+	costReported bool
+	generation   string
 }
 
 // usageMeter extracts token counts from a response as it streams past.
@@ -640,6 +790,11 @@ type usageTotals struct {
 // reported spend by roughly the number of deltas.
 type usageMeter struct {
 	sse bool
+	api API
+	// big: an OpenRouter answer too large to keep whole, of which head and
+	// tail are kept instead (observeOpenRouter).
+	big        bool
+	head, tail []byte
 
 	mu      sync.Mutex
 	partial []byte
@@ -648,8 +803,8 @@ type usageMeter struct {
 	totals  usageTotals
 }
 
-func newUsageMeter(contentType string) *usageMeter {
-	return &usageMeter{sse: strings.Contains(strings.ToLower(contentType), "text/event-stream")}
+func newUsageMeter(contentType string, api API) *usageMeter {
+	return &usageMeter{sse: strings.Contains(strings.ToLower(contentType), "text/event-stream"), api: api}
 }
 
 func (m *usageMeter) observe(chunk []byte) {
@@ -658,17 +813,33 @@ func (m *usageMeter) observe(chunk []byte) {
 	if m.gaveUp {
 		return
 	}
-	if !m.sse {
-		if len(m.buf)+len(chunk) > maxMeteredResponseBytes {
-			// A response too large to hold is a response whose token count
-			// is not worth holding it for. Relaying continues regardless.
-			m.gaveUp = true
-			m.buf = nil
-			return
-		}
-		m.buf = append(m.buf, chunk...)
+	if m.api == APIOpenRouter {
+		m.observeOpenRouter(chunk)
 		return
 	}
+	if !m.sse {
+		m.bufferWhole(chunk)
+		return
+	}
+	m.splitLines(chunk, m.scanSSELine)
+}
+
+// bufferWhole keeps a response that is not streamed, to read its usage from
+// once it is complete. Called with m.mu held.
+func (m *usageMeter) bufferWhole(chunk []byte) {
+	if len(m.buf)+len(chunk) > maxMeteredResponseBytes {
+		// A response too large to hold is a response whose token count
+		// is not worth holding it for. Relaying continues regardless.
+		m.gaveUp = true
+		m.buf = nil
+		return
+	}
+	m.buf = append(m.buf, chunk...)
+}
+
+// splitLines hands each complete line of a streamed response to scan. Called
+// with m.mu held.
+func (m *usageMeter) splitLines(chunk []byte, scan func([]byte)) {
 	m.partial = append(m.partial, chunk...)
 	for {
 		i := bytes.IndexByte(m.partial, '\n')
@@ -681,7 +852,7 @@ func (m *usageMeter) observe(chunk []byte) {
 		}
 		line := m.partial[:i]
 		m.partial = m.partial[i+1:]
-		m.scanSSELine(line)
+		scan(line)
 	}
 }
 
@@ -755,6 +926,10 @@ func (m *usageMeter) result() usageTotals {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.sse || m.gaveUp {
+		return m.totals
+	}
+	if m.api == APIOpenRouter {
+		m.openRouterResult()
 		return m.totals
 	}
 	var doc struct {

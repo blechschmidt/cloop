@@ -99,6 +99,12 @@ func (b *Broker) RenewSecret(ctx context.Context, req RenewSecretRequest) (Secre
 	if len(out.Payload) == 0 {
 		return Secret{}, b.denyf(ev, ErrInvalidSecret, "renew %s: the renewal produced an empty payload", s.Name)
 	}
+	if s.Kind == KindOpenRouterKey {
+		if err := ValidateOpenRouterKey(out.Payload); err != nil {
+			zero(out.Payload)
+			return Secret{}, b.denyf(ev, ErrInvalidSecret, "renew %s: %v", s.Name, err)
+		}
+	}
 	// A renewed GitHub payload names its own forge host, which the metadata
 	// follows as Mint's does (Task 20423).
 	forgeHost, hasForgeHost := "", false

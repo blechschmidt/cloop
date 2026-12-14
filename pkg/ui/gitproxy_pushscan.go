@@ -42,6 +42,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/gitproxy"
 	"github.com/blechschmidt/cloop/pkg/pm"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/redact"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 	"github.com/blechschmidt/cloop/pkg/state"
@@ -106,7 +107,7 @@ func specScanSecrets(env []string) []gitproxy.ScanSecret {
 		switch {
 		case proxyKey[n]:
 			what = "the run's egress proxy session"
-		case n == envAnthropicAuth || n == envAnthropicAPIKey:
+		case n == envAnthropicAuth || n == envAnthropicAPIKey || n == openrouter.EnvRelayToken:
 			what = "the run's model relay session"
 		}
 		out = append(out, gitproxy.ScanSecret{Value: v, Secret: what, Field: "env " + n})

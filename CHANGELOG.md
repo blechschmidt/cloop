@@ -12,6 +12,37 @@ schema and the hub's HTTP API may change in any release.
 
 ### Security
 
+- **An OpenRouter key belongs to a person and never enters a sandbox.** A new
+  secret kind, `openrouter_api_key`, holds one OpenRouter key; the project's
+  card stores a pasted key as one, as your personal secret. A run of an
+  `openrouter` project in a container, a Pod, on an enrolled device or on a
+  pool runner gets no key at all: the hub's model relay takes custody of the
+  key its lease carries, serves OpenRouter's chat completions API at
+  `/_openrouter` beside `/_anthropic`, sends the key upstream as the bearer, and
+  hands the sandbox `CLOOP_OPENROUTER_RELAY_URL`, a run-scoped
+  `CLOOP_OPENROUTER_RELAY_TOKEN` (scrubbed from the run's output and refused in
+  its pushes) and, under `tls: auto`, the hub's CA in `CLOOP_OPENROUTER_RELAY_CA`,
+  which the provider trusts for the relay and nothing else. The relay checks
+  every model a call can be billed on against
+  `executors.model_relay.openrouter_models`, reading the fields it decides on
+  by their exact names, holds each call to the daily budgets of the person the
+  run acts for and to the holds on the project's customer, charges the cost
+  OpenRouter reports to that person and records it once per generation on the
+  usage ledger, and refuses the run's calls once its lease ends. An answer
+  that ends before its usage, such as a stream the run breaks off, is charged
+  the cost OpenRouter reports for its generation when asked by id afterwards. There is no fallback: with the relay off, unable to serve, or on
+  a device whose agent speaks a protocol below v35 (bumped here), the run is
+  refused with `409 openrouter_relay_unavailable`. A run of another provider
+  has its project's OpenRouter key withheld from its sandbox. On a hub with
+  single sign-on every run, dashboard model call, replay, resume and failover
+  spends its own person's key, never one in the hub's environment, and sends
+  it to OpenRouter whatever `base_url` the project's configuration names; it is
+  refused with `409 harness_credential_missing` when they have none, and a
+  resume then waits paused `starter_unavailable`. A personal key can be shared with
+  named colleagues, whose runs count it only through grants they make
+  themselves. A binding of the project's own on `openrouter.ai` for an
+  OpenRouter run is refused (Task 20550).
+
 - **Runs of a project with proxy-only credentials get only what they need
   to use the egress proxy.** At dispatch, a run whose project has active
   credential bindings gets an egress proxy session, under the project's egress

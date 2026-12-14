@@ -634,7 +634,7 @@ func (s *Server) handleSecretsList(w http.ResponseWriter, r *http.Request) {
 			// Whether it could be shared is read from its variable names, for
 			// the caller's own env secrets only — a handful, and names alone.
 			var keys []string
-			if sec.Kind == secretbroker.KindEnv {
+			if sec.Kind.DeliversEnv() {
 				keys, _ = bs.secret.EnvKeyNamesFor(sec.ID, viewer)
 			}
 			v.Shareable, v.ShareBlocked = s.secretShareability(sec, viewer, keys)

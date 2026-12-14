@@ -61,6 +61,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/claudecodeauth"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/pausereason"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/ratelimit"
 	"github.com/blechschmidt/cloop/pkg/secretbroker"
 	"github.com/blechschmidt/cloop/pkg/state"
@@ -132,6 +133,9 @@ type starterUnavailableError struct {
 	// Copilot says what is missing is a Copilot credential (Task 20449),
 	// which the person grants rather than signs in for.
 	Copilot bool
+	// OpenRouter says what is missing is an OpenRouter key of the person's
+	// (Task 20550), which they grant as they do a Copilot credential.
+	OpenRouter bool
 	// Pipeline is the CI/CD pipeline rule a run a pipeline started was
 	// carried on for (Task 20548): nobody presses Run for it, the pipeline
 	// starts it again.
@@ -165,6 +169,11 @@ func (e *starterUnavailableError) Remediation() string {
 	if e.Copilot {
 		return "Carrying it on would spend the hub's own Copilot sign-in or another person's. Grant your Copilot " +
 			"credential to the project from its Overview if you have not, then press Run to start it as yourself."
+	}
+	if e.OpenRouter {
+		return "Carrying it on would spend an OpenRouter key from the hub's environment or another person's. Grant " +
+			"your OpenRouter key to the project from its Overview if you have not, then press Run to start it as " +
+			"yourself."
 	}
 	return "Carrying it on would spend the hub's own Claude login or another person's. Press Run to start it " +
 		"as yourself, which acts on your own account."
@@ -226,6 +235,11 @@ const (
 	// reasonNoCopilotNobody is for a run started acting for no one.
 	reasonNoCopilotNobody = "this run was started acting for no one, and no Copilot credential is shared with the " +
 		"project — the hub never signs a Copilot run in with its own"
+	// reasonNoOpenRouter and reasonNoOpenRouterNobody are their OpenRouter
+	// counterparts (Task 20550).
+	reasonNoOpenRouter       = "has no OpenRouter key on this hub that the hub may use for them"
+	reasonNoOpenRouterNobody = "this run was started acting for no one, and no OpenRouter key is shared with the " +
+		"project — the hub never spends a key of its own on an OpenRouter run"
 )
 
 // unavailableHomePath is where a dispatch that must not run on any Claude
@@ -649,6 +663,24 @@ func (a *resumeAccount) noCopilot(rep harnessReport, cause error) *starterUnavai
 		Transient: rep.BrokerProblem != "" && !rep.BrokerUnset && !rep.NoControlPlane}
 	if a.who.identity == "" {
 		e.Reason = reasonNoCopilotNobody
+	}
+	if cause != nil {
+		e.Cause = cause.Error()
+	}
+	return e
+}
+
+// noPersonalCredential is noCopilot for whichever person's credential the
+// preflight found missing: an OpenRouter key for an openrouter run (Task
+// 20550), a Copilot credential otherwise.
+func (a *resumeAccount) noPersonalCredential(rep harnessReport, cause error) *starterUnavailableError {
+	if rep.Provider != openrouter.ProviderName {
+		return a.noCopilot(rep, cause)
+	}
+	e := &starterUnavailableError{Identity: a.who.identity, Basis: a.basis, Reason: reasonNoOpenRouter, OpenRouter: true,
+		Transient: rep.BrokerProblem != "" && !rep.BrokerUnset && !rep.NoControlPlane}
+	if a.who.identity == "" {
+		e.Reason = reasonNoOpenRouterNobody
 	}
 	if cause != nil {
 		e.Cause = cause.Error()

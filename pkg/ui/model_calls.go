@@ -39,9 +39,11 @@ import (
 	"github.com/blechschmidt/cloop/pkg/blocker"
 	"github.com/blechschmidt/cloop/pkg/claudecodeauth"
 	"github.com/blechschmidt/cloop/pkg/clijson"
+	"github.com/blechschmidt/cloop/pkg/config"
 	"github.com/blechschmidt/cloop/pkg/copilotauth"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/provider/copilot"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 )
 
 const (
@@ -269,18 +271,24 @@ func (s *Server) inlineHarnessEnv(w http.ResponseWriter, r *http.Request, workDi
 	if !s.oidcEnabled() {
 		return env, done, true
 	}
-	copilotCall, named := false, ""
+	copilotCall, openRouterCall, named := false, false, ""
 	for _, p := range providers {
 		p = strings.ToLower(strings.TrimSpace(p))
 		switch {
 		case p == copilot.ProviderName:
 			copilotCall = true
+		case p == openrouter.ProviderName:
+			openRouterCall = true
 		case p != "" && named == "":
 			named = p
 		}
 	}
-	if copilotCall {
+	switch {
+	case copilotCall:
 		named = copilot.ProviderName
+	case openRouterCall:
+		// The caller's own OpenRouter key, never the hub's (Task 20550).
+		named = openrouter.ProviderName
 	}
 	registerBuiltinExecutors()
 	ex, err := executor.Resolve(workDir)
@@ -303,12 +311,21 @@ func (s *Server) inlineHarnessEnv(w http.ResponseWriter, r *http.Request, workDi
 		jsonWorkloadErr(w, err)
 		return nil, nil, false
 	}
+	// A call naming both a Copilot and an OpenRouter provider — a replay
+	// judged by the other — is held to the second person's credential too.
+	if copilotCall && openRouterCall {
+		if _, err := newHarnessClearance(workDir, s.harnessWhoFor(r), openrouter.ProviderName).settle(ex, workDir); err != nil {
+			jsonWorkloadErr(w, err)
+			return nil, nil, false
+		}
+	}
 	blanks, pin := clear.copilotEnv(ex)
 	env = append(env, blanks...)
-	if copilotCall {
+	if copilotCall || openRouterCall {
 		lease := acquireSecretLease(controlPlaneDir(), workDir, ex, artifact.NewRunID(), withhold, clear.actsFor())
 		for _, kv := range lease.Env() {
-			if k, _, _ := strings.Cut(kv, "="); slices.Contains(copilotauth.CredentialVars, k) {
+			k, _, _ := strings.Cut(kv, "=")
+			if (copilotCall && slices.Contains(copilotauth.CredentialVars, k)) || (openRouterCall && isOpenRouterKey(k)) {
 				env = append(env, kv)
 			}
 		}
@@ -317,9 +334,45 @@ func (s *Server) inlineHarnessEnv(w http.ResponseWriter, r *http.Request, workDi
 	// Last, after the credential; and never nothing on a hub with single
 	// sign-on, where an unpinned CLI would sign in as the hub.
 	if len(pin) == 0 {
-		pin = []string{copilotauth.Pin(noCopilotHomePath)}
+		pin = append(openRouterPins(), copilotauth.Pin(noCopilotHomePath))
 	}
 	return append(env, pin...), done, true
+}
+
+// pinInlineOpenRouter makes an inline model call on a hub with single sign-on
+// spend its caller's own OpenRouter key (Task 20550): the one inlineHarnessEnv
+// leased for them into env, set as the provider's key so that neither the
+// project's configured key nor one in the hub's own environment answers for
+// them. It reports an error when the call names OpenRouter and no key of the
+// caller's is there. On a hub without single sign-on it changes nothing.
+func (s *Server) pinInlineOpenRouter(cfg *config.Config, env []string, providers ...string) error {
+	if cfg == nil || !s.oidcEnabled() {
+		return nil
+	}
+	named := false
+	for _, p := range providers {
+		if strings.EqualFold(strings.TrimSpace(p), openrouter.ProviderName) {
+			named = true
+		}
+	}
+	if !named {
+		return nil
+	}
+	key := ""
+	// CLOOP_OPENROUTER_API_KEY second, so it wins, as the provider reads them.
+	for _, name := range []string{envOpenRouterKey, envCloopOpenRouterKey} {
+		if v, ok := envValue(env, name); ok && strings.TrimSpace(v) != "" {
+			key = strings.TrimSpace(v)
+		}
+	}
+	if key == "" {
+		return errors.New("no OpenRouter key of yours is granted to this project, and an inline call on this hub " +
+			"spends only the caller's own; grant yours from the project's Overview")
+	}
+	cfg.OpenRouter.APIKey = key
+	// Sent where the hub says, not where the project's config.yaml points it.
+	cfg.OpenRouter.BaseURL = personOpenRouterBaseURL()
+	return nil
 }
 
 // inlineClaudeEnv pins an inline model call to the caller's Claude account:

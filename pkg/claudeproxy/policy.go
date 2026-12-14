@@ -31,6 +31,15 @@ const (
 	// one minted for a CI/CD pipeline whose agent runs in a cloop sandbox,
 	// which uses its session to start runs there (Task 20548).
 	DenyRunsOnly DenyReason = "runs_only"
+	// DenyCostPending refuses an OpenRouter call while MaxCostLookups of the
+	// session's earlier answers ended without their cost and it is still
+	// being asked of OpenRouter: a run that breaks off its streams cannot
+	// spend past its budget before the spend is known.
+	DenyCostPending DenyReason = "cost_pending"
+	// DenyAPIMismatch refuses a session presented where the hub serves
+	// another API than its credential is for (Task 20550): an OpenRouter
+	// run's token at the Anthropic relay, or a Claude run's at OpenRouter's.
+	DenyAPIMismatch DenyReason = "api_mismatch"
 )
 
 // There is deliberately no "session_expired" reason. An expired session is
@@ -177,15 +186,22 @@ type MessageRequest struct {
 	Stream    bool   `json:"stream,omitempty"`
 }
 
-// InspectBody decodes the policy-relevant fields of a request body.
-//
-// It decodes into a struct with three fields rather than into a map, so a body
-// carrying a 10 MB conversation is not materialised twice just to read the
-// model name.
+// InspectBody decodes the policy-relevant fields of a request body, by their
+// exact names: a body naming one twice, or under another case, is refused
+// (policyFields), since the API may read a different one than the policy did.
 func InspectBody(body []byte) (MessageRequest, error) {
 	var m MessageRequest
-	if err := json.Unmarshal(body, &m); err != nil {
+	fields, err := policyFields(body, "model", "max_tokens", "stream", "thinking")
+	if err != nil {
 		return m, err
+	}
+	for _, f := range []struct {
+		name string
+		v    any
+	}{{"model", &m.Model}, {"max_tokens", &m.MaxTokens}, {"stream", &m.Stream}} {
+		if err := fieldInto(fields, f.name, f.v); err != nil {
+			return m, err
+		}
 	}
 	return m, nil
 }
@@ -202,7 +218,7 @@ func (p Policy) DecideMessages(body []byte) ([]byte, MessageRequest, *Denial) {
 	req, err := InspectBody(body)
 	if err != nil {
 		return nil, req, &Denial{Reason: DenyBodyMalformed, Status: 400,
-			Message: "request body is not valid JSON"}
+			Message: "request body is not valid JSON: " + err.Error()}
 	}
 	if req.Model == "" {
 		return nil, req, &Denial{Reason: DenyBodyMalformed, Status: 400,

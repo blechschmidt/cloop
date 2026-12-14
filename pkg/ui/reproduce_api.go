@@ -217,6 +217,10 @@ func (s *Server) handleTaskReproduce(w http.ResponseWriter, r *http.Request) {
 					writeHarnessRefusal(w, refused)
 					return
 				}
+				if refused, ok := asOpenRouterRelayRefusal(err); ok {
+					writeOpenRouterRelayRefusal(w, refused)
+					return
+				}
 			}
 		}
 	}

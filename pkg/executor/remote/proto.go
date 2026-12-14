@@ -395,7 +395,16 @@ const (
 	// not refused — an older agent simply reports the PATH answer it always
 	// did, and the hub says the list is unprobed rather than inventing a
 	// problem. See MinContainerEngineProbeVersion.
-	ProtocolVersion = 34
+	//
+	// v35 says the agent's cloop reaches OpenRouter through the hub's model
+	// relay (Task 20550): an OpenRouter run on the device is given the relay's
+	// address and a session token in the provider's relay variables, and never
+	// the person's key. An older agent's cloop either has no openrouter
+	// provider or reads only a key, which the run is never given, so it would
+	// fail on a missing key in a transcript that blames the project. No frame
+	// changes; the hub refuses such a dispatch and names the upgrade. See
+	// MinOpenRouterRelayVersion.
+	ProtocolVersion = 35
 	// MinProtocolVersion is the oldest version this build still accepts.
 	MinProtocolVersion = 1
 	// MinRevocationVersion is the first version whose agents understand the
@@ -695,6 +704,16 @@ const MinEgressTrustVersion = 33
 // SupportsEgressTrust reports whether an agent speaking this protocol version
 // honours Spec.EgressTrust.
 func SupportsEgressTrust(version int) bool { return version >= MinEgressTrustVersion }
+
+// MinOpenRouterRelayVersion is the first protocol whose agents' cloop reaches
+// OpenRouter through the hub's model relay (Task 20550). A placement rule for
+// OpenRouter runs only: the hub refuses one for an older device, which would
+// otherwise start a run that fails for want of a key it is never given.
+const MinOpenRouterRelayVersion = 35
+
+// SupportsOpenRouterRelay reports whether an agent speaking this protocol
+// version runs an OpenRouter run through the hub's model relay.
+func SupportsOpenRouterRelay(version int) bool { return version >= MinOpenRouterRelayVersion }
 
 // MinReadOnlyProjectsVersion is the first protocol whose agents place the
 // other projects a run may read (Spec.ReadOnly, Task 20501). An older agent

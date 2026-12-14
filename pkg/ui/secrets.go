@@ -933,7 +933,7 @@ func dropUncountedHarness(ctx context.Context, broker *secretbroker.Broker, db *
 	standing := ownerStandingIn(db)
 	kept := lease.Materials[:0:0]
 	for _, m := range lease.Materials {
-		if m.Kind == secretbroker.KindEnv && envCarriesHarnessKey(m.Env) {
+		if m.Kind.DeliversEnv() && envCarriesHarnessKey(m.Env) {
 			if g, err := broker.LookupGrant(m.GrantID); err == nil && g.Personal() {
 				sec, _ := broker.DescribeSecret(g.SecretID)
 				if !who.countsGrant(g, sec, standing) {

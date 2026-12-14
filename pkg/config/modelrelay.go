@@ -73,6 +73,23 @@ type ModelRelayConfig struct {
 	// address; no path.
 	UpstreamBaseURL string `yaml:"upstream_base_url,omitempty"`
 
+	// OpenRouterModels is the allowlist for runs on the openrouter provider
+	// (Task 20550), as globs over OpenRouter's author/model slugs
+	// ("anthropic/*", "openai/gpt-5*"). Empty allows every model
+	// (DefaultModelRelayOpenRouterModels): the key is the person's own, and
+	// what the relay adds is custody, metering and their budget. Every model a
+	// request may be billed on — its model and each fallback — must match.
+	//
+	// The relay is the only way an openrouter run on an isolating executor
+	// reaches OpenRouter: such a run is refused while the relay is off,
+	// rather than handed the person's key.
+	OpenRouterModels []string `yaml:"openrouter_models,omitempty"`
+
+	// OpenRouterUpstreamBaseURL overrides https://openrouter.ai, OpenRouter's
+	// origin, for a gateway in front of it. https, or a loopback address; no
+	// path — the relay forwards /api/v1/chat/completions to it.
+	OpenRouterUpstreamBaseURL string `yaml:"openrouter_upstream_base_url,omitempty"`
+
 	// HubCredential names where the hub's own anthropic.api_key may be spent
 	// for a run that has no Claude credential granted: "project:<path>" for
 	// a project (a feature through its parent), "executor:<id>" for every
@@ -110,6 +127,11 @@ const (
 // DefaultModelRelayModels is the allowlist of a hub that names none.
 var DefaultModelRelayModels = []string{"claude-*"}
 
+// DefaultModelRelayOpenRouterModels is the OpenRouter allowlist of a hub that
+// names none: every author/model slug, "~" aliases and ":variant" suffixes
+// included — path.Match's '*' stops at the '/' and nowhere else.
+var DefaultModelRelayOpenRouterModels = []string{"*/*"}
+
 // ListenerName is the effective listener.
 func (m ModelRelayConfig) ListenerName() string {
 	if v := strings.ToLower(strings.TrimSpace(m.Listener)); v != "" {
@@ -128,6 +150,21 @@ func (m ModelRelayConfig) EffectiveModels() []string {
 	}
 	if len(out) == 0 {
 		return append([]string(nil), DefaultModelRelayModels...)
+	}
+	return out
+}
+
+// EffectiveOpenRouterModels is the hub's OpenRouter allowlist:
+// OpenRouterModels, or the default.
+func (m ModelRelayConfig) EffectiveOpenRouterModels() []string {
+	out := make([]string, 0, len(m.OpenRouterModels))
+	for _, p := range m.OpenRouterModels {
+		if s := strings.TrimSpace(p); s != "" {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return append([]string(nil), DefaultModelRelayOpenRouterModels...)
 	}
 	return out
 }
@@ -170,6 +207,12 @@ func ValidateModelRelayConfig(m ModelRelayConfig) error {
 	}
 	if err := validateRelayUpstream(m.UpstreamBaseURL); err != nil {
 		return fmt.Errorf("executors.model_relay.upstream_base_url: %w", err)
+	}
+	if err := validateModelPatterns("executors.model_relay.openrouter_models", m.OpenRouterModels); err != nil {
+		return err
+	}
+	if err := validateRelayUpstream(m.OpenRouterUpstreamBaseURL); err != nil {
+		return fmt.Errorf("executors.model_relay.openrouter_upstream_base_url: %w", err)
 	}
 	return validateHubCredentialSubjects(m.HubCredential)
 }
@@ -261,6 +304,14 @@ func clampModelRelayConfig(m *ModelRelayConfig) []string {
 	}
 	if err := validateRelayUpstream(m.UpstreamBaseURL); err != nil {
 		broken = append(broken, fmt.Sprintf("executors.model_relay.upstream_base_url: %v", err))
+	}
+	// Kept as written when it does not load, like models: a reset to the
+	// default would allow every OpenRouter model.
+	if err := validateModelPatterns("executors.model_relay.openrouter_models", m.OpenRouterModels); err != nil {
+		broken = append(broken, err.Error())
+	}
+	if err := validateRelayUpstream(m.OpenRouterUpstreamBaseURL); err != nil {
+		broken = append(broken, fmt.Sprintf("executors.model_relay.openrouter_upstream_base_url: %v", err))
 	}
 	m.Broken = strings.Join(broken, "; ")
 	changed = append(changed, broken...)

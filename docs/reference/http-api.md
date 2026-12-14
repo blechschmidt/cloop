@@ -120,11 +120,11 @@ The dashboard and everything an integrator can drive: projects, tasks, runs,
 the executor fleet, secrets and grants, audit, and the display-glasses surface.
 Generated from `routeTable()` in `pkg/ui/routes.go`.
 
-465 endpoints, by the permission each one requires:
+467 endpoints, by the permission each one requires:
 
 | Permission | Endpoints |
 |------------|-----------|
-| `public` (no permission) | 89 |
+| `public` (no permission) | 91 |
 | `audit.read` | 5 |
 | `config.write` | 19 |
 | `executor.manage` | 51 |
@@ -151,6 +151,8 @@ Generated from `routeTable()` in `pkg/ui/routes.go`.
 | GET | `/` | `public` | global |
 | GET | `/_anthropic/` *(subtree)* | `public` | global |
 | POST | `/_anthropic/` *(subtree)* | `public` | global |
+| GET | `/_openrouter/` *(subtree)* | `public` | global |
+| POST | `/_openrouter/` *(subtree)* | `public` | global |
 | GET | `/api/analytics` | `project.read` | project |
 | GET | `/api/approvals` | `public` | global |
 | GET | `/api/approvals/count` | `public` | global |

@@ -34,6 +34,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/provider/anthropic"
 	"github.com/blechschmidt/cloop/pkg/provider/claudecode"
+	"github.com/blechschmidt/cloop/pkg/provider/openrouter"
 	"github.com/blechschmidt/cloop/pkg/redact"
 	"github.com/blechschmidt/cloop/pkg/state"
 	"github.com/blechschmidt/cloop/pkg/statedb"
@@ -115,6 +116,10 @@ type relayDispatch struct {
 	// run: a project's run, whose spend the relay settles at its end
 	// (model_relay_spend.go). A helper subcommand or a reproduction is not.
 	run bool
+	// harness: the workload runs the project's provider (its clearance
+	// checks), so an OpenRouter one is given the relay; any other has its
+	// OpenRouter key withheld and nothing in its place (Task 20550).
+	harness bool
 }
 
 // modelRelayBinding is the hub's account of the run a session serves, kept in
@@ -174,7 +179,18 @@ func (e *modelRelayUnavailableError) Error() string {
 // error when it should and cannot.
 func applyModelRelay(spec executor.Spec, ex executor.Executor, workDir string, lease *secretLease,
 	d relayDispatch) (executor.Spec, string, error) {
-	if !modelRelayWanted.Load() || ex == nil || !executor.IsolatesFromHost(ex) {
+	if ex == nil || !executor.IsolatesFromHost(ex) {
+		return spec, "", nil
+	}
+	// An OpenRouter key enters no sandbox (Task 20550): an OpenRouter run's
+	// is spent by the relay, which is the only way such a run is dispatched
+	// here, and any other run's is withheld — whether or not this hub runs a
+	// relay at all.
+	if d.harness && strings.EqualFold(strings.TrimSpace(d.provider), openrouter.ProviderName) {
+		return applyOpenRouterRelay(spec, ex, workDir, lease, d)
+	}
+	spec = withholdOpenRouterKeys(spec, workDir)
+	if !modelRelayWanted.Load() {
 		return spec, "", nil
 	}
 	keys := relayKeysFor(d.provider)
@@ -207,7 +223,7 @@ func applyModelRelay(spec executor.Spec, ex executor.Executor, workDir string, l
 		return spec, "", &modelRelayUnavailableError{reason: "the run holds no secret lease for its relay session " +
 			"to stand on; grant the project its Claude credential"}
 	}
-	route, err := svc.routeFor(ex)
+	route, err := svc.routeFor(ex, modelRelayMount)
 	if err != nil {
 		return spec, "", &modelRelayUnavailableError{reason: err.Error()}
 	}
@@ -378,8 +394,9 @@ type modelRelayRoute struct {
 	ca   *executor.GitCA
 }
 
-// routeFor is the relay's URL as a sandbox on ex reaches it.
-func (svc *modelRelayService) routeFor(ex executor.Executor) (modelRelayRoute, error) {
+// routeFor is the relay's URL as a sandbox on ex reaches it, at mount: the
+// Anthropic API's (modelRelayMount) or OpenRouter's (openRouterRelayMount).
+func (svc *modelRelayService) routeFor(ex executor.Executor, mount string) (modelRelayRoute, error) {
 	switch svc.cfg.ListenerName() {
 	case config.ModelRelayListenerDashboard:
 		cfg, _ := controlPlaneConfig()
@@ -391,7 +408,7 @@ func (svc *modelRelayService) routeFor(ex executor.Executor) (modelRelayRoute, e
 			return modelRelayRoute{}, fmt.Errorf("listener dashboard serves the relay at ui.external_url, which "+
 				"is %q — it must be an https URL sandboxes can reach and verify", ext)
 		}
-		return modelRelayRoute{base: ext + modelRelayMount}, nil
+		return modelRelayRoute{base: ext + mount}, nil
 	default:
 		gp := activeGitProxy()
 		if gp == nil || gp.BaseURL() == "" {
@@ -399,7 +416,7 @@ func (svc *modelRelayService) routeFor(ex executor.Executor) (modelRelayRoute, e
 				"which is not running on this hub process — enable executors.git_proxy, or set " +
 				"executors.model_relay.listener: dashboard")
 		}
-		r := modelRelayRoute{base: strings.TrimSuffix(gp.BaseURL(), "/") + modelRelayMount}
+		r := modelRelayRoute{base: strings.TrimSuffix(gp.BaseURL(), "/") + mount}
 		// A certificate the hub issued itself (tls: auto) is verified with the
 		// hub's CA, which the harness's Node is handed for the purpose; one the
 		// operator configured is verified by the sandbox's own trust store.
@@ -494,6 +511,8 @@ func relayKindLabel(kind string) string {
 		return "Claude OAuth token"
 	case relayKindAPIKey:
 		return "Anthropic API key"
+	case relayKindOpenRouter:
+		return "OpenRouter key"
 	}
 	return kind
 }
