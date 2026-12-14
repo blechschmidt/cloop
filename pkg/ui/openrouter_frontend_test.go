@@ -112,3 +112,76 @@ func TestDashboard_OpenRouterFiguresArriveByPush(t *testing.T) {
 		t.Errorf("a pushed name ran script: %v", r.XSS)
 	}
 }
+
+// cardWords is what harness_card_scenarios.js reads off the credential card
+// and its dialog.
+type cardWords struct {
+	Card struct {
+		Label string `json:"label"`
+		Title string `json:"title"`
+	} `json:"card"`
+	Dialog struct {
+		Title       string `json:"title"`
+		Intro       string `json:"intro"`
+		Placeholder string `json:"placeholder"`
+		Hint        string `json:"hint"`
+		Relay       string `json:"relay"`
+		None        string `json:"none"`
+	} `json:"dialog"`
+	Error string `json:"error"`
+}
+
+// TestDashboard_CredentialCardIsWordedForItsProvider: an openrouter project's
+// credential card and dialog ask for the person's OpenRouter key — titled for
+// it, taking an sk-or-v1-… key, listing the hub's OpenRouter models and
+// offering no per-project narrowing, which the relay does not apply to
+// OpenRouter — where they used to ask for a Claude credential from `claude
+// setup-token`. A claudecode project's are as they were.
+func TestDashboard_CredentialCardIsWordedForItsProvider(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; cannot drive the panel")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, mustAbs(t, "testdata/harness_card_scenarios.js"),
+		mustAbs(t, "testdata/domshim.js"), mustAbs(t, "assets/js/deferred/harness.js")).Output()
+	if err != nil {
+		t.Fatalf("running the scenarios failed: %v\n%s", err, out)
+	}
+	var results map[string]cardWords
+	if err := json.Unmarshal(out, &results); err != nil {
+		t.Fatalf("scenario output is not JSON: %v\n%s", err, out)
+	}
+	or, cc := results["openrouter"], results["claudecode"]
+	for name, r := range results {
+		if r.Error != "" {
+			t.Fatalf("scenario %s threw: %s", name, r.Error)
+		}
+	}
+	if or.Card.Label != "OpenRouter key" || or.Dialog.Title != "OpenRouter key" {
+		t.Errorf("an openrouter project's card is %q and its dialog %q; want both titled OpenRouter key",
+			or.Card.Label, or.Dialog.Title)
+	}
+	if or.Dialog.Placeholder != "sk-or-v1-…" || !strings.Contains(or.Dialog.Hint, "openrouter.ai/settings/keys") {
+		t.Errorf("the dialog asks to paste %q: %q", or.Dialog.Placeholder, or.Dialog.Hint)
+	}
+	if !strings.Contains(or.Card.Title, "reaches OpenRouter with openrouter-alice") ||
+		!strings.Contains(or.Dialog.Intro, "no OpenRouter key of its own") {
+		t.Errorf("the card's title %q and the dialog's intro %q", or.Card.Title, or.Dialog.Intro)
+	}
+	if !strings.Contains(or.Dialog.Relay, "anthropic/*, openai/*") || strings.Contains(or.Dialog.Relay, "hcModels") {
+		t.Errorf("the dialog's relay box lists %q; want the hub's OpenRouter models and no narrowing field",
+			or.Dialog.Relay)
+	}
+	for _, s := range []string{or.Card.Label, or.Card.Title, or.Dialog.Title, or.Dialog.Intro, or.Dialog.Hint,
+		or.Dialog.Placeholder, or.Dialog.Relay, or.Dialog.None} {
+		if strings.Contains(s, "Claude") || strings.Contains(s, "claude") || strings.Contains(s, "sk-ant") {
+			t.Errorf("an openrouter project's card or dialog speaks of Claude: %q", s)
+		}
+	}
+	if cc.Card.Label != "Claude credential" || cc.Dialog.Placeholder != "sk-ant-oat01-… or sk-ant-api03-…" ||
+		!strings.Contains(cc.Dialog.Relay, "hcModels") {
+		t.Errorf("a claudecode project's card changed: %+v", cc)
+	}
+}

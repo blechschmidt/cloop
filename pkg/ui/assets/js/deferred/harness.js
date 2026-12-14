@@ -26,7 +26,9 @@
 //
 // When the hub runs its model relay (Task 20435) the card says whether the
 // credential goes through it — kept on the hub, spent there for each run — and
-// the dialog shows the models the project's runs may use, narrowed here.
+// the dialog shows the models the project's runs may use, narrowed here. An
+// openrouter project's card asks for the person's OpenRouter key instead (Task
+// 20552), whose models are the hub's OpenRouter list as it stands.
 (function () {
   'use strict';
 
@@ -38,18 +40,31 @@
     function el(id) { return document.getElementById(id); }
 
     // What the project's harness signs in with, by the provider the view names.
+    // uses(who, many) says what a run does with it, for the card's tooltip.
     function words(d) {
       if (d && d.provider === 'copilot') {
         return {
           noun: 'Copilot credential', login: 'Copilot sign-in', service: 'GitHub Copilot',
           paste: 'A fine-grained GitHub token (github_pat_…) whose only permission is Copilot Requests.',
           placeholder: 'github_pat_…',
+          uses: function (who, many) { return who + ' sign' + (many ? '' : 's') + ' in to GitHub Copilot with '; },
+        };
+      }
+      // An OpenRouter key (Task 20552): the person's own, which the hub's
+      // model relay spends for a run in a sandbox; it is never a sign-in.
+      if (d && d.provider === 'openrouter') {
+        return {
+          noun: 'OpenRouter key', login: 'OpenRouter key', service: 'OpenRouter',
+          paste: 'Your OpenRouter API key (sk-or-v1-…), from openrouter.ai/settings/keys.',
+          placeholder: 'sk-or-v1-…',
+          uses: function (who, many) { return who + ' reach' + (many ? '' : 'es') + ' OpenRouter with '; },
         };
       }
       return {
         noun: 'Claude credential', login: 'Claude login', service: 'Claude',
         paste: 'From `claude setup-token` (sk-ant-oat01-…), or an Anthropic API key.',
         placeholder: 'sk-ant-oat01-… or sk-ant-api03-…',
+        uses: function (who, many) { return who + ' sign' + (many ? '' : 's') + ' in to Claude with '; },
       };
     }
 
@@ -125,7 +140,7 @@
       }
       const who = d.per_person ? 'Runs you start' : 'This project’s sandbox';
       c.title = (d.state === 'ok'
-        ? who + ' sign' + (d.per_person ? '' : 's') + ' in to ' + w.service + ' with ' + grantedBy(d) + '. Click to grant another.'
+        ? w.uses(who, d.per_person) + grantedBy(d) + '. Click to grant another.'
         : (d.reason || who + ' ha' + (d.per_person ? 've' : 's') + ' no ' + w.login + '.') + ' Click to grant one.') +
         (r && r.relayed ? ' Its model calls go through the hub relay: the credential stays on the hub.' : '');
     }
@@ -255,7 +270,8 @@
               (c.granted ? ' · granted' : '') + (c.complete ? '' : ' · incomplete');
             return '<option value="' + h.esc(c.id) + '"' + (c.complete ? '' : ' disabled') + '>' + h.esc(label) + '</option>';
           }).join('')
-        : '<option value="">No env secret of yours holds ' + h.esc(neededText(d)) + '</option>';
+        : '<option value="">' + (d.provider === 'openrouter' ? 'You have no OpenRouter key stored yet'
+          : 'No env secret of yours holds ' + h.esc(neededText(d))) + '</option>';
       sel.disabled = !cands.length;
 
       el('hcPasteGroup').style.display = d.can_paste ? '' : 'none';
@@ -285,6 +301,17 @@
       if (!r) { box.style.display = 'none'; box.innerHTML = ''; return; }
       box.style.display = '';
       const own = Array.isArray(r.project_models) ? r.project_models : [];
+      if (d.provider === 'openrouter') {
+        // The hub's OpenRouter list applies as it stands: there is no
+        // per-project narrowing of it, so no field offers one.
+        box.innerHTML = '<div><strong>' + (r.relayed ? 'Through the hub relay' : 'Not relayed') + '</strong>' +
+          (r.relayed ? ' — the key stays on the hub. Each run’s sandbox gets a session in its place, and what ' +
+            'OpenRouter reports each call cost is charged to whoever starts the run.' : '') + '</div>' +
+          (r.note ? '<div style="color:var(--muted);margin-top:4px">' + h.esc(r.note) + '</div>' : '') +
+          '<div style="margin-top:6px">Models: <code>' + h.esc((r.models || []).join(', ') || 'none') + '</code>, ' +
+            'the hub’s OpenRouter list (executors.model_relay.openrouter_models)</div>';
+        return;
+      }
       box.innerHTML = '<div><strong>' + (r.relayed ? 'Through the hub relay' : 'Not relayed') + '</strong>' +
         (r.relayed ? ' — the credential stays on the hub. Each run’s sandbox gets a session in its place, and ' +
           'what the API counts is charged to whoever starts the run.' : '') + '</div>' +

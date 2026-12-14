@@ -2395,6 +2395,14 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **An OpenRouter project's credential card asks for an OpenRouter key.** The
+  Overview card and the dialog that grant a sandbox its credential said
+  *Claude credential* for an `openrouter` project, asked for a token from
+  `claude setup-token`, and offered to narrow the project's Claude models,
+  which its runs don't use. They now say *OpenRouter key*, take an
+  `sk-or-v1-…` key, and list the hub's OpenRouter models, which no project
+  narrows (Task 20552).
+
 - **A task that fails for want of OpenRouter credit says where to add it.** A
   failed task's note keeps the first 200 characters of the provider's error.
   OpenRouter's own message for a 402 runs longer than that, so the advice
