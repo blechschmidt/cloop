@@ -552,6 +552,33 @@ func TestAnErrorInAnOKBody(t *testing.T) {
 	})
 }
 
+// TestTheAdviceSurvivesAShortNote: a failed task's note keeps the first 200
+// characters of the provider's error, and OpenRouter's own message can be
+// longer than that. What to do about the error comes before it, so the note
+// still says where to add credits.
+func TestTheAdviceSurvivesAShortNote(t *testing.T) {
+	long := "This request requires more credits, or fewer max_tokens. You requested up to 64000 tokens, but can " +
+		"only afford 1812. To increase, visit https://openrouter.ai/settings/credits and upgrade to a paid account"
+	f := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		writeJSON(w, http.StatusPaymentRequired, `{"error":{"code":402,"message":"`+long+`"}}`)
+	})
+	p := newTestProvider(t, f, nil)
+	_, err := p.Complete(context.Background(), "hi", provider.Options{})
+	if !errors.Is(err, ErrOutOfCredits) {
+		t.Fatalf("error %v, want ErrOutOfCredits", err)
+	}
+	msg := err.Error()
+	note := msg[:min(len(msg), 200)]
+	for _, want := range []string{"out of credits", "HTTP 402", "add credits at https://openrouter.ai/settings/credits"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the first 200 characters of the error lack %q: %q", want, note)
+		}
+	}
+	if !strings.Contains(msg, "OpenRouter said: This request requires more credits") {
+		t.Errorf("the error lacks OpenRouter's own message: %q", msg)
+	}
+}
+
 // TestKeyNeverInAnError has the server echo the key back, in OpenRouter's
 // error object and in a page a proxy in front of it returned.
 func TestKeyNeverInAnError(t *testing.T) {

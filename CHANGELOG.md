@@ -2395,6 +2395,13 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **A task that fails for want of OpenRouter credit says where to add it.** A
+  failed task's note keeps the first 200 characters of the provider's error.
+  OpenRouter's own message for a 402 runs longer than that, so the advice
+  after it, "add credits at https://openrouter.ai/settings/credits or raise
+  the key's credit limit", was cut off. An OpenRouter error now gives the
+  advice before OpenRouter's message (Task 20552).
+
 - **A device offers only the container engines it can run.** An executor
   agent advertised every engine it found on its PATH. Under the hardened
   service unit that `cloop executor agent install` writes, which denies user

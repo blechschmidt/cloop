@@ -77,6 +77,10 @@ type APIError struct {
 	kind error
 }
 
+// Error says what failed, then what to do about it, then what OpenRouter
+// said. The advice comes before OpenRouter's message, which can run to a few
+// hundred characters: a failed task's note keeps only the first 200 of an
+// error, and "add credits at …" is the part a person needs.
 func (e *APIError) Error() string {
 	var b strings.Builder
 	b.WriteString(e.kind.Error())
@@ -88,17 +92,23 @@ func (e *APIError) Error() string {
 		b.WriteString(", " + e.Code)
 	}
 	b.WriteString(")")
-	if e.Message != "" {
-		b.WriteString(": " + e.Message)
-	}
 	if len(e.Reasons) > 0 {
 		b.WriteString("; flagged for " + strings.Join(e.Reasons, ", "))
 	}
 	if e.Provider != "" {
 		b.WriteString("; provider " + e.Provider)
 	}
-	if hint := hintFor(e.Status, len(e.Reasons) > 0); hint != "" {
+	hint := hintFor(e.Status, len(e.Reasons) > 0)
+	if hint != "" {
 		b.WriteString(" — " + hint)
+	}
+	if e.Message != "" {
+		if hint != "" {
+			b.WriteString(". OpenRouter said: ")
+		} else {
+			b.WriteString(": ")
+		}
+		b.WriteString(e.Message)
 	}
 	return b.String()
 }
