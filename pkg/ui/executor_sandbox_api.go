@@ -101,6 +101,17 @@ type executorSandboxView struct {
 	// isolation probe found under it (Task 20439), so the dialog that sets
 	// the runtime says whether the last one set was what its name says.
 	IsolationEvidence *executorIsolationView `json:"isolation_evidence,omitempty"`
+	// DeviceLimit is the limit the device's own operator put on where its
+	// payloads run (Task 20553), and DeviceLimitLabel says it in words. The
+	// dialog locks what it fixes: a save that contradicts it is refused with
+	// 409, because the device would refuse every dispatch under it anyway.
+	// Nil when the device sets none.
+	DeviceLimit      *executor.SandboxPin `json:"device_limit,omitempty"`
+	DeviceLimitLabel string               `json:"device_limit_label,omitempty"`
+	// Effective is where payloads will run: these settings held to the
+	// device's limit. Present only when the device sets one and the two
+	// agree, which is when it says more than Settings does.
+	Effective *executor.SandboxSettings `json:"effective,omitempty"`
 }
 
 // executorSandboxRequest is the PUT body. Every field is optional; an omitted
@@ -200,6 +211,12 @@ func (s *Server) renderExecutorSandbox(w http.ResponseWriter, db *statedb.DB, id
 	if !rec.SetAt.IsZero() {
 		view.SetAt = rec.SetAt.UTC().Format("2006-01-02T15:04:05Z07:00")
 	}
+	if pin := s.deviceSandboxPin(db, id); pin != nil {
+		view.DeviceLimit, view.DeviceLimitLabel = pin, pin.Describe()
+		if eff, err := pin.Apply(rec.Settings); err == nil {
+			view.Effective = &eff
+		}
+	}
 	s.describeSandboxTarget(&view, id)
 	jsonOK(w, view)
 }
@@ -256,6 +273,20 @@ func (s *Server) serveExecutorSandboxPut(w http.ResponseWriter, r *http.Request,
 	if err := want.Validate(); err != nil {
 		jsonErr(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	// The device's own limit on where its payloads run (Task 20553). Settings
+	// that contradict it would be refused by the device on every dispatch,
+	// and the panel would go on describing a containment the device will
+	// never provide; they are refused here instead, and the limit stays the
+	// device's to change.
+	if pin := s.deviceSandboxPin(db, id); pin != nil {
+		if _, err := pin.Apply(want); err != nil {
+			writeSandboxDenied(w, "sandbox_pinned", err.Error(),
+				"Choose settings within the device's limit — "+pin.Describe()+" — or leave them unset, and "+
+					"the device fills in what its limit names. Only root on the device can change the limit, "+
+					"with cloop executor agent install --upgrade --sandbox …", nil)
+			return
+		}
 	}
 	if err := db.SetExecutorSandbox(id, want, s.auditActor(r)); err != nil {
 		if errors.Is(err, statedb.ErrDBLocked) {

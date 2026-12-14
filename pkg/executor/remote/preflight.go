@@ -18,6 +18,7 @@ package remote
 // an operator reads one checklist regardless of where the work lands.
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/blechschmidt/cloop/pkg/executor"
@@ -95,7 +96,13 @@ func (e *Executor) Preflight() PreflightReport {
 	// What the admin asked for. An unreadable configuration is the same fatal
 	// condition here as it is in Start, and for the same reason: nobody can say
 	// what containment this executor is supposed to provide.
-	sandbox, err := e.opts.sandboxSettings()
+	sandbox, err := e.sandboxSettings()
+	if errors.Is(err, executor.ErrSandboxPinned) {
+		add("sandbox", LevelFail, err.Error(),
+			"set this executor's sandbox to what the device allows, or leave it unset; only root on the "+
+				"device can change its limit")
+		return report
+	}
 	if err != nil {
 		add("sandbox", LevelFail,
 			fmt.Sprintf("cannot read this executor's sandbox configuration: %v", err),

@@ -87,13 +87,26 @@ func (v *Virtual) Parent() *Executor { return v.parent }
 // ParentID is the parent executor's ID.
 func (v *Virtual) ParentID() string { return v.parent.ID() }
 
-// Spec reads and normalizes the current configuration.
+// Spec reads and normalizes the current configuration, with its sandbox held
+// to the limit the device under it reported (Task 20553): a virtual executor
+// is a sandbox on that device, and the device's own operator decides what its
+// sandboxes may be. A definition the limit refuses is an error wrapping
+// executor.ErrSandboxPinned, which every caller treats as an unreadable one.
 func (v *Virtual) Spec() (executor.VirtualSpec, error) {
 	raw, err := v.source()
 	if err != nil {
 		return executor.VirtualSpec{}, err
 	}
-	return raw.Normalize()
+	spec, err := raw.Normalize()
+	if err != nil {
+		return executor.VirtualSpec{}, err
+	}
+	pinned, err := v.parent.applyPin(spec.Sandbox)
+	if err != nil {
+		return executor.VirtualSpec{}, fmt.Errorf("virtual executor %s: %w", v.id, err)
+	}
+	spec.Sandbox = pinned
+	return spec, nil
 }
 
 // Capabilities implements executor.Executor: the parent's, as they would be
@@ -130,6 +143,9 @@ func (v *Virtual) Capabilities() executor.Capabilities {
 // Start implements executor.Executor.
 func (v *Virtual) Start(ctx context.Context, spec executor.Spec) (executor.Handle, error) {
 	vs, err := v.Spec()
+	if errors.Is(err, executor.ErrSandboxPinned) {
+		return executor.Handle{}, err
+	}
 	if err != nil {
 		// Fatal, for the reason an unreadable sandbox row is fatal on the
 		// device's own path: "the database was busy" must not decide, in the

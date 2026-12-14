@@ -57,6 +57,7 @@ func (s *Store) PutEnrollment(rec remote.EnrollmentRecord) error {
 		RedeemedAt:      rec.RedeemedAt,
 		RedeemedAgentID: rec.RedeemedAgentID,
 		RevokedAt:       rec.RevokedAt,
+		Sandbox:         rec.Sandbox,
 	})
 }
 
@@ -78,6 +79,7 @@ func (s *Store) GetEnrollment(id string) (remote.EnrollmentRecord, error) {
 		RedeemedAt:      row.RedeemedAt,
 		RedeemedAgentID: row.RedeemedAgentID,
 		RevokedAt:       row.RevokedAt,
+		Sandbox:         row.Sandbox,
 	}, nil
 }
 
@@ -111,6 +113,7 @@ func (s *Store) ListEnrollments() ([]remote.EnrollmentRecord, error) {
 			RedeemedAt:      row.RedeemedAt,
 			RedeemedAgentID: row.RedeemedAgentID,
 			RevokedAt:       row.RevokedAt,
+			Sandbox:         row.Sandbox,
 		})
 	}
 	return out, nil

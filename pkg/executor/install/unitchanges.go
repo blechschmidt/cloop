@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/provenance"
 )
 
@@ -40,6 +41,7 @@ const (
 	changePacketFilter  = "packet-filter"
 	changeHostSandbox   = "host-sandbox"
 	changeChannel       = "channel"
+	changeSandbox       = "sandbox"
 	changeHelperService = "helper-service"
 	changeHelperPath    = "helper-path"
 )
@@ -53,6 +55,9 @@ type unitChanges struct {
 
 	channelChanged              bool
 	channelBefore, channelAfter provenance.Channel
+
+	sandboxChanged              bool
+	sandboxBefore, sandboxAfter *executor.SandboxPin
 
 	helperGrant, helperWithdraw bool
 	helperBefore, helperAfter   bool
@@ -97,6 +102,18 @@ func (in *Installer) planUnitChanges(s Spec, out Output, opts UpgradeOptions) (*
 	if ch != nil {
 		u.channelChanged = true
 		u.files = append(u.files, ch)
+	}
+
+	// The device's own limit on where payloads run (Task 20553): changed
+	// only when the operator names one, like the channel.
+	sb, sbBefore, sbAfter, err := in.planSandbox(s, out, opts.Sandbox)
+	if err != nil {
+		return nil, err
+	}
+	u.sandboxBefore, u.sandboxAfter = sbBefore, sbAfter
+	if sb != nil {
+		u.sandboxChanged = true
+		u.files = append(u.files, sb)
 	}
 
 	helper, hadHelper, hasHelper, err := in.planHelper(s, out, opts.RemoteUpgrade)
@@ -300,6 +317,8 @@ func (u *unitChanges) describe(dryRun bool) []string {
 			out = append(out, c.describeHostSandbox(dryRun))
 		case changeChannel:
 			out = append(out, c.describeChannel(dryRun))
+		case changeSandbox:
+			out = append(out, c.describeSandbox(dryRun))
 		case changeHelperService, changeHelperPath:
 			if helperSaid {
 				continue

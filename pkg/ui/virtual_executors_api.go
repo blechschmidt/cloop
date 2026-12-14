@@ -73,6 +73,11 @@ type virtualParentView struct {
 	// read-only in the dialog: every virtual executor's firewall must fit
 	// inside it. Null when the device has none, which bounds nothing.
 	DeviceFirewall *executor.FirewallRules `json:"device_firewall"`
+	// DeviceLimit is the limit the device's own operator put on where its
+	// payloads run (Task 20553), which every virtual executor's sandbox must
+	// keep within; DeviceLimitLabel says it in words. Absent for none.
+	DeviceLimit      *executor.SandboxPin `json:"device_limit,omitempty"`
+	DeviceLimitLabel string               `json:"device_limit_label,omitempty"`
 }
 
 // virtualExecutorView is one virtual executor in full.
@@ -147,6 +152,25 @@ func (s *Server) handleVirtualExecutors(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// refuseOutsideDeviceLimit answers 409 for a virtual executor whose sandbox
+// its device's own limit on where payloads run does not allow (Task 20553),
+// and reports whether it did. A virtual executor is a sandbox on that device,
+// and the device refuses every dispatch to one its limit forbids.
+func (s *Server) refuseOutsideDeviceLimit(w http.ResponseWriter, db *statedb.DB, parentID string,
+	spec executor.VirtualSpec) bool {
+	pin := s.deviceSandboxPin(db, parentID)
+	if pin == nil {
+		return false
+	}
+	if _, err := pin.Apply(spec.Sandbox); err != nil {
+		writeSandboxDenied(w, "sandbox_pinned", err.Error(),
+			"Give this virtual executor a sandbox within the device's limit — "+pin.Describe()+". Only root "+
+				"on the device can change the limit.", nil)
+		return true
+	}
+	return false
+}
+
 // virtualParent assembles the GET …/virtuals view.
 func (s *Server) virtualParent(ctx context.Context, db *statedb.DB, parent *remote.Executor, refresh bool) virtualParentView {
 	view := virtualParentView{
@@ -188,6 +212,11 @@ func (s *Server) virtualParent(ctx context.Context, db *statedb.DB, parent *remo
 	}
 	view.Engines = nonNil(caps.ContainerRuntimes)
 	view.OCIRuntimes = nonNil(caps.OCIRuntimes)
+	// The device's own limit, which every virtual executor on it is held to
+	// (Task 20553).
+	if pin := caps.SandboxPin.Normalized(); pin != nil {
+		view.DeviceLimit, view.DeviceLimitLabel = pin, pin.Describe()
+	}
 	view.PacketFilter = caps.PacketFilter
 	view.PacketFilterIssue = caps.PacketFilterIssue
 	view.USBDevices = caps.USBDevices
@@ -254,6 +283,9 @@ func (s *Server) createVirtualExecutor(w http.ResponseWriter, r *http.Request, d
 	}
 	if err != nil {
 		jsonErr(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if s.refuseOutsideDeviceLimit(w, db, parent.ID(), spec) {
 		return
 	}
 	id, err := newVirtualExecutorID()
@@ -347,6 +379,9 @@ func (s *Server) handleVirtualExecutor(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			jsonErr(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if s.refuseOutsideDeviceLimit(w, db, cur.ParentID, spec) {
 			return
 		}
 		// Saved only if it fits inside the device's firewall; and the projects

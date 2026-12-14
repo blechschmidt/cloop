@@ -305,12 +305,25 @@ var pinWarnOnce sync.Once
 // build, and says so in the command itself: `install.sh --channel edge` is the
 // device operator's choice of channel, made where they can read it, and never
 // implied by the script (Task 20421).
-func (s *Server) installCommandFor(r *http.Request, bundle, enrollmentID string, src executor.BootstrapSource) string {
+//
+// A sandbox limit the enrollment asks for is in the command the same way, as
+// the installer's own --sandbox flags (Task 20553): whoever runs it decides
+// where payloads run on their device, and reads that decision here, not
+// inside the bundle. The values are ParseSandboxPin's — a mode, an
+// allowlisted engine and a runtime name of [A-Za-z0-9._-] — so they need no
+// quoting.
+func (s *Server) installCommandFor(r *http.Request, bundle, enrollmentID string, src executor.BootstrapSource,
+	sandbox *executor.SandboxPin) string {
 	url := s.externalBaseURL(r) + deviceInstallScriptPrefix + enrollmentID
 	cmd := fmt.Sprintf("CLOOP_ENROLL_BUNDLE=%s \\\n  sh -c \"$(curl -fsSL %s)\"",
 		shellSingleQuote(bundle), shellSingleQuote(url))
+	var args []string
 	if src.Edge {
-		cmd += " install.sh --channel edge"
+		args = append(args, "--channel", "edge")
+	}
+	args = append(args, sandbox.Args()...)
+	if len(args) > 0 {
+		cmd += " install.sh " + strings.Join(args, " ")
 	}
 	return cmd
 }

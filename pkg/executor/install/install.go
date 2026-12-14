@@ -41,6 +41,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/provenance"
 )
@@ -240,6 +241,16 @@ type Spec struct {
 	// output only, and decided here, on the device: the hub has no way to
 	// set it.
 	Channel provenance.Channel
+
+	// Sandbox is the device's own limit on where its payloads run (Task
+	// 20553): only on its host, or only in a container, optionally under
+	// one engine and runtime. systemd output writes it as a drop-in beside
+	// the unit (SandboxDropIn), which an upgrade keeps; the shell and docker
+	// outputs put it in the agent's command line. Nil sets no limit, and a
+	// systemd plan without one removes a drop-in an earlier install left.
+	// When the bundle asks for a limit, an install whose own does not
+	// satisfy it is refused before anything is written.
+	Sandbox *executor.SandboxPin
 }
 
 // hasCredentialMaterial reports whether this install carries something to
@@ -377,6 +388,21 @@ func (s Spec) normalize(requireServer bool) (Spec, error) {
 		return Spec{}, fmt.Errorf(
 			"install: no control-plane URL — pass --bundle from `cloop executor enroll`, or --server explicitly")
 	}
+	if err := out.Sandbox.Validate(); err != nil {
+		return Spec{}, fmt.Errorf("install: --sandbox: %w", err)
+	}
+	out.Sandbox = out.Sandbox.Normalized()
+	// An enrollment that asks for a limit is installed only with it, so a
+	// command copied without its --sandbox flags, or provisioning written
+	// before limits existed, stops here rather than enrolling the device
+	// unlimited (Task 20553). Nothing has been written yet.
+	if requireServer && out.Bundle != "" {
+		if decoded, err := remote.DecodeBundle(out.Bundle); err == nil {
+			if err := decoded.CheckSandbox(out.Sandbox); err != nil {
+				return Spec{}, fmt.Errorf("install: %w", err)
+			}
+		}
+	}
 	channel, err := provenance.ParseChannel(string(out.Channel))
 	if err != nil {
 		return Spec{}, fmt.Errorf("install: --channel: %w", err)
@@ -430,6 +456,13 @@ func (s Spec) agentArgs() []string {
 		args = append(args, "--label", k+"="+s.Labels[k])
 	}
 	return args
+}
+
+// limitedAgentArgs is agentArgs with the device's sandbox limit as flags, for
+// the outputs that keep it in the command line: an init script and a
+// container have no drop-in to keep it in.
+func (s Spec) limitedAgentArgs() []string {
+	return append(s.agentArgs(), s.Sandbox.Args()...)
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -544,6 +577,14 @@ func BuildPlan(spec Spec, out Output) (Plan, error) {
 			})
 		} else {
 			p.Remove = append(p.Remove, s.ChannelDropInPath())
+		}
+		// And the device's limit on where payloads run (Task 20553).
+		if s.Sandbox.Pinned() {
+			p.Artifacts = append(p.Artifacts, Artifact{
+				Path: s.SandboxDropInPath(), Mode: UnitFileMode, Content: SandboxDropIn(s, s.Sandbox),
+			})
+		} else {
+			p.Remove = append(p.Remove, s.SandboxDropInPath())
 		}
 		if s.RemoteUpgrade {
 			p.Artifacts = append(p.Artifacts,

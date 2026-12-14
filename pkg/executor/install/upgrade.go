@@ -62,6 +62,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/provenance"
 	"github.com/blechschmidt/cloop/pkg/version"
@@ -69,6 +70,11 @@ import (
 
 // UpgradeOptions parameterises an in-place upgrade.
 type UpgradeOptions struct {
+	// Sandbox changes the device's own limit on where payloads run (Task
+	// 20553), when the operator on the device names one with --sandbox. The
+	// zero value keeps it: an upgrade the hub asked for never carries one.
+	Sandbox SandboxChange
+
 	// Source is the new cloop binary to install. Empty means the running
 	// executable, which is the common case: an operator copies a new cloop to
 	// the device and runs it with --upgrade.
@@ -331,6 +337,11 @@ type UpgradeResult struct {
 	// update channel, and Channel is the channel it follows afterwards.
 	ChannelChanged bool
 	Channel        provenance.Channel
+	// SandboxChanged reports that the upgrade changed the device's own limit
+	// on where payloads run (Task 20553), and Sandbox is the limit it has
+	// afterwards: nil for none.
+	SandboxChanged bool
+	Sandbox        *executor.SandboxPin
 	// RemoteUpgradeChanged reports that the upgrade installed or removed the
 	// remote-upgrade helper, and RemoteUpgradeInstalled whether the device has
 	// it afterwards.
@@ -446,6 +457,7 @@ func (in *Installer) Upgrade(spec Spec, out Output, opts UpgradeOptions) (Upgrad
 	}
 	res.PacketFilterGranted = units.packetFilterGranted
 	res.Channel = units.channelAfter
+	res.Sandbox = units.sandboxAfter
 	res.RemoteUpgradeInstalled = units.helperAfter
 
 	// Same file on disk: replacing it with itself is a no-op that a rename
@@ -646,6 +658,7 @@ func (in *Installer) noteUnitChanges(res *UpgradeResult, units *unitChanges, dry
 		return
 	}
 	res.ChannelChanged = units.channelChanged
+	res.SandboxChanged = units.sandboxChanged
 	res.RemoteUpgradeChanged = units.helperGrant || units.helperWithdraw
 }
 
@@ -662,6 +675,10 @@ func (in *Installer) forgetUnitChanges(res *UpgradeResult, units *unitChanges) {
 	if units.channelChanged {
 		res.ChannelChanged = false
 		res.Channel = units.channelBefore
+	}
+	if units.sandboxChanged {
+		res.SandboxChanged = false
+		res.Sandbox = units.sandboxBefore
 	}
 	if units.helperGrant || units.helperWithdraw {
 		res.RemoteUpgradeChanged = false

@@ -37,6 +37,9 @@ const path = require('path');
 const CHROME = process.argv[2];
 const BASE = process.argv[3];
 const EXEC_ID = process.argv[4];
+// A device whose own operator limited it to gVisor containers (Task 20553),
+// when the Go side seeded one.
+const LIMITED_ID = process.argv[5] || '';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -224,14 +227,15 @@ async function boot(cdp) {
   }
 }
 
-// openPanel opens the dialog for our executor.
+// openPanel opens the dialog for our executor, or for id when given.
 //
 // It makes the card button's call — panelAct, which fetches the deferred
 // dialog first (Task 20386) — with an index rather than clicking the button,
 // because the Executors tab renders from a fetch this driver would have to
 // race. The dialog's own controls are pressed as a user would, so their
 // data-act wiring is what the scenarios exercise.
-async function openPanel(cdp) {
+async function openPanel(cdp, id) {
+  const target = id || EXEC_ID;
   // Seed the module-level cache the card indices resolve against, then open
   // index 0. Assigning through a setter the bundle exposes is not possible —
   // execData is IIFE-local — so the panel is opened by the same call the button
@@ -244,11 +248,11 @@ async function openPanel(cdp) {
   const idx = await cdp.eval(`(() => {
     const list = window.__execs || [];
     for (let i = 0; i < list.length; i++) {
-      if (list[i].id === ${JSON.stringify(EXEC_ID)}) return i;
+      if (list[i].id === ${JSON.stringify(target)}) return i;
     }
     return -1;
   })()`);
-  if (idx < 0) throw new Error('executor ' + EXEC_ID + ' is not in /api/executors');
+  if (idx < 0) throw new Error('executor ' + target + ' is not in /api/executors');
 
   await cdp.eval(`window.loadExecutors && window.loadExecutors()`);
   // Retried until the panel's own fetch of /api/executors has populated
@@ -295,10 +299,18 @@ async function pressSave(cdp) {
   if (!r) throw new Error('the sandbox dialog has no Save button');
 }
 
+// fetchJSON reads a JSON answer from the hub. A 429 is waited out and asked
+// again: five scenarios' worth of dashboard traffic from one address reaches
+// the hub's per-IP rate limit, and a limiter's refusal is not the answer the
+// scenario asked for.
 async function fetchJSON(cdp, url) {
   return cdp.eval(`(async () => {
-    const r = await fetch(${JSON.stringify(url)});
-    return await r.json();
+    for (let i = 0; i < 50; i++) {
+      const r = await fetch(${JSON.stringify(url)});
+      if (r.status !== 429) return await r.json();
+      await new Promise(res => setTimeout(res, 200));
+    }
+    return {error: 'rate limited throughout'};
   })()`);
 }
 
@@ -408,6 +420,45 @@ async function scenarioRejectedRuntimeKeepsTheStoredValue(cdp) {
   await closePanel(cdp);
 }
 
+// scenarioDeviceLimitLocksWhatItFixes opens the dialog for a device whose own
+// operator limited it to containers under runsc (Task 20553): the dialog says
+// so, locks the mode and the runtime to the limit, leaves the rest editable,
+// and a save within the limit is stored.
+async function scenarioDeviceLimitLocksWhatItFixes(cdp) {
+  if (!LIMITED_ID) return;
+  await openPanel(cdp, LIMITED_ID);
+  // The limit note is drawn by the same fill the engine list waits on.
+  await waitFor(cdp, visibleExpr('execSandboxLimit'));
+  const field = id => cdp.eval(`(() => { const e = document.getElementById(${JSON.stringify(id)});
+    return e ? {value: e.value, disabled: !!e.disabled} : null; })()`);
+  const mode = await field('execSandboxMode');
+  const runtime = await field('execSandboxRuntime');
+  const engine = await field('execSandboxEngine');
+  const network = await field('execSandboxNetwork');
+  const note = await cdp.eval(`(document.getElementById('execSandboxLimit')||{}).textContent || ''`);
+  const fieldsVisible = await cdp.eval(visibleExpr('execSandboxContainerFields'));
+
+  await cdp.eval(setInputExpr('execSandboxNetwork', 'bridge'));
+  await pressSave(cdp);
+  const closed = await waitFor(cdp,
+    `(() => { const o = document.getElementById('executor-sandbox-overlay');
+       return !o || o.style.display === 'none'; })()`);
+  const after = await fetchJSON(cdp, '/api/executors/' + encodeURIComponent(LIMITED_ID) + '/sandbox');
+
+  results.device_limit_locks_what_it_fixes = {
+    limit_note: note,
+    mode: mode && mode.value, mode_locked: !!(mode && mode.disabled),
+    runtime: runtime && runtime.value, runtime_locked: !!(runtime && runtime.disabled),
+    engine_locked: !!(engine && engine.disabled),
+    network_locked: !!(network && network.disabled),
+    fields_visible: fieldsVisible,
+    dialog_closed: closed,
+    stored_mode: (after && after.settings && after.settings.mode) || '',
+    stored_runtime: (after && after.settings && after.settings.runtime) || '',
+    stored_network: (after && after.settings && after.settings.network) || '',
+  };
+}
+
 async function main() {
   const {cdp, proc, dir} = await launchChrome();
   try {
@@ -416,6 +467,7 @@ async function main() {
     await scenarioSaveContainerMode(cdp);
     await scenarioReopenShowsWhatWasSaved(cdp);
     await scenarioRejectedRuntimeKeepsTheStoredValue(cdp);
+    await scenarioDeviceLimitLocksWhatItFixes(cdp);
     process.stdout.write(JSON.stringify(results, null, 2));
   } finally {
     await closeChrome(proc, dir);

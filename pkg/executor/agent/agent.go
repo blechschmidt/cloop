@@ -184,6 +184,19 @@ type Config struct {
 	// and an edge target is refused without it. Nothing the hub sends sets
 	// it.
 	Channel provenance.Channel
+	// SandboxPin is the limit this device's operator put on where its
+	// payloads run (Task 20553): only on its host, or only in a container,
+	// optionally under one engine and runtime. From --sandbox flags, or the
+	// installer's drop-in by way of CLOOP_AGENT_SANDBOX*. Every start, virtual
+	// executor dispatch and isolation probe is held to it — unset settings
+	// filled in, contradicting ones refused — and it is reported in the
+	// hello. Nothing the hub sends sets or widens it. Nil is no limit.
+	SandboxPin *executor.SandboxPin
+	// EnrollmentSandbox is the limit the enrollment bundle asks this device
+	// for, which SandboxPin must satisfy before the enrollment token is
+	// redeemed. Checked only while redeeming: once enrolled, the limit is the
+	// operator's alone to change.
+	EnrollmentSandbox *executor.SandboxPin
 }
 
 func (c Config) now() time.Time {
@@ -550,6 +563,21 @@ func New(cfg Config) (*Agent, error) {
 		return nil, fmt.Errorf("agent: --server is required (no credential at %s to take it from)",
 			cfg.CredentialPath)
 	}
+	// The device's own limit, settled before anything is dialled: a limit
+	// this build cannot enforce must stop the agent rather than leave it
+	// running without one (Task 20553).
+	if err := a.cfg.SandboxPin.Validate(); err != nil {
+		return nil, fmt.Errorf("agent: sandbox limit: %w", err)
+	}
+	a.cfg.SandboxPin = a.cfg.SandboxPin.Normalized()
+	// An enrollment that asks for a limit is redeemed only by a device that
+	// has it, checked here so a refusal costs nothing: the token never left
+	// the device and stays redeemable until it expires.
+	if !a.cred.Valid() && strings.TrimSpace(token) != "" {
+		if err := (remote.Bundle{Sandbox: cfg.EnrollmentSandbox}).CheckSandbox(a.cfg.SandboxPin); err != nil {
+			return nil, fmt.Errorf("agent: %w", err)
+		}
+	}
 	if !a.cred.Valid() && strings.TrimSpace(token) == "" {
 		// Name the enrollment file when one was configured. Otherwise this
 		// reads as "no --token was given" to an operator who did supply one,
@@ -699,6 +727,10 @@ func (a *Agent) Capabilities() remote.AgentCapabilities {
 	// always; whether the device can carry out an upgrade is a probe of the
 	// install around it, and only an agent with host probes asks (Task 20376).
 	caps.UpdateChannel = string(a.channel())
+	// And the limit on where payloads run, configuration of the same kind:
+	// the device's operator's, reported so the hub applies it too (Task
+	// 20553).
+	caps.SandboxPin = a.cfg.SandboxPin.Normalized()
 	// The build's place on main, which the device's installer orders upgrades
 	// by (Task 20380); reported so the hub never offers a build it would refuse.
 	caps.BuildSequence, _ = version.BuildSequence()

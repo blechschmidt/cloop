@@ -560,3 +560,53 @@ func TestBootstrapScriptCarriesTheHubsBuild(t *testing.T) {
 		t.Error("a value that is not a full commit was rendered as the edge commit")
 	}
 }
+
+// TestBootstrapPassesTheSandboxLimitThrough (Task 20553): main hands the
+// --sandbox flags to the agent installer exactly as the operator wrote them,
+// in either form, says what they mean, and passes none without them.
+func TestBootstrapPassesTheSandboxLimitThrough(t *testing.T) {
+	for _, tc := range []struct {
+		name, args string
+		want       []string
+		absent     bool
+		says       string
+	}{
+		{"no limit", "", nil, true, "done."},
+		{"a gVisor limit", "--sandbox container --sandbox-runtime runsc",
+			[]string{"--sandbox container", "--sandbox-runtime runsc"}, false, "payloads run only in containers under runsc"},
+		{"the = forms", "--sandbox=container --sandbox-engine=podman --sandbox-runtime=kata",
+			[]string{"--sandbox container", "--sandbox-engine podman", "--sandbox-runtime kata"}, false,
+			"payloads run only in containers under kata"},
+		{"a host limit", "--sandbox host", []string{"--sandbox host"}, false,
+			"payloads run only on this device's host"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := t.TempDir()
+			stub := filepath.Join(work, "stub", "cloop")
+			writeFile(t, stub, []byte(stubCloop(t, edgeBuildReport(21, channelHubCommit))), 0o755)
+			harness := `set -eu
+. "$1"
+id() { echo 0; }
+find_or_fetch_cloop() { echo "$STUB"; }
+if (main $TEST_ARGS); then echo MAIN-OK; else echo MAIN-REFUSED; fi
+`
+			out, err := runHarness(t, work, channelScript(true), harness, []string{
+				"STUB=" + stub, "TEST_ARGS=" + tc.args, "CLOOP_ENROLL_BUNDLE=cloopenroll1.test"})
+			if err != nil {
+				t.Fatalf("harness: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, "MAIN-OK") || !strings.Contains(out, tc.says) {
+				t.Fatalf("main did not succeed saying %q:\n%s", tc.says, out)
+			}
+			args, _ := os.ReadFile(filepath.Join(work, "args.log"))
+			for _, w := range tc.want {
+				if !strings.Contains(string(args), w) {
+					t.Errorf("the agent installer was not passed %q: %s", w, args)
+				}
+			}
+			if tc.absent && strings.Contains(string(args), "--sandbox") {
+				t.Errorf("a limit nobody asked for was passed: %s", args)
+			}
+		})
+	}
+}

@@ -31,7 +31,7 @@ func (e *Executor) CanTakeForwardedDevices(kinds []string) error {
 	if sess == nil {
 		return fmt.Errorf("%w: agent %s (%s) is not connected", ErrAgentUnreachable, e.id, e.name)
 	}
-	sandbox, err := e.opts.sandboxSettings()
+	sandbox, err := e.sandboxSettings()
 	if err != nil {
 		return fmt.Errorf("%w: agent %s (%s): %w", ErrSandboxModeUnavailable, e.id, e.name, err)
 	}

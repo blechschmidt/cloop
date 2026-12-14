@@ -611,11 +611,12 @@ var specs = []spec{
 		keywords: []string{"cloop_pool1_"},
 	},
 	{
-		name:       "cloop-enrollment-bundle",
-		label:      "cloop executor enrollment bundle",
-		recognises: "`cloopenroll1.<base64url>`, the copy-paste bundle that carries an enrollment token.",
-		pattern:    `(?P<kind>cloopenroll1\.)[0-9A-Za-z_\-]{16,}`,
-		keywords:   []string{"cloopenroll1."},
+		name:  "cloop-enrollment-bundle",
+		label: "cloop executor enrollment bundle",
+		recognises: "`cloopenroll1.<base64url>`, the copy-paste bundle that carries an enrollment token, " +
+			"or `cloopenroll2.<base64url>`, the same bundle when it also asks the device for a sandbox limit.",
+		pattern:  `(?P<kind>cloopenroll[12]\.)[0-9A-Za-z_\-]{16,}`,
+		keywords: []string{"cloopenroll1.", "cloopenroll2."},
 	},
 	{
 		name:       "cloop-agent-credential",

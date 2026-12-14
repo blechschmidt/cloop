@@ -1360,3 +1360,39 @@ requirements:
         command: go test ./pkg/provider/openrouter -run '^(TestRelayEnvWinsOverEveryKeyAndBaseURL|TestRelayNamedInPartIsRefused|TestRelayCAIsTrustedForTheRelay|TestPinnedBaseURLWinsOverTheSettings|TestTheAdviceSurvivesAShortNote)$'
       - name: an OpenRouter key is delivered as its one variable and opens for its owner alone
         command: go test ./pkg/secretbroker -run '^(TestOpenRouterKeyIsDeliveredAsItsOneVariable|TestOpenRouterKeyOpensOnlyForItsOwner)$'
+  - id: R-55
+    title: A limit a device's operator sets on where its payloads run shall hold whatever the hub sends.
+    status: approved
+    priority: must
+    tags: [security, executors, enrollment]
+    details: |-
+      When an administrator enrolls a device, they can ask for a limit on
+      where the hub's payloads run on it: only in a container, optionally
+      under one engine and one runtime, or only on the device's own host. The
+      install command and the foreground command carry the limit as --sandbox
+      flags, the installer writes it to a root-owned drop-in beside the
+      agent's unit, and the installer and the agent refuse to enroll a device
+      whose own limit does not satisfy the one asked for, before the token is
+      spent. The agent holds every start, virtual executor dispatch and
+      isolation probe to its limit: it fills in what the hub left unset and
+      refuses what contradicts the limit, and never runs the payload some
+      other way. A device limited to containers also refuses to install a
+      harness or open a terminal on its host. A plain upgrade, and every
+      upgrade the hub asks for, keeps the limit; only root on the device
+      changes it. The hub applies the limit the device reports before it
+      dispatches, and refuses sandbox and virtual executor settings that
+      contradict it with 409 sandbox_pinned. Promised in
+      docs/architecture/executors.md, "A limit set on the device itself", and
+      docs/security/model.md.
+    tests:
+      - name: the device enforces its own limit, whatever the hub sends
+        command: go test ./pkg/executor/agent -run '^(TestHelloReportsTheDevicesLimit|TestDeviceFillsInWhatTheHubLeftUnset|TestDeviceRefusesWhatItsLimitForbids|TestIsolationProbeIsHeldToTheLimit|TestContainerLimitedDeviceInstallsNoHarness|TestEnrollmentAsksForTheLimitBeforeRedeeming)$'
+      - name: the hub applies the device's limit, end to end over a real link
+        command: go test ./pkg/executor/remote -run '^(TestBundleAsksForAndChecksASandboxLimit|TestVersionOneBundleCannotCarryALimit|TestHubAppliesTheDevicesReportedLimit|TestStartCarriesSettingsHeldToTheLimit|TestHubRefusesSettingsTheDevicesLimitForbids|TestVirtualExecutorIsHeldToItsDevicesLimit|TestLoopbackDeviceLimitShapesWhatRuns|TestLoopbackHubSettingsCannotOverrideTheDevice|TestLoopbackContainerLimitedDeviceRefusesHostTerminals)$'
+      - name: the installer writes the limit, keeps it across upgrades and refuses an enrollment without it
+        command: go test ./pkg/executor/install -run '^(TestInstallPlanWritesOrRemovesTheLimit|TestInstallRefusesAnEnrollmentWhoseLimitItLacks|TestUpgradeChangesTheLimitOnlyWhenAsked|TestBootstrapPassesTheSandboxLimitThrough)$'
+      - name: the dashboard asks for the limit, prints it, and saves settings only within it
+        command: go test ./pkg/ui -run '^(TestExecutorEnroll_AsksTheDeviceForASandboxLimit|TestExecutorSandbox_DeviceLimitBoundsWhatTheHubSaves|TestVirtualExecutors_KeepWithinTheDevicesLimit|TestExecutorsList_ShowsTheDeviceLimitAndDisagreements)$'
+        timeout: 20m
+      - name: a limit never weakens a request, and one this build cannot read refuses instead of reading as none
+        command: go test ./pkg/executor -run '^(TestSandboxPinApply|TestSandboxPinUnknownModeRefuses|TestSandboxPinSatisfies)$'

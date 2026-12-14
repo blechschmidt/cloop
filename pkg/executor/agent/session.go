@@ -649,6 +649,19 @@ func (a *Agent) handleStart(ctx context.Context, sess *deviceSession, frame remo
 		a.replyError(ctx, sess, frame.ID, remote.CodeStartFailed, refusal)
 		return
 	}
+	// Where this device lets payloads run, as its own operator limited it
+	// (Task 20553), before anything is reserved or written: what the hub
+	// left unset is filled in from the limit, and what contradicts it is
+	// refused — never run some other way. Everything below reads
+	// payload.Sandbox, a virtual executor's dispatch included, so from here on
+	// it is the limited settings.
+	limited, err := a.cfg.SandboxPin.Apply(payload.Sandbox)
+	if err != nil {
+		a.cfg.logf("start %s refused: %v", handleID, err)
+		a.replyError(ctx, sess, frame.ID, remote.CodeStartFailed, err.Error())
+		return
+	}
+	payload.Sandbox = limited
 
 	// A repeated start for a handle we already run is a duplicate caused by a
 	// lost response, not a request for a second copy. Re-answering with the

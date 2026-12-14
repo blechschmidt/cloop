@@ -1282,6 +1282,17 @@ type AgentCapabilities struct {
 	// edge-capable agent older than it, so no protocol bump is needed: the
 	// field is its own capability flag.
 	UpdateChannel string `json:"update_channel,omitempty"`
+	// SandboxPin is the limit the device's own operator put on where its
+	// payloads run (Task 20553): only on its host, or only in a container,
+	// optionally under one engine and runtime. Set with the installer's
+	// --sandbox flags into a drop-in the hub cannot change, and enforced by
+	// the agent on every start, virtual executor dispatch and isolation probe.
+	// The hub reads it to apply the same limit before it dispatches, to show
+	// it, and to refuse sandbox settings that contradict it. Absent means no
+	// limit — including from an agent older than the field, which enforces
+	// none — so, like UpdateChannel, the field is its own capability flag and
+	// needs no protocol bump.
+	SandboxPin *executor.SandboxPin `json:"sandbox_pin,omitempty"`
 	// RemoteUpgrade reports that the device can carry out an upgrade the hub
 	// asks for: it has the root helper (install --remote-upgrade), or the
 	// agent runs as root, and cosign is installed to verify what it fetches.

@@ -130,6 +130,34 @@ script, and the hub's build that it names, away from anonymous callers only
 `TestDeviceInstallScript_RefusesWhatCannotEnrollADevice`,
 `TestRedeemableEnrollmentAgreesWithRedeem`).
 
+**The device's own limit on where payloads run.** The hub chooses, per device,
+whether payloads run on its host or in a container and under which runtime. A
+device's operator can also limit that choice on the device, with
+`cloop executor agent install --sandbox host` or
+`--sandbox container [--sandbox-engine …] [--sandbox-runtime …]`. The limit lives
+in a root-owned drop-in beside the agent's unit, which the agent reads at start
+and reports in its hello. Nothing the hub sends can change it: the root upgrade
+helper's request names a version only, and the agent refuses every start,
+virtual executor dispatch and isolation probe that contradicts the limit, filling
+in only what the hub left unset (`pkg/executor/sandboxpin.go`,
+`TestDeviceRefusesWhatItsLimitForbids`, `TestDeviceFillsInWhatTheHubLeftUnset`,
+`TestIsolationProbeIsHeldToTheLimit`). A device limited to containers also
+refuses to install a harness on its host and to open a terminal there
+(`TestContainerLimitedDeviceInstallsNoHarness`,
+`TestLoopbackContainerLimitedDeviceRefusesHostTerminals`). The hub applies the
+reported limit before it dispatches and refuses settings that contradict it
+(`TestLoopbackHubSettingsCannotOverrideTheDevice`,
+`TestExecutorSandbox_DeviceLimitBoundsWhatTheHubSaves`). An enrollment can ask
+for a limit: the installer and the agent refuse to enroll a device that does not
+have it, before the token leaves the device
+(`TestInstallRefusesAnEnrollmentWhoseLimitItLacks`,
+`TestEnrollmentAsksForTheLimitBeforeRedeeming`). After that the limit is the
+device operator's, and a change is recorded as
+[`executor.sandbox_pin`](../reference/audit-events.md#executor). The limit is the
+device's own claim, so it protects the device from the hub and not the hub from
+the device: a device whose operator is hostile can report a limit it does not
+enforce.
+
 **Protocol versioning.** Every frame carries a protocol version. The hub
 accepts `[MinProtocolVersion, ProtocolVersion]` = `[1, 26]` and stamps each
 outbound frame with the version the session negotiated, not with its own

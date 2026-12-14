@@ -638,6 +638,32 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **An enrolled device can limit where the hub's payloads run on it, and the
+  hub cannot change the limit.** The Executors panel's enrollment dialog, and
+  `cloop executor enroll`, now ask where payloads may run on the device:
+  decided by the hub (the default, as before), only in a container
+  (optionally under one engine and one runtime, such as `runsc` for gVisor),
+  or only on the device's own host. The install command and the foreground
+  command carry the choice as `--sandbox`, `--sandbox-engine` and
+  `--sandbox-runtime` flags, so whoever runs them can read it. The installer
+  writes it to a root-owned drop-in beside the agent's unit
+  (`30-sandbox.conf`), which a plain upgrade and every upgrade the hub asks for
+  keep; root on the device changes it with `install --upgrade --sandbox …` and
+  removes it with `--sandbox hub`. The agent holds every start, virtual
+  executor dispatch and isolation probe to the limit: it fills in what the
+  hub's settings leave unset and refuses what contradicts them, and a device
+  limited to containers also refuses to install a harness or open a terminal
+  on its host. The agent reports the limit in its hello; the hub applies it
+  before it dispatches, refuses Sandbox and virtual executor settings that
+  contradict it with `409 sandbox_pinned`, locks those fields in the Sandbox
+  dialog, shows the limit on the device's card, and records a device reporting
+  a different limit as `executor.sandbox_pin`. An enrollment that asks for a
+  limit encodes its bundle as `cloopenroll2.…`; the installer and the agent
+  refuse to enroll a device without the limit, before the token is spent, and
+  an older cloop refuses such a bundle outright. Requirement R-55 in
+  `.cloop/requirements.yaml` holds the device, the installer, the hub and the
+  dashboard to this (Task 20553).
+
 - **A guide to OpenRouter, and an end-to-end proof that a run reaches it only
   with its starter's key.** `docs/guides/openrouter.md` covers using the
   `openrouter` provider on your own machine and on a hub (the dashboard's

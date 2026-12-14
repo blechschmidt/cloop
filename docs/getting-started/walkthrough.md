@@ -98,7 +98,8 @@ You manage an executor with the buttons on its card:
 - **Sandbox** (enrolled devices only) sets whether work runs on the device's
   host or in a container on it, and under which runtime. For a driver the hub
   builds itself, this is already set in `config.yaml`, so its card has no
-  Sandbox button.
+  Sandbox button. If the device's operator limited this on the device, the card
+  says "set on the device" and the dialog only lets you choose within the limit.
 - **Limits** sets the most CPU, memory, disk and processes that any one workload
   on this executor may get.
 - **Access** sets which users and groups may place work on this executor.
@@ -129,6 +130,14 @@ cloop executor agent --server wss://hub.example.com/api/executors/connect \
 The device connects out to the hub, so a laptop, a build box or a machine on a
 factory network behind NAT can join without an inbound firewall rule or a
 forwarded port. The hub never connects to the device.
+
+The dialog also asks where payloads may run on the device. Leave it on "Decided
+by this hub" to choose later from the device's Sandbox button. Choose "Only in a
+container" (optionally with one engine and one runtime, such as `runsc` for
+gVisor) or "Only on the device's own host" to make it a limit the device
+enforces itself: the command then carries `--sandbox` flags, and once the device
+is installed only root on the device can change the limit. See
+[A limit set on the device itself](../architecture/executors.md#a-limit-set-on-the-device-itself).
 
 The token works once and expires after 15 minutes by default, and the dialog
 shows it only once. A lost token can't be recovered, but creating another takes

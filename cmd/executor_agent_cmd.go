@@ -92,6 +92,13 @@ Once redeemed the device receives a long-lived credential, persists it 0600 at
 		if err != nil {
 			return err
 		}
+		// The limit to ask the device for (Task 20553). It goes into the
+		// printed command as flags, and into the bundle for the device to
+		// check before it enrolls.
+		sandboxPin, err := sandboxPinFromFlags(cmd, false)
+		if err != nil {
+			return err
+		}
 
 		// Fill the server URL and the pin from this hub's own configuration
 		// when the operator did not override them. Deriving the pin here is
@@ -121,6 +128,7 @@ Once redeemed the device receives a long-lived credential, persists it 0600 at
 			Labels:      labels,
 			Server:      server,
 			Pin:         pin,
+			Sandbox:     sandboxPin,
 		})
 		if err != nil {
 			return err
@@ -160,6 +168,10 @@ Once redeemed the device receives a long-lived credential, persists it 0600 at
 		}
 		if bundle.Pin != "" {
 			fmt.Printf("  pin:     %s\n", bundle.Pin)
+		}
+		if bundle.Sandbox != nil {
+			fmt.Printf("  payloads: only %s, a limit the device enforces itself; the command below sets it "+
+				"and the device refuses to enroll without it\n", bundle.Sandbox.Where())
 		}
 		fmt.Println()
 
@@ -316,6 +328,17 @@ or when the control plane revokes its credential.`,
 			}
 		}
 
+		// Where this device lets payloads run (Task 20553): the flags, or
+		// the installer's drop-in by way of the environment. Read before the
+		// bundle, whose requested limit is checked against it.
+		sandboxPin, err := sandboxPinFromFlags(cmd, true)
+		if err != nil {
+			return err
+		}
+		// The limit the enrollment asks for, from whichever bundle supplies
+		// the token. Only checked while redeeming (agent.Config).
+		var enrollmentSandbox *executor.SandboxPin
+
 		// A bundle carries server, token and pin together, which is the
 		// point: those three have to agree, and three separately-pasted
 		// flags are three chances for them not to. Explicit flags still win,
@@ -326,6 +349,7 @@ or when the control plane revokes its credential.`,
 				return err
 			}
 			applyBundleDefaults(b, &server, &token, &pin, &root)
+			enrollmentSandbox = b.Sandbox
 		}
 
 		// --token-file is how an installed service receives its enrollment
@@ -352,6 +376,9 @@ or when the control plane revokes its credential.`,
 			color.New(color.FgYellow, color.Bold).Fprintf(os.Stderr, "warning: %s\n", warning)
 		}
 		applyBundleDefaults(b, &server, &token, &pin, &root)
+		if enrollmentSandbox == nil {
+			enrollmentSandbox = b.Sandbox
+		}
 
 		labels, err := parseLabelPairs(labelPairs)
 		if err != nil {
@@ -371,6 +398,8 @@ or when the control plane revokes its credential.`,
 		dim := color.New(color.Faint)
 		a, err := agent.New(agent.Config{
 			Channel:           channel,
+			SandboxPin:        sandboxPin,
+			EnrollmentSandbox: enrollmentSandbox,
 			Server:            server,
 			Token:             token,
 			TokenFile:         strings.TrimSpace(tokenFile),
@@ -415,6 +444,9 @@ or when the control plane revokes its credential.`,
 		if len(caps.Harnesses) > 0 {
 			fmt.Printf("  harnesses: %s\n", strings.Join(caps.Harnesses, ", "))
 		}
+		// Where payloads run, and who decided: the question an operator
+		// lending this machine to a hub most needs answered (Task 20553).
+		fmt.Printf("  payloads: %s\n", describeSandboxPinLine(caps.SandboxPin))
 		// Whether this device can install a sandbox's firewall, and if not
 		// why: the one capability question an operator reads the journal
 		// for, and otherwise answered only on the hub's Executors panel.
@@ -804,6 +836,9 @@ func init() {
 		"control-plane WebSocket URL to print in the device command")
 	executorEnrollCmd.Flags().StringSlice("label", nil,
 		"label as key=value (repeatable): what a grant to label:key=value is matched against")
+	addSandboxPinFlags(executorEnrollCmd.Flags(),
+		"Asks the device for this limit: the printed commands set it, the device refuses to enroll without "+
+			"it, and once installed only root on the device can change it")
 
 	executorAgentCmd.Flags().String("server", "",
 		"control-plane WebSocket URL (default: from the saved credential)")
@@ -853,6 +888,9 @@ func init() {
 			"(default: "+agent.DefaultTerminationLog+" when it exists, as in a Kubernetes container)")
 	executorAgentCmd.Flags().Duration("retire-grace", agent.DefaultRetireGrace,
 		"--ephemeral: how long a runner whose run is over waits for the hub to retire it before it exits on its own")
+	addSandboxPinFlags(executorAgentCmd.Flags(),
+		"Every start is held to it, whatever the hub asks. Default: "+executor.SandboxPinEnv+
+			", which the installer's drop-in sets")
 
 	executorEnrollCmd.Flags().String("bundle-file", "",
 		"also write the enrollment bundle to this file (mode 0600), for provisioning that "+

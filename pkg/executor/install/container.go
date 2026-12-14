@@ -90,7 +90,7 @@ func PodmanRun(s Spec) string {
 		lines = append(lines, "  --volume "+shellQuote(ca+":"+ca+":ro"))
 	}
 	lines = append(lines, "  "+shellQuote(s.Image))
-	for _, a := range c.agentArgs() {
+	for _, a := range c.limitedAgentArgs() {
 		lines = append(lines, "  "+shellQuote(a))
 	}
 	return strings.Join(lines, " \\\n") + "\n"
@@ -120,7 +120,7 @@ func ComposeFragment(s Spec) string {
 		fmt.Fprintf(&b, "      - %s\n", yamlScalar(ca+":"+ca+":ro"))
 	}
 	b.WriteString("    command:\n")
-	for _, a := range c.agentArgs() {
+	for _, a := range c.limitedAgentArgs() {
 		fmt.Fprintf(&b, "      - %s\n", yamlScalar(a))
 	}
 	b.WriteString("volumes:\n")

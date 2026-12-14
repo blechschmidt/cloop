@@ -16,6 +16,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -303,6 +304,39 @@ func (o Options) now() time.Time {
 	return time.Now()
 }
 
+// sandboxSettings is where this device's payloads run: the settings the hub's
+// administrators configured, held to the limit the device's own operator set
+// (Task 20553). The device enforces the limit on every start whatever the hub
+// sends; applying it here as well is what lets placement, the isolation probe
+// and the panel describe the device as it will really behave, and refuse a
+// contradiction before anything is leased.
+//
+// A contradiction is an error wrapping executor.ErrSandboxPinned, and every
+// caller treats it like an unreadable configuration: fatal to a dispatch, and
+// the claim that grants the least everywhere else.
+func (e *Executor) sandboxSettings() (executor.SandboxSettings, error) {
+	s, err := e.opts.sandboxSettings()
+	if err != nil {
+		return executor.SandboxSettings{}, err
+	}
+	return e.applyPin(s)
+}
+
+// applyPin holds s to the limit this device reported in its hello, if any.
+func (e *Executor) applyPin(s executor.SandboxSettings) (executor.SandboxSettings, error) {
+	out, err := e.SandboxPin().Apply(s)
+	if err != nil {
+		return executor.SandboxSettings{}, fmt.Errorf("%s: %w", e.subject(), err)
+	}
+	return out, nil
+}
+
+// SandboxPin is the limit the device's own operator put on where its payloads
+// run, as its last hello reported it, or nil for none (Task 20553).
+func (e *Executor) SandboxPin() *executor.SandboxPin {
+	return e.AgentCapabilities().SandboxPin.Normalized()
+}
+
 // Executor proxies executor.Executor calls to a remote agent.
 type Executor struct {
 	id   string
@@ -444,7 +478,7 @@ func (e *Executor) AgentCapabilities() AgentCapabilities {
 // ErrAgentUnreachable, not vanish from placement behind "no executor can
 // provision a workspace".
 func (e *Executor) Capabilities() executor.Capabilities {
-	sandbox, sandboxErr := e.opts.sandboxSettings()
+	sandbox, sandboxErr := e.sandboxSettings()
 	return e.capabilitiesFor(sandbox, sandboxErr)
 }
 
@@ -452,7 +486,7 @@ func (e *Executor) Capabilities() executor.Capabilities {
 // processes on its own host — its sandbox mode is not container — rather than
 // in containers. A read error answers false, the claim that grants nothing.
 func (e *Executor) RunsHostProcesses() bool {
-	sandbox, err := e.opts.sandboxSettings()
+	sandbox, err := e.sandboxSettings()
 	return err == nil && sandbox.Mode != executor.SandboxModeContainer
 }
 
@@ -830,12 +864,19 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, virtual *Virtu
 	// get to decide its own containment, and "the database was busy" must not be
 	// able to decide it either — silently, in the weaker direction, on a hub too
 	// unhealthy to report it.
-	sandbox, sandboxErr := e.opts.sandboxSettings()
+	sandbox, sandboxErr := e.sandboxSettings()
 	if virtual != nil {
 		// A virtual executor's own configuration replaces the device's row
 		// entirely. It was normalized and validated by the virtual executor on
-		// this very dispatch; see Virtual.Start.
-		sandbox, sandboxErr = virtual.Spec.Sandbox.Normalize(), nil
+		// this very dispatch; see Virtual.Start. The device's own limit still
+		// holds it (Task 20553), as it holds the device's row.
+		sandbox, sandboxErr = e.applyPin(virtual.Spec.Sandbox)
+	}
+	if errors.Is(sandboxErr, executor.ErrSandboxPinned) {
+		// Not unreadable: readable, and refused by the one party that decides.
+		// Said as such, so an administrator reads the device's limit and the
+		// remedy rather than a database complaint.
+		return executor.Handle{}, sandboxErr
 	}
 	if sandboxErr != nil {
 		return executor.Handle{}, fmt.Errorf(

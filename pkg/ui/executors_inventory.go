@@ -103,6 +103,14 @@ func makeExecutorConnectRecorder(db *statedb.DB) func(remote.AgentRecord, remote
 				EnrolledBy: agent.EnrollmentID,
 			}
 		}
+		// A device whose limit on where payloads run is not the one it last
+		// reported (Task 20553): its operator re-installed it with another
+		// --sandbox. The device is the authority, so this is no refusal — but
+		// a containment boundary changing is a row in the trail, said in the
+		// device's name, since nobody on the hub made the change.
+		if err == nil {
+			auditSandboxPinChange(db, agent, storedSandboxPin(row.Capabilities), caps.SandboxPin)
+		}
 		row.Status = remote.StatusOnline
 		row.Inventory = inventoryFromCaps(caps, agentVersion)
 		// The credential's labels, always — including none: they are the
@@ -221,6 +229,10 @@ func annotateInventory(ctx context.Context, view *executorView, row statedb.Exec
 	if row.Kind != executor.KindRemoteAgent {
 		return
 	}
+
+	// Where the device lets payloads run, as its own operator limited it
+	// (Task 20553): the live session's word, or the last hello's offline.
+	view.SandboxPin = devicePinFor(row, live)
 
 	inv := row.Inventory
 	fromSession := false

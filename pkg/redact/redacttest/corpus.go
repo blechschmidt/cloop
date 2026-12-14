@@ -396,6 +396,14 @@ func positives(r *rand.Rand) []Positive {
 	add(Positive{Name: "cloop-enrollment-bundle/agent-install", Detector: "cloop-enrollment-bundle",
 		Text:    "sudo cloop executor agent install --bundle " + bundle + " --packet-filter",
 		Secrets: []string{bundle}, Keep: []string{"sudo cloop executor agent install --bundle ", " --packet-filter"}})
+	// The version a hub mints when it asks the device for a sandbox limit
+	// (Task 20553), as the panel's install command carries it.
+	limited := "cloopenroll2." + base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(
+		`{"server":"https://hub.example.com","token":"%s","name":"edge-02","sandbox":{"mode":"container","runtime":"runsc"}}`,
+		"clet1."+generated(r, b64url, 16)+"."+generated(r, b64url, 43)+"."+pick(r, hexChars, 32))))
+	add(Positive{Name: "cloop-enrollment-bundle/limited-install-command", Detector: "cloop-enrollment-bundle",
+		Text:    "CLOOP_ENROLL_BUNDLE='" + limited + "' sh -c \"$(curl -fsSL 'https://hub.example.com/install.sh/abc')\" install.sh --sandbox container",
+		Secrets: []string{limited}, Keep: []string{"CLOOP_ENROLL_BUNDLE='", "' sh -c \"$(curl -fsSL 'https://hub.example.com/install.sh/abc')\" install.sh --sandbox container"}})
 	// An executor pool's runner token and its controller's credential (Task
 	// 20482), as a Pod spec and a controller's secret carry them.
 	clrt := "clrt1." + generated(r, b64url, 16) + "." + generated(r, b64url, 43) + "." + pick(r, hexChars, 32)

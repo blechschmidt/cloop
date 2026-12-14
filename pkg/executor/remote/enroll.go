@@ -127,6 +127,11 @@ type EnrollmentRecord struct {
 	RedeemedAt      time.Time `json:"redeemed_at,omitempty"`
 	RedeemedAgentID string    `json:"redeemed_agent_id,omitempty"`
 	RevokedAt       time.Time `json:"revoked_at,omitempty"`
+	// Sandbox is the limit the minting administrator asked the device to put
+	// on where its payloads run (Task 20553), or nil for none. It travels in
+	// the bundle for the device to check, and is kept here so the hub can say
+	// when a device it enrolled no longer reports it.
+	Sandbox *executor.SandboxPin `json:"sandbox,omitempty"`
 }
 
 // Expired reports whether the token's TTL has elapsed as of now.
@@ -285,6 +290,11 @@ type MintOptions struct {
 	// bundle, so the device can tell its control plane apart from anything
 	// else that answers the same hostname. Also not persisted.
 	Pin string
+	// Sandbox is the limit to ask the device for (Task 20553): where its
+	// payloads may run, enforced by the device itself once it is installed
+	// with the matching --sandbox flags. Nil asks for none, and the hub
+	// decides per executor as before.
+	Sandbox *executor.SandboxPin
 	// Now overrides the clock for tests.
 	Now func() time.Time
 }
@@ -323,6 +333,9 @@ func Mint(store Store, opts MintOptions) (token string, rec EnrollmentRecord, er
 	if err := executor.ValidateLabels(labels); err != nil {
 		return "", EnrollmentRecord{}, fmt.Errorf("remote: mint: labels: %w", err)
 	}
+	if err := opts.Sandbox.Validate(); err != nil {
+		return "", EnrollmentRecord{}, fmt.Errorf("remote: mint: sandbox limit: %w", err)
+	}
 
 	id, err := randomID(idBytes)
 	if err != nil {
@@ -343,6 +356,7 @@ func Mint(store Store, opts MintOptions) (token string, rec EnrollmentRecord, er
 		CreatedAt:   now,
 		ExpiresAt:   now.Add(ttl),
 		CreatedBy:   opts.CreatedBy,
+		Sandbox:     opts.Sandbox.Normalized(),
 	}
 	if err := store.PutEnrollment(rec); err != nil {
 		return "", EnrollmentRecord{}, fmt.Errorf("remote: mint: persist: %w", err)

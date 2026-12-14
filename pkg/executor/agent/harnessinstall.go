@@ -54,6 +54,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
 )
 
@@ -274,6 +275,15 @@ func (a *Agent) installHarness(
 	ctx context.Context, p remote.InstallHarnessPayload,
 ) remote.HarnessInstalledPayload {
 	out := remote.HarnessInstalledPayload{Harness: p.Harness}
+
+	// A device limited to containers runs nothing from the hub on its host,
+	// and an installer is something from the hub run on its host (Task
+	// 20553). Its payloads take their harness from their image.
+	if pin := a.cfg.SandboxPin.Normalized(); pin != nil && pin.Mode == executor.SandboxModeContainer {
+		out.Reason = fmt.Sprintf("this device runs payloads only %s, as its operator limited it, so it "+
+			"installs nothing on its own host; use an image that carries %s", pin.Where(), p.Harness)
+		return out
+	}
 
 	spec, ok := officialHarnessInstallers[p.Harness]
 	if !ok {

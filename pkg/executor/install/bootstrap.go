@@ -87,6 +87,8 @@ func BootstrapScript(p BootstrapParams) string {
 # enrollment token never appears in this device's process list. --channel edge
 # installs the control plane's own build, signed by CI, instead of the latest
 # release; whichever it installs must speak the control plane's protocol.
+# --sandbox host|container limits where the device runs the hub's payloads, in
+# a drop-in the hub cannot change.
 set -eu
 
 `)
@@ -131,6 +133,9 @@ CLOOP_INSECURE_SKIP_VERIFY=${CLOOP_INSECURE_SKIP_VERIFY:-0}
 main() {
   bundle=${CLOOP_ENROLL_BUNDLE:-}
   action=install
+  sandbox=
+  sandbox_engine=
+  sandbox_runtime=
 
   # Arguments are parsed before the privilege check so --help works for
   # someone reading the script before deciding to run it as root — which is
@@ -148,6 +153,12 @@ main() {
       --insecure-skip-verify) CLOOP_INSECURE_SKIP_VERIFY=1; shift ;;
       --channel) CLOOP_CHANNEL=${2:-}; shift; [ $# -gt 0 ] && shift || true ;;
       --channel=*) CLOOP_CHANNEL=${1#--channel=}; shift ;;
+      --sandbox) sandbox=${2:-}; shift; [ $# -gt 0 ] && shift || true ;;
+      --sandbox=*) sandbox=${1#--sandbox=}; shift ;;
+      --sandbox-engine) sandbox_engine=${2:-}; shift; [ $# -gt 0 ] && shift || true ;;
+      --sandbox-engine=*) sandbox_engine=${1#--sandbox-engine=}; shift ;;
+      --sandbox-runtime) sandbox_runtime=${2:-}; shift; [ $# -gt 0 ] && shift || true ;;
+      --sandbox-runtime=*) sandbox_runtime=${1#--sandbox-runtime=}; shift ;;
       -h|--help) usage; return 0 ;;
       *) die "unknown option: $1" ;;
     esac
@@ -188,17 +199,27 @@ and there is none to install: ${CLOOP_EDGE_UNAVAILABLE:-this hub named no edge b
   # builds, which a stable device never has.
   edge_channel=
   [ "$CLOOP_CHANNEL" = "edge" ] && edge_channel=edge
+  # The sandbox limit is passed on exactly as given: whoever runs this decides
+  # where payloads run on this device, and the installer checks and writes it
+  # (or refuses an enrollment that asked for one it does not satisfy).
   printf '%s\n' "$bundle" | "$bin" executor agent install \
     --output systemd \
     --service-name "$CLOOP_SERVICE_NAME" \
     --server "$CLOOP_SERVER" \
     ${CLOOP_PIN:+--pin "$CLOOP_PIN"} \
     ${edge_channel:+--channel "$edge_channel"} \
+    ${sandbox:+--sandbox "$sandbox"} \
+    ${sandbox_engine:+--sandbox-engine "$sandbox_engine"} \
+    ${sandbox_runtime:+--sandbox-runtime "$sandbox_runtime"} \
     --bundle-stdin
 
   if [ -n "$edge_channel" ]; then
     say "this device follows the edge channel: the hub's Upgrade button can move it to the hub's own builds"
   fi
+  case "$sandbox" in
+    host) say "payloads run only on this device's host, whatever the hub asks; only root here can change that" ;;
+    container) say "payloads run only in containers${sandbox_runtime:+ under $sandbox_runtime}, whatever the hub asks; only root here can change that" ;;
+  esac
   say "done. Follow the agent with: journalctl -fu ${CLOOP_SERVICE_NAME}.service"
 }
 
@@ -212,7 +233,7 @@ usage() {
   cat <<EOF
 cloop executor agent bootstrap
 
-  CLOOP_ENROLL_BUNDLE=<bundle> sh install.sh [--channel edge] [--service-name NAME]
+  CLOOP_ENROLL_BUNDLE=<bundle> sh install.sh [--channel edge] [--sandbox MODE] [--service-name NAME]
   sh install.sh --uninstall [--service-name NAME]
 
 Options:
@@ -220,6 +241,15 @@ Options:
                            edge channel, and follow that channel: the hub's
                            Upgrade button can then move the device along its
                            builds. Default: stable, the latest release.
+  --sandbox MODE           limit where this device runs the hub's payloads:
+                           host (only as processes on its host) or container
+                           (only in containers). Kept in a drop-in beside the
+                           unit that the hub cannot change. Default: hub, no
+                           limit — the hub decides per executor.
+  --sandbox-engine NAME    with --sandbox container, the only container
+                           engine allowed: docker, podman or nerdctl
+  --sandbox-runtime NAME   with --sandbox container, the only OCI runtime
+                           allowed: runc, runsc (gVisor), kata, ...
   --service-name NAME      unit, container and state directory name
   --bundle BUNDLE          enrollment bundle (prefer CLOOP_ENROLL_BUNDLE)
   --uninstall              remove a previous install

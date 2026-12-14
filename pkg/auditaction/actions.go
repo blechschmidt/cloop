@@ -266,6 +266,12 @@ const (
 	// host kernel, a contradiction cleared once the runtime was fixed (Task
 	// 20439).
 	ActionExecutorIsolationVerdict Action = "executor.isolation_verdict"
+	// ActionExecutorSandboxPin records a device reporting, at its hello, a
+	// different limit on where its payloads run than it last reported (Task
+	// 20553): its own operator re-installed it with another --sandbox. The
+	// device is the authority on that limit; the row is the hub's record that
+	// it moved.
+	ActionExecutorSandboxPin Action = "executor.sandbox_pin"
 	// ActionExecutorFailover records a session moving off a failed executor.
 	ActionExecutorFailover Action = "executor.failover"
 	// ActionExecutorFailoverExhausted records a session lost after it had

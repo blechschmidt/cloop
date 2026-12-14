@@ -86,7 +86,7 @@ func (e *Executor) applyDeviceCeiling(spec *executor.Spec, sess *Session, sandbo
 
 // ExplainDiskLimitRefusal implements executor.DiskLimitExplainer.
 func (e *Executor) ExplainDiskLimitRefusal() string {
-	sandbox, err := e.opts.sandboxSettings()
+	sandbox, err := e.sandboxSettings()
 	return e.explainDiskLimit(sandbox, err)
 }
 

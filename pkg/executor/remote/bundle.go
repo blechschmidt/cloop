@@ -24,6 +24,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/blechschmidt/cloop/pkg/executor"
 )
 
 // Bundle is the enrollment payload handed to a device.
@@ -51,11 +53,33 @@ type Bundle struct {
 	WorkDirRoot string `json:"workdir_root,omitempty"`
 	// ExpiresAt is when the token stops being redeemable.
 	ExpiresAt time.Time `json:"expires_at"`
+	// Sandbox is the limit the hub's administrator asked this device to put
+	// on where its payloads run, when they enrolled it (Task 20553). It is a
+	// request to check, never a setting to adopt: the limit itself is the
+	// device operator's, given as --sandbox flags that the printed commands
+	// carry where they can read them. The installer and the agent refuse to
+	// enroll a device whose own limit does not satisfy this one, so a command
+	// copied without its flags — or provisioning written before limits
+	// existed — fails on the device instead of enrolling it unlimited.
+	Sandbox *executor.SandboxPin `json:"sandbox,omitempty"`
 }
 
 // bundlePrefix tags the encoded form so a mis-pasted string fails with a
 // useful message instead of a base64 error.
 const bundlePrefix = "cloopenroll1."
+
+// bundlePrefixSandbox tags a bundle that asks for a sandbox limit (Task
+// 20553). A prefix of its own so a cloop that predates limits refuses the
+// bundle outright ("not an enrollment bundle") instead of decoding it,
+// ignoring the field it does not know, and enrolling the device unlimited.
+const bundlePrefixSandbox = "cloopenroll2."
+
+// IsBundle reports whether s is shaped as an encoded enrollment bundle, of
+// either version.
+func IsBundle(s string) bool {
+	v := strings.TrimSpace(s)
+	return strings.HasPrefix(v, bundlePrefix) || strings.HasPrefix(v, bundlePrefixSandbox)
+}
 
 // Validate reports whether the bundle has the fields a device needs.
 func (b Bundle) Validate() error {
@@ -65,25 +89,37 @@ func (b Bundle) Validate() error {
 	if strings.TrimSpace(b.Token) == "" {
 		return fmt.Errorf("remote: enrollment bundle has no token")
 	}
+	if err := b.Sandbox.Validate(); err != nil {
+		return fmt.Errorf("remote: enrollment bundle asks for a sandbox limit this build cannot enforce: %w", err)
+	}
 	return nil
 }
 
 // Encode renders the bundle as a single copy-pasteable token.
 func (b Bundle) Encode() (string, error) {
+	b.Sandbox = b.Sandbox.Normalized()
 	raw, err := json.Marshal(b)
 	if err != nil {
 		return "", fmt.Errorf("remote: encode enrollment bundle: %w", err)
 	}
-	return bundlePrefix + base64.RawURLEncoding.EncodeToString(raw), nil
+	prefix := bundlePrefix
+	if b.Sandbox != nil {
+		prefix = bundlePrefixSandbox
+	}
+	return prefix + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 // DecodeBundle parses the output of Encode.
 func DecodeBundle(s string) (Bundle, error) {
 	v := strings.TrimSpace(s)
-	if !strings.HasPrefix(v, bundlePrefix) {
-		return Bundle{}, fmt.Errorf("remote: not an enrollment bundle (expected a %s… string)", bundlePrefix)
+	body, v1 := strings.CutPrefix(v, bundlePrefix)
+	if !v1 {
+		var v2 bool
+		if body, v2 = strings.CutPrefix(v, bundlePrefixSandbox); !v2 {
+			return Bundle{}, fmt.Errorf("remote: not an enrollment bundle (expected a %s… string)", bundlePrefix)
+		}
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(v, bundlePrefix))
+	raw, err := base64.RawURLEncoding.DecodeString(body)
 	if err != nil {
 		return Bundle{}, fmt.Errorf("remote: decode enrollment bundle: %w", err)
 	}
@@ -91,10 +127,38 @@ func DecodeBundle(s string) (Bundle, error) {
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return Bundle{}, fmt.Errorf("remote: parse enrollment bundle: %w", err)
 	}
+	// A version-1 bundle never asks for a limit: one that does was edited,
+	// and a request smuggled past the prefix that makes older builds refuse
+	// it is not one to honour.
+	if v1 && b.Sandbox != nil {
+		return Bundle{}, fmt.Errorf("remote: enrollment bundle %s… carries a sandbox limit, which only a %s… "+
+			"bundle may; copy the command from the hub again", bundlePrefix, bundlePrefixSandbox)
+	}
+	b.Sandbox = b.Sandbox.Normalized()
 	if err := b.Validate(); err != nil {
 		return Bundle{}, err
 	}
 	return b, nil
+}
+
+// CheckSandbox reports whether a device limited to have may enroll with this
+// bundle: nil when the bundle asks for no limit or have satisfies the one it
+// asks for, and otherwise an error that names both and the flags to pass.
+// The installer and the agent call it before the token leaves the device, so
+// a refusal costs nothing — the token stays redeemable until it expires.
+func (b Bundle) CheckSandbox(have *executor.SandboxPin) error {
+	if have.Satisfies(b.Sandbox) {
+		return nil
+	}
+	want := b.Sandbox.Normalized()
+	limited := "this device sets no limit"
+	if have.Pinned() {
+		limited = "this device is limited to " + have.Describe()
+	}
+	return fmt.Errorf("this enrollment is for a device that runs payloads only %s, as the hub's "+
+		"administrator chose when they enrolled it, and %s. Pass %s — the command the Executors "+
+		"panel printed carries them — or ask for an enrollment without a limit",
+		want.Where(), limited, strings.Join(want.Args(), " "))
 }
 
 // TokenFileMode is the permission an enrollment file must carry. It is the
@@ -142,7 +206,7 @@ func ReadTokenFile(path string) (b Bundle, warning string, err error) {
 	if body == "" {
 		return Bundle{}, warning, fmt.Errorf("remote: enrollment file %s is empty", clean)
 	}
-	if strings.HasPrefix(body, bundlePrefix) {
+	if IsBundle(body) {
 		bundle, decErr := DecodeBundle(body)
 		if decErr != nil {
 			return Bundle{}, warning, decErr
@@ -172,6 +236,11 @@ func (b Bundle) Command() string {
 	sb.WriteString(" --token " + shellQuote(b.Token))
 	if p := strings.TrimSpace(b.Pin); p != "" {
 		sb.WriteString(" --pin " + shellQuote(p))
+	}
+	// The sandbox limit as flags, never only inside the bundle: whoever runs
+	// this decides how payloads run on their device, and reads it here.
+	for _, a := range b.Sandbox.Args() {
+		sb.WriteString(" " + shellQuote(a))
 	}
 	return sb.String()
 }
@@ -219,5 +288,6 @@ func MintBundle(store Store, opts MintOptions) (Bundle, EnrollmentRecord, error)
 		Name:         rec.Name,
 		WorkDirRoot:  rec.WorkDirRoot,
 		ExpiresAt:    rec.ExpiresAt,
+		Sandbox:      rec.Sandbox,
 	}, rec, nil
 }

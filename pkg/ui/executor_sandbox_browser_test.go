@@ -32,10 +32,12 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/executor"
+	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/state"
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
@@ -71,11 +73,23 @@ type sandboxPanelResult struct {
 	// rejected_runtime_changes_nothing
 	DialogStillOpen bool `json:"dialog_still_open"`
 
+	// device_limit_locks_what_it_fixes (Task 20553)
+	LimitNote     string `json:"limit_note"`
+	ModeLocked    bool   `json:"mode_locked"`
+	RuntimeLocked bool   `json:"runtime_locked"`
+	EngineLocked  bool   `json:"engine_locked"`
+	NetworkLocked bool   `json:"network_locked"`
+	StoredNetwork string `json:"stored_network"`
+
 	// error
 	Message string `json:"message"`
 }
 
 const sandboxPanelExecutorID = "edge-browser-1"
+
+// sandboxPanelLimitedID is a device whose own operator limited it to gVisor
+// containers (Task 20553).
+const sandboxPanelLimitedID = "edge-browser-limited"
 
 // TestExecutorSandboxPanel_InBrowser is the whole gate; the subtests read from
 // the single browser run it performs, because launching Chrome and booting the
@@ -109,6 +123,15 @@ func TestExecutorSandboxPanel_InBrowser(t *testing.T) {
 		_ = db.Close()
 		t.Fatalf("seed executor row: %v", err)
 	}
+	limitedCaps, _ := json.Marshal(remote.AgentCapabilities{OS: "linux", ContainerRuntimes: []string{"docker"},
+		SandboxPin: &executor.SandboxPin{Mode: executor.SandboxModeContainer, Runtime: "runsc"}})
+	if err := db.UpsertExecutor(statedb.ExecutorRow{
+		ID: sandboxPanelLimitedID, Name: sandboxPanelLimitedID, Kind: executor.KindRemoteAgent,
+		Status: statedb.ExecutorStatusOffline, CreatedAt: time.Now(), Capabilities: limitedCaps,
+	}); err != nil {
+		_ = db.Close()
+		t.Fatalf("seed limited executor row: %v", err)
+	}
 	_ = db.Close()
 
 	// The real dashboard and the real API. Nothing is stubbed: the point of this
@@ -127,7 +150,7 @@ func TestExecutorSandboxPanel_InBrowser(t *testing.T) {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, node, mustAbs(t, "testdata/sandbox_browser.js"),
-		chrome, ts.URL, sandboxPanelExecutorID)
+		chrome, ts.URL, sandboxPanelExecutorID, sandboxPanelLimitedID)
 	out, err := cmd.Output()
 	if err != nil {
 		stderr := ""
@@ -149,11 +172,34 @@ func TestExecutorSandboxPanel_InBrowser(t *testing.T) {
 	for _, name := range []string{
 		"container_fields_follow_the_mode", "save_persists_container_mode",
 		"reopen_shows_saved_values", "rejected_runtime_changes_nothing",
+		"device_limit_locks_what_it_fixes",
 	} {
 		if _, ok := got[name]; !ok {
 			t.Fatalf("scenario %q did not run:\n%s", name, out)
 		}
 	}
+
+	t.Run("a device's own limit is shown, locks what it fixes, and a save stays within it", func(t *testing.T) {
+		r := got["device_limit_locks_what_it_fixes"]
+		if !strings.Contains(r.LimitNote, "runsc") || !strings.Contains(r.LimitNote, "cannot change") {
+			t.Errorf("the dialog does not say the device set a limit: %q", r.LimitNote)
+		}
+		if r.Mode != string(executor.SandboxModeContainer) || !r.ModeLocked {
+			t.Errorf("mode = %q locked=%v, want container and locked", r.Mode, r.ModeLocked)
+		}
+		if r.Runtime != "runsc" || !r.RuntimeLocked {
+			t.Errorf("runtime = %q locked=%v, want runsc and locked", r.Runtime, r.RuntimeLocked)
+		}
+		if r.EngineLocked || r.NetworkLocked {
+			t.Error("a field the limit leaves open is locked")
+		}
+		if !r.FieldsVisible || !r.DialogClosed {
+			t.Errorf("fields visible=%v, dialog closed after save=%v", r.FieldsVisible, r.DialogClosed)
+		}
+		if r.StoredMode != string(executor.SandboxModeContainer) || r.StoredRuntime != "runsc" || r.StoredNetwork != "bridge" {
+			t.Errorf("stored %q / %q / %q, want container / runsc / bridge", r.StoredMode, r.StoredRuntime, r.StoredNetwork)
+		}
+	})
 
 	t.Run("the container fields appear with the mode and not before", func(t *testing.T) {
 		r := got["container_fields_follow_the_mode"]

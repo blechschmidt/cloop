@@ -533,6 +533,65 @@ says how to fix it. The hardened service unit that
 `cloop executor agent install` writes already runs the agent as a dedicated
 unprivileged user, so a device set up that way meets this requirement.
 
+#### A limit set on the device itself
+
+The settings above belong to the hub, and whoever administers the hub can change
+them. If you lend a machine to a hub on conditions, for example "only in gVisor
+containers" or "never in containers", set the condition on the machine instead.
+The hub can't change it there:
+
+```bash
+# On the device, as root: run the hub's payloads only in containers under runsc.
+sudo cloop executor agent install --upgrade --sandbox container --sandbox-runtime runsc
+
+# Let the hub decide again.
+sudo cloop executor agent install --upgrade --sandbox hub
+```
+
+`--sandbox` takes `host`, `container` or `hub`. `hub` sets no limit and is the
+default. With `container`, `--sandbox-engine` and `--sandbox-runtime` name the
+only engine and runtime allowed; leave one out and the hub chooses it. The
+installer writes the limit to
+`/etc/systemd/system/cloop-executor.service.d/30-sandbox.conf` as
+`CLOOP_AGENT_SANDBOX`, `CLOOP_AGENT_SANDBOX_ENGINE` and
+`CLOOP_AGENT_SANDBOX_RUNTIME`, which the agent reads when it starts. A foreground
+`cloop executor agent` takes the same flags. A plain `--upgrade` keeps the file
+as it is, and so does every upgrade the hub asks for: the request the agent files
+for the root helper names a version and nothing else.
+
+The agent holds every start to the limit (`executor.SandboxPin.Apply`). It fills
+in what the hub's settings leave unset and refuses what contradicts the limit. It
+never runs a request some other way: with a container limit, a host-mode start is
+refused, not started in a container the hub didn't expect; with a host limit, a
+container start is refused, not run on the host. The same rule covers a virtual
+executor's dispatch and the isolation probe. A device limited to containers also
+refuses to install a harness on its host, and refuses to open a terminal, because
+a terminal on a device runs on the host beside the container and not inside it.
+
+The agent reports its limit in its hello (`AgentCapabilities.SandboxPin`). The
+hub applies it before dispatching, so placement and the isolation probe see the
+device as it will behave: a device limited to `runsc` is a kernel-isolated
+container executor even if nobody opened its Sandbox panel. The hub refuses
+settings that contradict the limit with `409` and the code `sandbox_pinned`, for
+the device and for its virtual executors, and the Sandbox panel locks the fields
+the limit fixes. Settings saved before the device reported its limit are refused
+at dispatch with `executor.ErrSandboxPinned`, and the device's card says why.
+
+**Choosing the limit when you enroll a device.** The enrollment dialog asks
+where payloads may run on the device, and `cloop executor enroll` takes the same
+three flags. The install command and the foreground command then carry the
+flags, so whoever runs them can see what they set. The enrollment bundle carries
+the limit too, as a check: the installer and the agent refuse to enroll a device
+whose own limit does not satisfy it. A command copied without its flags, or
+provisioning written before limits existed, fails on the device and leaves the
+token unused. Such a bundle starts with `cloopenroll2.`, which an older cloop
+refuses outright, so it can't enroll the device and ignore the limit.
+
+After enrollment the limit is the device operator's to change. When a device
+reports a different limit than it did before, the hub records
+`executor.sandbox_pin` in the audit trail in the device's name. When a device no
+longer reports the limit it was enrolled with, its card says so.
+
 #### What a device's returned work may hold on the hub (Task 20399)
 
 A device sends a run's work back as a write-back bundle, streamed as result
@@ -3764,13 +3823,14 @@ CLOOP_ENROLL_BUNDLE='cloopenroll1.…' \
   sh -c "$(curl -fsSL 'https://hub.example.com/install.sh/<enrollment-id>')"
 ```
 
-It writes three files and nothing else:
+It writes these files and nothing else:
 
 | Path | Mode | Contents |
 | --- | --- | --- |
 | `/etc/systemd/system/cloop-executor.service` | `0644` | the unit, with **no credential** in it |
 | `/etc/systemd/system/cloop-executor.service.d/10-packet-filter.conf` | `0644` | the one relaxation: `CAP_NET_ADMIN` and `AF_NETLINK`, so the agent can install a sandbox's firewall (not written with `--packet-filter=false`) |
 | `/etc/systemd/system/cloop-executor.service.d/11-host-sandbox.conf` | `0644` | only on a device whose unit predates the Landlock grant: written by `--upgrade`, and removed by a full install, whose unit carries the grant itself |
+| `/etc/systemd/system/cloop-executor.service.d/30-sandbox.conf` | `0644` | only with `--sandbox host` or `--sandbox container`: the device's own limit on where payloads run, which the hub cannot change (see [A limit set on the device itself](#a-limit-set-on-the-device-itself)) |
 | `/var/lib/cloop-executor/enrollment` | `0600` | the enrollment bundle, owned by the service user |
 
 A unit file is world-readable, and `systemctl show` prints `ExecStart` to any
@@ -3831,6 +3891,7 @@ Other outputs and flags:
 | `--from <path>` | with `--upgrade`, the new binary (default: the running executable) |
 | `--force` | with `--upgrade`, replace and restart even when the installed binary is already identical |
 | `--packet-filter` | on by default: writes the drop-in that grants `CAP_NET_ADMIN` and `AF_NETLINK`. `=false` withholds it and removes a drop-in an earlier install left. With `--upgrade` it acts only when passed: `--upgrade --packet-filter` grants it on a device installed without it, restarting the agent even if its build is current, and a plain `--upgrade` never changes it |
+| `--sandbox` | `host` or `container` writes the device's own limit on where payloads run to `30-sandbox.conf`; `hub` (the default) writes none and removes an earlier one. `--sandbox-engine` and `--sandbox-runtime` narrow a container limit to one engine and one runtime. With `--upgrade` it acts only when passed, and restarts the agent |
 
 **`GET /install.sh/<enrollment-id>`** serves the bootstrap script to a device.
 The device has the enrollment bundle and nothing else: no session, no API token

@@ -684,10 +684,12 @@ var registry = []Entry{
 		Home:      HomeControlPlane,
 		Entity:    "executor",
 		Trigger:   "A remote agent completes outbound enrolment and joins the fleet.",
-		Payload:   []string{"action", "executor_id", "name", "expires_at", "workdir_root", "labels"},
+		Payload:   []string{"action", "executor_id", "name", "expires_at", "workdir_root", "labels", "sandbox"},
 		Stability: StabilityStable,
 		Read:      authz.PermAuditRead,
-		Note:      "`action` repeats the verb without the family prefix — `enroll`, not `executor.enroll`.",
+		Note: "`action` repeats the verb without the family prefix — `enroll`, not `executor.enroll`. " +
+			"`sandbox` is the limit the enrollment asks the device to put on where its payloads run, as the " +
+			"agent's flags (`--sandbox container --sandbox-runtime runsc`), or `none`.",
 	},
 	{
 		Action:    ActionExecutorRevoke,
@@ -983,6 +985,19 @@ var registry = []Entry{
 			"which refuses projects that require kernel isolation or virtualization. `previous_*` are empty " +
 			"for an executor's first verdict. A probe that could not run is recorded on the evidence row, " +
 			"not here.",
+	},
+	{
+		Action: ActionExecutorSandboxPin,
+		Home:   HomeControlPlane,
+		Entity: "executor",
+		Trigger: "A device reports, when it connects, a different limit on where its payloads run than it " +
+			"reported last: its own operator re-installed it with another --sandbox.",
+		Payload:   []string{"action", "executor_id", "from", "to", "name", "enrolled"},
+		Stability: StabilityStable,
+		Read:      authz.PermAuditRead,
+		Note: "`from` and `to` are the limits as the agent's flags (`--sandbox container --sandbox-runtime " +
+			"runsc`), or `none`; the actor is `agent:<id>`, because nobody on the hub made the change. " +
+			"`enrolled` is the limit the device's enrollment asked for, absent when it asked for none.",
 	},
 	{
 		Action:    ActionExecutorFailover,

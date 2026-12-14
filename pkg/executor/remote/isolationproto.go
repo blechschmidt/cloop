@@ -157,7 +157,7 @@ var ErrIsolationProbeUnavailable = errors.New("remote: isolation probe unavailab
 // IsolationRuntime implements executor.IsolationClaimer: the runtime this
 // device's sandboxes run under, and false when its payloads run on its host.
 func (e *Executor) IsolationRuntime() (string, bool) {
-	sandbox, err := e.opts.sandboxSettings()
+	sandbox, err := e.sandboxSettings()
 	if err != nil || sandbox.Mode != executor.SandboxModeContainer {
 		return "", false
 	}
@@ -166,7 +166,7 @@ func (e *Executor) IsolationRuntime() (string, bool) {
 
 // ProbeIsolation implements executor.IsolationProber for the device itself.
 func (e *Executor) ProbeIsolation(ctx context.Context) (executor.IsolationProbe, error) {
-	sandbox, err := e.opts.sandboxSettings()
+	sandbox, err := e.sandboxSettings()
 	if err != nil {
 		return executor.IsolationProbe{}, fmt.Errorf("remote: read %s's sandbox settings: %w", e.id, err)
 	}

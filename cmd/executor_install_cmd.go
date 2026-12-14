@@ -74,6 +74,10 @@ carries its path. The agent deletes that file once the token is redeemed.
   --upgrade         replace the binary of an existing install and restart it;
                     with --packet-filter, also grant (or with =false, withdraw)
                     the firewall capability on a device installed without it
+  --sandbox         limit where the agent runs payloads: host, or container
+                    (with --sandbox-engine and --sandbox-runtime to name the
+                    only engine and runtime allowed), or hub for no limit. A
+                    drop-in beside the unit; the hub cannot change it
 
 --upgrade rolls a device forward without re-enrolling it. It replaces the binary
 atomically and restarts the service, and it deliberately does nothing else: the
@@ -81,9 +85,10 @@ unit file and the credential are left exactly as they are, because re-rendering
 the unit needs the control-plane URL and certificate pin from an enrollment
 bundle that nobody still has months later. A unit change means re-running a full
 install with the bundle. The exceptions are the firewall grant, the update
-channel and the remote-upgrade helper, which are files beside the unit precisely
-so that --upgrade with --packet-filter, --channel or --remote-upgrade can add them
-(and take them away) without the bundle; a plain --upgrade leaves them as they are.
+channel, the sandbox limit and the remote-upgrade helper, which are files beside
+the unit precisely so that --upgrade with --packet-filter, --channel, --sandbox
+or --remote-upgrade can add them (and take them away) without the bundle; a plain
+--upgrade, and every upgrade the hub asks for, leaves them as they are.
 
 It is idempotent — an upgrade to the identical binary copies nothing and
 restarts nothing — and it refuses rather than half-installing a device that was
@@ -131,6 +136,13 @@ Examples:
   # Follow the hub's own build: the hub may then move this device to signed
   # builds of main as well as releases. Decided here; the hub cannot change it.
   sudo cloop executor agent install --upgrade --channel edge
+
+  # Run the hub's payloads on this device only in gVisor containers, whatever
+  # the hub's settings say. Decided here; the hub cannot change it either.
+  sudo cloop executor agent install --upgrade --sandbox container --sandbox-runtime runsc
+
+  # Let the hub decide again.
+  sudo cloop executor agent install --upgrade --sandbox hub
 
   # Fetch a published build, verify it, and install it: a release, "latest",
   # or on the edge channel edge:<commit>.
@@ -207,6 +219,9 @@ Examples:
 				PacketFilter:  upgradePacketFilter(cmd),
 				Channel:       channel,
 				RemoteUpgrade: upgradeRemoteUpgrade(cmd, channel),
+				// The device's limit, changed only when the operator names
+				// one here; a plain --upgrade keeps it (Task 20553).
+				Sandbox: install.SandboxChange{Set: sandboxPinFlagsChanged(cmd), Pin: spec.Sandbox},
 				// An operator's --force on the device, as root, is the only
 				// thing that may move it back on main (Task 20380). Not the
 				// request path below: its target is whatever the agent filed.
@@ -229,6 +244,13 @@ Examples:
 					return fmt.Errorf("--apply-request carries out the request the agent filed and takes no " +
 						"--force: the request names the target, and only an operator's own --upgrade --to " +
 						"<target> --force may move this device back on main")
+				}
+				// Nor a sandbox limit: the request is the hub's, and the
+				// limit is the one thing on this device the hub must never
+				// reach (Task 20553).
+				if sandboxPinFlagsChanged(cmd) {
+					return fmt.Errorf("--apply-request carries out the request the agent filed and takes no " +
+						"--sandbox: the device's limit is changed only by an operator's own --upgrade --sandbox")
 				}
 				return applyUpgradeRequest(cmd, inst, spec, out)
 			}
@@ -351,6 +373,12 @@ func specFromFlags(cmd *cobra.Command) (install.Spec, install.Output, error) {
 	if err != nil {
 		return install.Spec{}, "", err
 	}
+	// The device's own limit on where payloads run (Task 20553), from flags
+	// only: the environment is how the installed agent reads it back.
+	sandboxPin, err := sandboxPinFromFlags(cmd, false)
+	if err != nil {
+		return install.Spec{}, "", err
+	}
 
 	spec := install.Spec{
 		ServiceName:     str("service-name"),
@@ -374,6 +402,7 @@ func specFromFlags(cmd *cobra.Command) (install.Spec, install.Output, error) {
 		PacketFilter:    packetFilter,
 		RemoteUpgrade:   remoteUpgrade,
 		Channel:         channel,
+		Sandbox:         sandboxPin,
 	}
 
 	// Default the binary to the one being run, not to a path that may not
@@ -714,6 +743,8 @@ func printUpdates(w io.Writer, res install.UpgradeResult) {
 	default:
 		dim.Fprintf(w, "  channel: stable — published releases only\n")
 	}
+	// Where payloads run, and who decided (Task 20553).
+	dim.Fprintf(w, "  payloads: %s\n", describeSandboxPinLine(res.Sandbox))
 	if res.RemoteUpgradeInstalled {
 		dim.Fprintf(w, "  remote upgrade: %s is armed\n", res.Spec.UpgradeHelperPathUnitName())
 	} else {
@@ -882,6 +913,9 @@ func init() {
 	f.StringSlice("label", nil, "scheduler selector as key=value (repeatable)")
 	f.String("image", install.DefaultImage, "container image, with --output docker")
 	f.Bool("no-start", false, "install without enabling or starting, for golden images")
+	addSandboxPinFlags(f,
+		"Written to a drop-in beside the unit that only root here can change. With --upgrade it acts only "+
+			"when passed, and hub removes the limit")
 
 	executorAgentCmd.AddCommand(executorAgentInstallCmd)
 }

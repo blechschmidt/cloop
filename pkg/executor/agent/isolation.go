@@ -49,7 +49,18 @@ func (a *Agent) handleIsolationProbe(ctx context.Context, sess *deviceSession, f
 		})
 		return
 	}
-	a.reply(ctx, sess, remote.TypeIsolationEvidence, frame.ID, "", a.runIsolationProbe(ctx, req.Sandbox))
+	// Probed as a start under these settings would run (Task 20553): a
+	// runtime this device's limit does not allow is no runtime of its, and
+	// the hub is told so rather than shown the evidence of a sandbox the
+	// device would never start.
+	limited, err := a.cfg.SandboxPin.Apply(req.Sandbox)
+	if err != nil {
+		a.reply(ctx, sess, remote.TypeIsolationEvidence, frame.ID, "", remote.IsolationEvidencePayload{
+			Engine: req.Sandbox.Engine, Image: req.Sandbox.Image, Error: "refusing the probe: " + err.Error(),
+		})
+		return
+	}
+	a.reply(ctx, sess, remote.TypeIsolationEvidence, frame.ID, "", a.runIsolationProbe(ctx, limited))
 }
 
 // runIsolationProbe runs the probe in a sandbox with these settings.

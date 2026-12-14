@@ -18,6 +18,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/provenance"
 )
 
@@ -48,6 +49,8 @@ type dropInChange struct {
 	grantedBefore, grantedAfter bool
 	// channelAfter is the channel a channel change leaves the device on.
 	channelAfter provenance.Channel
+	// sandboxAfter is the limit a sandbox change leaves the device with.
+	sandboxAfter *executor.SandboxPin
 }
 
 // packetFilterState reports whether the device's unit grants the packet filter

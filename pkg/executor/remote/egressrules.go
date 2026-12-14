@@ -41,7 +41,7 @@ func (e *Executor) rulesEnforceable() (bool, string) {
 // the device itself.
 func (e *Executor) EgressPosture() executor.EgressPosture {
 	p := executor.EgressPosture{DeviceID: e.id}
-	sandbox, err := e.opts.sandboxSettings()
+	sandbox, err := e.sandboxSettings()
 	if err != nil {
 		p.Reason = fmt.Sprintf("device %s's sandbox configuration could not be read: %v", e.id, err)
 		return p

@@ -147,6 +147,7 @@ var customerLookups = map[string]lookupClass{
 	"executor_pools_dashboard.go:handleExecutorPoolCreate":          {lookupOperator, "POST /api/executor-pools, executor.manage hub-wide"},
 	"executor_revocation.go:deviceExecutors":                        {lookupInternal, whySupervision},
 	"executor_revocation.go:retireRevokedAgent":                     {lookupInternal, whySupervision},
+	"executor_sandbox.go:deviceSandboxPin":                          {lookupGated, whyExecRoute},
 	"executor_sandbox.go:executorInventory":                         {lookupGated, whyExecRoute},
 	"executor_sandbox_api.go:describeSandboxTarget":                 {lookupGated, whyExecRoute},
 	"executor_sandbox_api.go:handleExecutorSandbox":                 {lookupGated, whyExecRoute},

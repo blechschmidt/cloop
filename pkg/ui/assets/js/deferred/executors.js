@@ -88,7 +88,19 @@
       }
       if (ex.kind === 'remote' || ex.kind === 'virtual') {
         const sb = ex.sandbox;
-        if (sb && sb.mode === 'container') {
+        const pin = ex.kind === 'remote' ? ex.sandbox_pin : null;
+        if (pin) {
+          // The device's own limit (Task 20553): set by root on the device with
+          // --sandbox, enforced by its agent, and beyond this hub's reach. Named
+          // as such, because "container" chosen here and "container" the device
+          // insists on are different promises.
+          const rt = pin.runtime || (sb && sb.mode === 'container' && sb.runtime) || '';
+          const what = pin.mode === 'container' ? 'container' + (rt ? ' / ' + rt : '') : 'host';
+          chips.push('<span class="exec-chip ' + (pin.mode === 'container' ? 'pos' : 'neg') + '" data-pin="1" '
+            + 'title="This device&#39;s own operator limited its payloads to ' + esc(ex.sandbox_pin_label || what)
+            + ' when they installed it. This hub cannot change the limit: its Sandbox panel chooses only within '
+            + 'it, and the device refuses anything else.">sandbox: ' + esc(what) + ' · set on the device</span>');
+        } else if (sb && sb.mode === 'container') {
           const rt = sb.runtime ? ' / ' + sb.runtime : '';
           // The network is named in the tooltip because "container, no network" is
           // a working configuration that cannot fetch a repository, and the failure
@@ -391,6 +403,11 @@
 
         if (ex.sched_reason) {
           h += '<div class="exec-sched-note">' + esc(ex.sched_reason) + '</div>';
+        }
+        // The device's own limit disagreeing with this hub's settings, or no
+        // longer what it was enrolled with (Task 20553).
+        if (ex.sandbox_pin_issue) {
+          h += '<div class="exec-blocked-note">&#9888; ' + esc(ex.sandbox_pin_issue) + '</div>';
         }
         // A device that cannot honour a revoke frame is shown before it matters,
         // not at dispatch time. The hub refuses to place brokered credentials on

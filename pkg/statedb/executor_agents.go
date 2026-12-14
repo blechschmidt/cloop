@@ -21,6 +21,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/blechschmidt/cloop/pkg/executor"
 )
 
 // Sentinel errors for enrollment persistence. Callers use errors.Is.
@@ -50,6 +52,9 @@ type EnrollmentTokenRow struct {
 	RedeemedAt      time.Time
 	RedeemedAgentID string
 	RevokedAt       time.Time
+	// Sandbox is the limit the enrollment asks its device for (Task 20553),
+	// or nil for none.
+	Sandbox *executor.SandboxPin
 }
 
 // AgentCredentialRow is one enrolled agent's long-lived credential.
@@ -84,24 +89,30 @@ func (d *DB) PutEnrollmentToken(row EnrollmentTokenRow) error {
 	if err != nil {
 		return fmt.Errorf("statedb: marshal enrollment labels: %w", err)
 	}
+	sandbox, err := marshalSandboxPin(row.Sandbox)
+	if err != nil {
+		return fmt.Errorf("statedb: enrollment token %q: %w", row.ID, err)
+	}
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, err = d.conn.Exec(
 		`INSERT INTO executor_enrollment_tokens(id, name, secret_hash, workdir_root, labels_json,
 		                                        created_at, expires_at, created_by,
-		                                        redeemed_at, redeemed_agent_id, revoked_at)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?)
+		                                        redeemed_at, redeemed_agent_id, revoked_at,
+		                                        sandbox_json)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   name         = excluded.name,
 		   workdir_root = excluded.workdir_root,
 		   labels_json  = excluded.labels_json,
-		   expires_at   = excluded.expires_at`,
+		   expires_at   = excluded.expires_at,
+		   sandbox_json = excluded.sandbox_json`,
 		row.ID, row.Name, row.SecretHash, row.WorkDirRoot, labels,
 		row.CreatedAt.UTC().Format(time.RFC3339Nano),
 		formatOptionalTime(row.ExpiresAt), row.CreatedBy,
 		formatOptionalTime(row.RedeemedAt), row.RedeemedAgentID,
-		formatOptionalTime(row.RevokedAt),
+		formatOptionalTime(row.RevokedAt), sandbox,
 	)
 	if err != nil {
 		return fmt.Errorf("statedb: put enrollment token %q: %w", row.ID, classifyDriverErr(err))
@@ -115,7 +126,7 @@ func (d *DB) GetEnrollmentToken(id string) (EnrollmentTokenRow, error) {
 	defer d.mu.Unlock()
 	row := d.conn.QueryRow(
 		`SELECT id, name, secret_hash, workdir_root, labels_json, created_at, expires_at,
-		        created_by, redeemed_at, redeemed_agent_id, revoked_at
+		        created_by, redeemed_at, redeemed_agent_id, revoked_at, sandbox_json
 		 FROM executor_enrollment_tokens WHERE id = ?`, id)
 	out, err := scanEnrollmentRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -189,7 +200,7 @@ func (d *DB) ListEnrollmentTokens() ([]EnrollmentTokenRow, error) {
 	defer d.mu.Unlock()
 	rows, err := d.conn.Query(
 		`SELECT id, name, secret_hash, workdir_root, labels_json, created_at, expires_at,
-		        created_by, redeemed_at, redeemed_agent_id, revoked_at
+		        created_by, redeemed_at, redeemed_agent_id, revoked_at, sandbox_json
 		 FROM executor_enrollment_tokens ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("statedb: list enrollment tokens: %w", classifyDriverErr(err))
@@ -368,14 +379,15 @@ func (d *DB) ListAgentCredentials() ([]AgentCredentialRow, error) {
 func scanEnrollmentRow(sc rowScanner) (EnrollmentTokenRow, error) {
 	var (
 		rec                                         EnrollmentTokenRow
-		labels                                      string
+		labels, sandbox                             string
 		createdAt, expiresAt, redeemedAt, revokedAt string
 	)
 	if err := sc.Scan(&rec.ID, &rec.Name, &rec.SecretHash, &rec.WorkDirRoot, &labels,
-		&createdAt, &expiresAt, &rec.CreatedBy, &redeemedAt, &rec.RedeemedAgentID, &revokedAt); err != nil {
+		&createdAt, &expiresAt, &rec.CreatedBy, &redeemedAt, &rec.RedeemedAgentID, &revokedAt, &sandbox); err != nil {
 		return EnrollmentTokenRow{}, err
 	}
 	rec.Labels = unmarshalLabelMap(labels)
+	rec.Sandbox = unmarshalSandboxPin(sandbox)
 	rec.CreatedAt = parseOptionalTime(createdAt)
 	rec.ExpiresAt = parseOptionalTime(expiresAt)
 	rec.RedeemedAt = parseOptionalTime(redeemedAt)
@@ -398,6 +410,45 @@ func scanAgentCredentialRow(sc rowScanner) (AgentCredentialRow, error) {
 	rec.LastSeen = parseOptionalTime(lastSeen)
 	rec.RevokedAt = parseOptionalTime(revokedAt)
 	return rec, nil
+}
+
+// marshalSandboxPin stores an enrollment's requested sandbox limit: the empty
+// string for none, so the column's default and a minted "no limit" read the
+// same.
+func marshalSandboxPin(p *executor.SandboxPin) (string, error) {
+	n := p.Normalized()
+	if n == nil {
+		return "", nil
+	}
+	if err := n.Validate(); err != nil {
+		return "", fmt.Errorf("sandbox limit: %w", err)
+	}
+	encoded, err := json.Marshal(n)
+	if err != nil {
+		return "", fmt.Errorf("marshal sandbox limit: %w", err)
+	}
+	return string(encoded), nil
+}
+
+// unmarshalSandboxPin reads a stored limit back. A value this build cannot
+// parse or enforce reads as the limit it names anyway, normalized, rather
+// than as none: the column only ever records what an administrator asked
+// for, and losing that silently is the wrong direction to fail in. A value
+// that is not JSON at all keeps its text as the mode, which Validate then
+// refuses wherever the limit is used.
+func unmarshalSandboxPin(raw string) *executor.SandboxPin {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var p executor.SandboxPin
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return &executor.SandboxPin{Mode: executor.SandboxMode(raw)}
+	}
+	if n := p.Normalized(); n != nil {
+		return n
+	}
+	return nil
 }
 
 func marshalLabelMap(m map[string]string) (string, error) {

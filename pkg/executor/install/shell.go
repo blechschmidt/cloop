@@ -53,8 +53,8 @@ func InitScript(s Spec) string {
 	b.WriteString("\n")
 
 	b.WriteString("ARGS=\"")
-	quoted := make([]string, 0, len(s.agentArgs()))
-	for _, a := range s.agentArgs() {
+	quoted := make([]string, 0, len(s.limitedAgentArgs()))
+	for _, a := range s.limitedAgentArgs() {
 		quoted = append(quoted, shellQuote(a))
 	}
 	b.WriteString(strings.Join(quoted, " "))

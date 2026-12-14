@@ -178,6 +178,18 @@ func (a *Agent) handleAttachOpen(ctx context.Context, sess *deviceSession, frame
 		return
 	}
 
+	// A terminal here is a process on this device's host, beside the
+	// workload rather than inside its container. A device whose operator
+	// limited payloads to containers runs nothing from the hub on its host
+	// (Task 20553), and an interactive shell is the widest thing there is to
+	// run.
+	if pin := a.cfg.SandboxPin.Normalized(); pin != nil && pin.Mode == executor.SandboxModeContainer {
+		a.replyError(ctx, sess, frame.ID, remote.CodeProtocol, fmt.Sprintf(
+			"%s runs payloads only %s, as its operator limited it, and a terminal opened here would "+
+				"run on its host beside the container; read the workload's output instead", deviceName(), pin.Where()))
+		return
+	}
+
 	workDir := wl.attachDir()
 	if workDir == "" {
 		a.replyError(ctx, sess, frame.ID, remote.CodeProtocol,

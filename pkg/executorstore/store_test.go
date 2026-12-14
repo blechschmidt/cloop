@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/blechschmidt/cloop/internal/statedbtest"
+	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/statedb"
 )
@@ -319,5 +320,67 @@ func TestSQLitePersistsAcrossReopen(t *testing.T) {
 	}
 	if got.AgentID != agent.AgentID {
 		t.Errorf("agent ID = %q, want %q", got.AgentID, agent.AgentID)
+	}
+}
+
+// The sandbox limit an enrollment asks for (Task 20553) is stored with it and
+// read back as the same limit; an enrollment that asks for none reads back
+// as none, not as an empty limit.
+func TestSQLiteEnrollmentKeepsItsSandboxLimit(t *testing.T) {
+	store := newTestStore(t)
+
+	gvisor := &executor.SandboxPin{Mode: executor.SandboxModeContainer, Runtime: "runsc"}
+	_, limited, err := remote.Mint(store, remote.MintOptions{Name: "edge-limited", Sandbox: gvisor})
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+	_, open, err := remote.Mint(store, remote.MintOptions{Name: "edge-open"})
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+
+	got, err := store.GetEnrollment(limited.ID)
+	if err != nil {
+		t.Fatalf("GetEnrollment: %v", err)
+	}
+	if !got.Sandbox.Equal(gvisor) {
+		t.Errorf("stored limit = %+v, want %+v", got.Sandbox, gvisor)
+	}
+	got, err = store.GetEnrollment(open.ID)
+	if err != nil {
+		t.Fatalf("GetEnrollment: %v", err)
+	}
+	if got.Sandbox != nil {
+		t.Errorf("an enrollment with no limit read back as %+v", got.Sandbox)
+	}
+
+	all, err := store.ListEnrollments()
+	if err != nil {
+		t.Fatalf("ListEnrollments: %v", err)
+	}
+	seen := 0
+	for _, rec := range all {
+		switch rec.ID {
+		case limited.ID:
+			seen++
+			if !rec.Sandbox.Equal(gvisor) {
+				t.Errorf("listed limit = %+v, want %+v", rec.Sandbox, gvisor)
+			}
+		case open.ID:
+			seen++
+			if rec.Sandbox != nil {
+				t.Errorf("listed an open enrollment with limit %+v", rec.Sandbox)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("listed %d of the 2 enrollments", seen)
+	}
+
+	// A limit this build cannot enforce is refused at the mint, before
+	// anything is stored.
+	if _, _, err := remote.Mint(store, remote.MintOptions{Name: "edge-bad",
+		Sandbox: &executor.SandboxPin{Mode: executor.SandboxModeHost, Runtime: "runsc"}}); err == nil {
+		t.Fatal("Mint accepted a host limit naming a runtime")
 	}
 }

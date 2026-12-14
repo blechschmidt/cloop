@@ -6,6 +6,11 @@ package ui
 // the other end can actually do (Task 20307).
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/statedb"
@@ -199,4 +204,156 @@ func (s *Server) executorInventory(id string) sandboxTargetInfo {
 	info.virtProbed = remote.SupportsVirtualizationProbe(info.protocol)
 	info.virtualization = rex.AgentCapabilities().Virtualization
 	return info
+}
+
+// devicePinFor is the limit a device's own operator put on where its payloads
+// run (Task 20553): what its live session reported, or — while it is offline —
+// what its last hello stored. Nil for no limit, and for a device that never
+// said.
+func devicePinFor(row statedb.ExecutorRow, live *remote.Executor) *executor.SandboxPin {
+	if live != nil {
+		if caps, ok := live.AgentInventory(); ok {
+			return caps.SandboxPin.Normalized()
+		}
+	}
+	return storedSandboxPin(row.Capabilities)
+}
+
+// storedSandboxPin reads the limit out of a stored hello advertisement.
+func storedSandboxPin(raw json.RawMessage) *executor.SandboxPin {
+	if len(raw) == 0 {
+		return nil
+	}
+	var caps struct {
+		SandboxPin *executor.SandboxPin `json:"sandbox_pin"`
+	}
+	if json.Unmarshal(raw, &caps) != nil {
+		return nil
+	}
+	return caps.SandboxPin.Normalized()
+}
+
+// deviceSandboxPin is devicePinFor for one executor ID.
+func (s *Server) deviceSandboxPin(db *statedb.DB, id string) *executor.SandboxPin {
+	var live *remote.Executor
+	if hub, err := s.remoteHub(); err == nil && hub != nil {
+		if ex, ok := hub.Executor(id); ok {
+			live = ex
+		}
+	}
+	var row statedb.ExecutorRow
+	if db != nil {
+		if r, err := db.GetExecutor(id); err == nil {
+			row = r
+		}
+	}
+	return devicePinFor(row, live)
+}
+
+// applySandboxPins adds to each device's card the limit its enrollment asked
+// for, and the warning when that, the device's own limit and the hub's
+// settings do not agree (Task 20553). One query for the fleet, like
+// applySandboxModes; a failed one leaves the cards without the enrollment's
+// half, which claims nothing.
+func applySandboxPins(views []executorView, db *statedb.DB) []executorView {
+	if len(views) == 0 {
+		return views
+	}
+	enrolled := map[string]*executor.SandboxPin{}
+	if db != nil {
+		if rows, err := db.ListEnrollmentTokens(); err == nil {
+			for _, r := range rows {
+				if r.RedeemedAgentID != "" && r.Sandbox != nil {
+					enrolled[r.RedeemedAgentID] = r.Sandbox
+				}
+			}
+		}
+	}
+	for i := range views {
+		v := &views[i]
+		v.EnrolledSandbox = enrolled[v.ID]
+		if v.SandboxPin != nil {
+			v.SandboxPinLabel = v.SandboxPin.Describe()
+		}
+		v.SandboxPinIssue = sandboxPinIssue(*v)
+	}
+	return views
+}
+
+// sandboxPinIssue is the card's warning about a device's limit, or "".
+func sandboxPinIssue(v executorView) string {
+	if v.SandboxPin != nil && v.Sandbox != nil && v.Sandbox.Configured {
+		settings := executor.SandboxSettings{
+			Mode:    executor.SandboxMode(v.Sandbox.Mode),
+			Engine:  v.Sandbox.Engine,
+			Runtime: v.Sandbox.Runtime,
+			Image:   v.Sandbox.Image,
+			Network: v.Sandbox.Network,
+		}
+		if _, err := v.SandboxPin.Apply(settings); err != nil {
+			return "This executor's sandbox settings ask for " + settings.Describe() + ", and the device " +
+				"lets payloads run only " + v.SandboxPin.Where() + ", a limit only root on the device " +
+				"can change. Nothing is dispatched to it until they agree: edit Sandbox to match the limit, " +
+				"or reset it."
+		}
+	}
+	// Only once the device has said anything at all: a device enrolled a
+	// moment ago and not yet connected has reported no limit because it has
+	// reported nothing.
+	if v.EnrolledSandbox != nil && v.Inventory != nil && !v.SandboxPin.Satisfies(v.EnrolledSandbox) {
+		return "This device was enrolled to run payloads only " + v.EnrolledSandbox.Where() +
+			", and it now reports " + reportedLimit(v.SandboxPin) + ". Its " +
+			"operator changed the limit on the device, which is theirs to change: the hub holds it to what it " +
+			"reports. Re-install it with " + strings.Join(v.EnrolledSandbox.Args(), " ") + " to restore the limit."
+	}
+	return ""
+}
+
+// reportedLimit names what a device reports, for "it now reports …".
+func reportedLimit(p *executor.SandboxPin) string {
+	if !p.Pinned() {
+		return "no limit"
+	}
+	return "a limit to " + p.Describe()
+}
+
+// describePinOrNone renders a reported limit for a sentence.
+func describePinOrNone(p *executor.SandboxPin) string {
+	if !p.Pinned() {
+		return "no limit"
+	}
+	return "only " + p.Where()
+}
+
+// sandboxPinAudit is how an audit row records a limit: its words and its
+// flags, or "none".
+func sandboxPinAudit(p *executor.SandboxPin) string {
+	if !p.Pinned() {
+		return "none"
+	}
+	return strings.Join(p.Args(), " ")
+}
+
+// auditSandboxPinChange records a device reporting a different limit than it
+// last did (Task 20553). Best-effort, like every emitter.
+func auditSandboxPinChange(db *statedb.DB, agent remote.AgentRecord, before, after *executor.SandboxPin) {
+	if db == nil || before.Equal(after) {
+		return
+	}
+	detail := map[string]any{
+		"from": sandboxPinAudit(before),
+		"to":   sandboxPinAudit(after),
+		"name": agent.Name,
+	}
+	if rec, err := db.GetEnrollmentToken(agent.EnrollmentID); err == nil && rec.Sandbox != nil {
+		detail["enrolled"] = sandboxPinAudit(rec.Sandbox)
+	}
+	statedb.AuditExecutorLifecycle(db, statedb.ExecutorAuditInput{
+		Action:     "sandbox_pin",
+		ExecutorID: agent.AgentID,
+		Actor:      "agent:" + agent.AgentID,
+		Detail:     detail,
+	})
+	fmt.Fprintf(os.Stderr, "ui: executor %s (%s) reports a new limit on where its payloads run: %s (was: %s)\n",
+		agent.AgentID, agent.Name, describePinOrNone(after), describePinOrNone(before))
 }

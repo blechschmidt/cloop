@@ -135,6 +135,20 @@ type executorView struct {
 	// same as host mode, and the card renders the two differently: an unset
 	// remote device is one whose containment nobody has decided.
 	Sandbox *executorSandboxSummary `json:"sandbox,omitempty"`
+	// SandboxPin is the limit the device's own operator put on where its
+	// payloads run (Task 20553), as its live session reports it or, offline,
+	// as its last hello did; SandboxPinLabel says it in words. Nil when the
+	// device sets none and the hub's Sandbox settings decide.
+	SandboxPin      *executor.SandboxPin `json:"sandbox_pin,omitempty"`
+	SandboxPinLabel string               `json:"sandbox_pin_label,omitempty"`
+	// EnrolledSandbox is the limit the device's enrollment asked for, nil
+	// when it asked for none.
+	EnrolledSandbox *executor.SandboxPin `json:"enrolled_sandbox,omitempty"`
+	// SandboxPinIssue is the warning when the two disagree: the hub's
+	// Sandbox settings contradict the device's limit, so nothing is
+	// dispatched to it, or the device no longer reports the limit it was
+	// enrolled with.
+	SandboxPinIssue string `json:"sandbox_pin_issue,omitempty"`
 	// IsolationEvidence is the executor's isolation claim against what the
 	// isolation probe found under its runtime (Task 20439): "claims kata,
 	// runs on the host kernel". Nil for an executor whose payloads run under
@@ -930,6 +944,9 @@ func (s *Server) handleExecutorsList(w http.ResponseWriter, r *http.Request) {
 	// an executor that failed to register is exactly the one whose configured
 	// containment an operator is trying to account for.
 	resp.Executors = applySandboxModes(resp.Executors, db)
+	// And each device's own limit on it, after the hub's settings so the two
+	// can be compared (Task 20553).
+	resp.Executors = applySandboxPins(resp.Executors, db)
 	resp.Executors = applyVirtualExecutors(resp.Executors, db)
 	resp.Executors = s.applyAudience(r, resp.Executors, db)
 	resp.Executors = s.applyPoolRunners(resp.Executors)
@@ -977,6 +994,17 @@ type enrollRequest struct {
 	TTLMinutes  int               `json:"ttl_minutes"`
 	WorkDirRoot string            `json:"workdir_root"`
 	Labels      map[string]string `json:"labels"`
+	// Sandbox asks the device to limit where it runs payloads (Task 20553):
+	// mode host or container, and for container optionally the only engine
+	// and runtime allowed. Omitted, or mode "" or "hub", asks for no limit.
+	Sandbox *enrollSandboxRequest `json:"sandbox,omitempty"`
+}
+
+// enrollSandboxRequest is the limit an enrollment asks its device for.
+type enrollSandboxRequest struct {
+	Mode    string `json:"mode"`
+	Engine  string `json:"engine,omitempty"`
+	Runtime string `json:"runtime,omitempty"`
 }
 
 // enrollResponse carries the one and only sight of the token.
@@ -1020,6 +1048,11 @@ type enrollResponse struct {
 	// than hard-coded in the frontend so the CLI and the UI cannot drift on
 	// what they promise about recoverability.
 	Notice string `json:"notice"`
+	// Sandbox is the limit the device is asked for (Task 20553), and
+	// SandboxNote says in words what both commands set on the device and
+	// what follows from it. Both absent for an enrollment without a limit.
+	Sandbox     *executor.SandboxPin `json:"sandbox,omitempty"`
+	SandboxNote string               `json:"sandbox_note,omitempty"`
 }
 
 // handleExecutorEnroll serves POST /api/executors/enroll.
@@ -1066,6 +1099,18 @@ func (s *Server) handleExecutorEnroll(w http.ResponseWriter, r *http.Request) {
 	if err := executor.ValidateLabels(executor.NormalizeLabels(req.Labels)); err != nil {
 		jsonErr(w, "labels: "+err.Error(), http.StatusBadRequest)
 		return
+	}
+	// The limit to ask the device for (Task 20553), checked as the device's
+	// own installer will check it, so the command never carries one it
+	// refuses.
+	var sandboxPin *executor.SandboxPin
+	if req.Sandbox != nil {
+		pin, err := executor.ParseSandboxPin(req.Sandbox.Mode, req.Sandbox.Engine, req.Sandbox.Runtime)
+		if err != nil {
+			jsonErr(w, "sandbox: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		sandboxPin = pin
 	}
 
 	// Admission (Task 20182). Enrolling a device grants it the right to run
@@ -1116,6 +1161,7 @@ func (s *Server) handleExecutorEnroll(w http.ResponseWriter, r *http.Request) {
 		Labels:      req.Labels,
 		Server:      serverURL,
 		Pin:         pin,
+		Sandbox:     sandboxPin,
 		// The minting identity. MintOptions has always had the field and
 		// this handler has never filled it, so every enrolment made from the
 		// panel was attributed to nobody. The executor quota is accounted
@@ -1150,9 +1196,16 @@ func (s *Server) handleExecutorEnroll(w http.ResponseWriter, r *http.Request) {
 		Notice: "This token is shown once and cannot be recovered — only its hash is stored. " +
 			"It is single-use and expires at the time above. If it leaks, revoke it from this panel.",
 	}
+	if rec.Sandbox != nil {
+		resp.Sandbox = rec.Sandbox
+		resp.SandboxNote = "Both commands limit the device to running payloads only " +
+			rec.Sandbox.Where() + ", with " + strings.Join(rec.Sandbox.Args(), " ") + ". The device " +
+			"enforces the limit itself and refuses to enroll without it; once it is installed, only root " +
+			"on the device can change it, and this hub refuses sandbox settings for it that contradict it."
+	}
 	if s.requestIsTLS(r) {
 		src := bootstrapSource(r.Context())
-		resp.InstallCommand = s.installCommandFor(r, encoded, rec.ID, src)
+		resp.InstallCommand = s.installCommandFor(r, encoded, rec.ID, src, rec.Sandbox)
 		resp.InstallChannel = executor.ChannelStable
 		if src.Edge {
 			resp.InstallChannel = executor.ChannelEdge
@@ -1180,6 +1233,7 @@ func (s *Server) handleExecutorEnroll(w http.ResponseWriter, r *http.Request) {
 			"expires_at":   rec.ExpiresAt.UTC().Format(time.RFC3339),
 			"workdir_root": rec.WorkDirRoot,
 			"labels":       rec.Labels,
+			"sandbox":      sandboxPinAudit(rec.Sandbox),
 		},
 	})
 	s.broadcastAuditAppend("enroll")
@@ -2131,6 +2185,9 @@ func jsonWorkloadErr(w http.ResponseWriter, err error) {
 // cannot carry out as configured — as opposed to failing to try.
 var executorRefusals = []error{
 	executor.ErrUnsupported,
+	// A device whose own operator limited where its payloads run, and an
+	// executor whose settings here ask for something else (Task 20553).
+	executor.ErrSandboxPinned,
 	executor.ErrRevocationUnsupported,
 	// A device that runs payloads on its own host without the project's
 	// harness, which it could not or was not allowed to install (Task 20450:

@@ -420,6 +420,9 @@
         if (!parts.length) parts.push('This device reported no container engine at its last connect.');
         engineHint.textContent = parts.join(' ');
       }
+      // The device's own limit (Task 20553): the fields it fixes are locked to
+      // it, and the warning line says why. The rest stay this hub's to choose.
+      _execSandboxLock(d);
       if (d && d.warning) _execSandboxWarn(d.warning);
       // What the runtime saved last was found to be (Task 20439): the name is a
       // claim, and this is the probe's answer to it.
@@ -430,6 +433,74 @@
         iso.innerHTML = e ? 'Isolation: ' + _isoChip(e) + ' ' + esc(_isoWhen(e)) : '';
       }
       _execSandboxSyncFields();
+    }
+
+    // _execSandboxLock disables what a device's own limit fixes and says so. A
+    // field the limit leaves open stays editable: the device fills in only what
+    // the hub leaves unset, and refuses only a contradiction.
+    function _execSandboxLock(d) {
+      const pin = (d && d.device_limit) || null;
+      const mode = document.getElementById('execSandboxMode');
+      const engine = document.getElementById('execSandboxEngine');
+      const rt = document.getElementById('execSandboxRuntime');
+      const clear = document.getElementById('execSandboxClear');
+      // A locked text input looks like the locked selects (select:disabled in
+      // app.css); styled here so first paint carries no rule for it.
+      const lock = (el, on, why) => {
+        if (!el) return;
+        el.disabled = on;
+        el.title = on ? why : '';
+        if (el.tagName === 'INPUT') {
+          el.style.opacity = on ? '.5' : '';
+          el.style.cursor = on ? 'not-allowed' : '';
+        }
+      };
+      [mode, engine, rt].forEach(el => lock(el, false, ''));
+      if (clear) clear.disabled = false;
+      const lockNote = document.getElementById('execSandboxLimit');
+      if (!pin) {
+        if (lockNote) lockNote.style.display = 'none';
+        return;
+      }
+      const why = 'Set on the device by its operator: only root on the device can change it.';
+      if (mode) {
+        if (!mode.value) mode.value = pin.mode;
+        // A stored mode that contradicts the limit stays editable, so the
+        // admin can bring it within the limit.
+        lock(mode, mode.value === pin.mode, why);
+      }
+      if (engine && pin.engine) { engine.value = pin.engine; lock(engine, true, why); }
+      if (rt && pin.runtime) { rt.value = pin.runtime; lock(rt, true, why); }
+      if (lockNote) {
+        lockNote.style.display = '';
+        lockNote.textContent = 'This device’s operator limited its payloads to '
+          + (d.device_limit_label || pin.mode) + ' when they installed it (' + _pinFlags(pin) + '). This hub '
+          + 'cannot change the limit: what it fixes is locked below, and settings that contradict it are refused.'
+          + (d.effective ? ' Payloads here run in: ' + _pinEffective(d.effective) + '.' : '');
+      }
+      // "Never configured" would say the driver's old default applies, and it
+      // does not: the device's limit fills in what it fixes.
+      const hint = document.getElementById('execSandboxModeHint');
+      if (hint && !(d && d.configured)) {
+        hint.textContent = 'Not configured on this hub: the device’s own limit decides what it fixes.';
+      }
+    }
+
+    function _pinFlags(pin) {
+      let f = '--sandbox ' + pin.mode;
+      if (pin.engine) f += ' --sandbox-engine ' + pin.engine;
+      if (pin.runtime) f += ' --sandbox-runtime ' + pin.runtime;
+      return f;
+    }
+
+    function _pinEffective(e) {
+      if (e.mode !== 'container') return 'the device’s own host';
+      const parts = ['a container'];
+      if (e.engine) parts.push('engine ' + e.engine);
+      if (e.runtime) parts.push('runtime ' + e.runtime);
+      if (e.image) parts.push('image ' + e.image);
+      parts.push('network ' + (e.network || 'none'));
+      return parts.join(', ');
     }
 
     // _execSandboxSyncFields shows the container fields only for container mode.
@@ -631,6 +702,14 @@
       if (d.device_firewall) {
         h += '<div class="form-hint" style="margin-bottom:10px"><b>Device firewall</b>: ' + esc(_fwSum(d.device_firewall))
           + '. Each virtual executor’s network must fit inside it.</div>';
+      }
+      // The device's own limit on where payloads run (Task 20553): every
+      // virtual executor's sandbox has to keep within it, and a save that does
+      // not is refused.
+      if (d.device_limit) {
+        h += '<div class="form-hint" style="margin-bottom:10px"><b>Device limit</b>: '
+          + esc(d.device_limit_label || d.device_limit.mode) + ', set by the device’s operator ('
+          + esc(_pinFlags(d.device_limit)) + '). Each virtual executor’s sandbox must keep within it.</div>';
       }
       h += (d.virtual_executors || []).map((v, i) => '<div class="exec-chips">'
         + '<span class="exec-chip' + (v.id === execVx.edit ? ' pos' : '') + '">' + esc(v.name) + ' · ' + esc(v.id) + '</span>'
@@ -1394,7 +1473,32 @@
       if (root) root.value = '';
       const labels = document.getElementById('enrollLabels');
       if (labels) labels.value = '';
+      ['enrollSandboxMode', 'enrollSandboxEngine', 'enrollSandboxRuntime'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      onEnrollSandboxChange();
       openOverlay('enroll-overlay', {dismiss: closeEnrollModal, focus: name});
+    }
+
+    // onEnrollSandboxChange shows the engine and runtime only for a container
+    // limit, and says what the chosen limit means for the device (Task 20553).
+    function onEnrollSandboxChange() {
+      const mode = (document.getElementById('enrollSandboxMode') || {}).value || '';
+      const box = document.getElementById('enrollSandboxContainer');
+      if (box) box.style.display = mode === 'container' ? '' : 'none';
+      const hint = document.getElementById('enrollSandboxHint');
+      if (!hint) return;
+      if (!mode) {
+        hint.textContent = 'This hub chooses per device in its Sandbox panel, and can change it later.';
+        return;
+      }
+      hint.textContent = 'A limit the device enforces itself. The install command sets it with --sandbox '
+        + 'flags you can read before you run it, and the device refuses to enroll without it. Once it is '
+        + 'installed only root on the device can change it: this hub cannot, and its Sandbox panel chooses '
+        + 'only within it.' + (mode === 'host'
+          ? ' Payloads then run with the agent’s own privileges and filesystem, and never in a container.'
+          : '');
     }
 
     function closeEnrollModal() {
@@ -1419,6 +1523,16 @@
         if (errEl) { errEl.textContent = e.message; errEl.style.display = 'block'; }
         return;
       }
+      // The limit to ask the device for (Task 20553); the hub checks it as the
+      // device's installer will.
+      const sbMode = (document.getElementById('enrollSandboxMode') || {}).value || '';
+      if (sbMode) {
+        body.sandbox = {mode: sbMode};
+        if (sbMode === 'container') {
+          body.sandbox.engine = (document.getElementById('enrollSandboxEngine') || {}).value || '';
+          body.sandbox.runtime = ((document.getElementById('enrollSandboxRuntime') || {}).value || '').trim();
+        }
+      }
       if (errEl) errEl.style.display = 'none';
       if (btn) btn.disabled = true;
 
@@ -1436,6 +1550,11 @@
         if (cmd) cmd.textContent = d.command || '';
         const notice = document.getElementById('enrollNotice');
         if (notice) notice.textContent = d.notice || '';
+        // What the commands below set on the device, when a limit was asked for.
+        const sbNote = document.getElementById('enrollSandboxNote');
+        const sbText = document.getElementById('enrollSandboxNoteText');
+        if (sbText) sbText.textContent = d.sandbox_note || '';
+        if (sbNote) sbNote.style.display = d.sandbox_note ? 'flex' : 'none';
 
         // The installer snippet is present only when the hub is served over
         // HTTPS: /install.sh refuses plaintext, so showing the command anyway
@@ -1943,7 +2062,7 @@
       closeExecutorFirewall, saveExecutorFirewall, clearExecutorFirewall, openExecutorLimits,
       closeExecutorLimits, saveExecutorLimits, clearExecutorLimits, openExecutorAudience,
       closeExecutorAudience, addExecutorAudience, removeExecutorAudience, onExecAudienceKindChange, openExecutorLabels,
-      closeExecutorLabels, saveExecutorLabels, openEnrollModal,
+      closeExecutorLabels, saveExecutorLabels, openEnrollModal, onEnrollSandboxChange,
       closeEnrollModal, submitEnroll, copyEnrollCommand, copyEnrollInstall, upgradeExecutor,
       editFleetAutoUpdate, revokeExecutor, cordonExecutor, uncordonExecutor, drainExecutor
     }, null, null, `
@@ -2073,6 +2192,36 @@
               <input class="form-input" id="enrollLabels" placeholder="region=eu, gpu=true" spellcheck="false">
               <div class="form-hint">What a grant to <code>label:region=eu</code> is matched against. Change them later with Labels on the device&#39;s card.</div>
             </div>
+            <div class="form-group">
+              <label class="form-label" for="enrollSandboxMode">Where payloads may run on the device</label>
+              <select class="form-select" id="enrollSandboxMode" data-change="onEnrollSandboxChange">
+                <option value="">Decided by this hub (change it any time in the device&#39;s Sandbox panel)</option>
+                <option value="container">Only in a container on the device</option>
+                <option value="host">Only on the device&#39;s own host</option>
+              </select>
+              <div class="form-hint" id="enrollSandboxHint">This hub chooses per device in its Sandbox panel, and can change it later.</div>
+            </div>
+            <div class="form-row" id="enrollSandboxContainer" style="display:none">
+              <div class="form-group" style="flex:1">
+                <label class="form-label" for="enrollSandboxEngine">Container engine</label>
+                <select class="form-select" id="enrollSandboxEngine">
+                  <option value="">Any the device has</option>
+                  <option value="docker">docker</option>
+                  <option value="podman">podman</option>
+                  <option value="nerdctl">nerdctl</option>
+                </select>
+              </div>
+              <div class="form-group" style="flex:1">
+                <label class="form-label" for="enrollSandboxRuntime">Container runtime</label>
+                <input class="form-input" id="enrollSandboxRuntime" list="enrollSandboxRuntimeList" placeholder="any" spellcheck="false">
+                <datalist id="enrollSandboxRuntimeList">
+                  <option value="runsc">runsc — gVisor userspace kernel</option>
+                  <option value="kata">kata — hypervisor, own guest kernel</option>
+                  <option value="runc">runc — host kernel, namespaces only</option>
+                  <option value="crun">crun — host kernel, namespaces only</option>
+                </datalist>
+              </div>
+            </div>
             <div id="enrollError" style="font-size:12px;color:var(--red);margin-bottom:8px;display:none"></div>
             <div class="modal-footer">
               <button class="btn" data-act="closeEnrollModal">Cancel</button>
@@ -2083,6 +2232,10 @@
             <div class="exec-banner warn" style="margin-bottom:12px">
               <span class="exec-banner-icon">&#9888;</span>
               <span id="enrollNotice"></span>
+            </div>
+            <div class="exec-banner" id="enrollSandboxNote" style="display:none;margin-bottom:12px">
+              <span class="exec-banner-icon">&#128274;</span>
+              <span id="enrollSandboxNoteText"></span>
             </div>
             <div class="form-group" id="enrollInstallGroup" style="display:none">
               <label class="form-label">Install as a service (recommended)</label>
@@ -2135,6 +2288,7 @@
           <h2 style="font-size:15px;font-weight:600;margin-bottom:2px">Sandbox</h2>
           <div id="execSandboxSub" style="font-family:monospace;font-size:11px;color:var(--muted);margin-bottom:16px"></div>
           <div id="execSandboxWarn" class="exec-sched-note" style="display:none;margin-bottom:14px"></div>
+          <div id="execSandboxLimit" class="exec-sched-note" style="display:none;margin-bottom:14px"></div>
 
           <div class="form-group">
             <label class="form-label" for="execSandboxMode">Where payloads run</label>
