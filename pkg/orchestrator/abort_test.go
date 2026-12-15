@@ -6,9 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	// The zone cases in TestParseResetTime need zoneinfo; embedding it in the
-	// test binary keeps them independent of the machine's /usr/share/zoneinfo.
-	_ "time/tzdata"
 )
 
 // The strings in this file are verbatim from cloop's own corrupted ledger —

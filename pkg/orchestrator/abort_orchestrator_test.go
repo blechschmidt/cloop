@@ -60,8 +60,8 @@ func TestRunPM_AbortedAgent_LeavesTaskPending(t *testing.T) {
 	}{
 		// Only clock-independent messages belong here: a dated reset like
 		// weeklyLimitDated lands in the past or the future depending on when
-		// the suite runs, so its parsing is pinned in TestParseResetTime with
-		// an injected clock instead.
+		// the suite runs, so its parsing is pinned in pkg/pm's
+		// TestParseResetTime with an injected clock instead.
 		{"usage limit with reset", limitResetAfternoon, AbortUsageLimit},
 		{"org monthly quota", orgMonthlyQuota, AbortQuotaExceeded},
 		{"harness refused under root", harnessRootRefusal, AbortHarnessRefusal},
