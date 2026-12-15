@@ -209,6 +209,17 @@ func TestAbortPauseReasonSeparatesRetryableFromOperatorWork(t *testing.T) {
 		t.Errorf("usage limit lost its reset: %v", usage.ResumesAt)
 	}
 
+	// A model's own limit is a window too (Task 20555): resumed at its reset
+	// when the usage API reported one, and left for a person when not.
+	model := abortPauseReason(Abort{Class: AbortModelLimit, Reason: "Fable limit reached", RetryAfter: reset})
+	if model.Code != pausereason.CodeUsageCap || model.ResumesAt == nil || !model.ResumesAt.Equal(reset) {
+		t.Errorf("model limit with a reset mapped to %+v, want usage_cap resuming at %v", model, reset)
+	}
+	unknown := abortPauseReason(Abort{Class: AbortModelLimit, Reason: "Fable limit reached"})
+	if unknown.Code != pausereason.CodeUsageCap || unknown.ResumesAt != nil || unknown.AutoResumable(reset.Add(24*time.Hour)) {
+		t.Errorf("model limit with no reset mapped to %+v, want a usage_cap nothing resumes by itself", unknown)
+	}
+
 	// The classes that need a human must never look auto-resumable, or the
 	// hub would restart a run into a rejected credential every five minutes.
 	for _, class := range []AbortClass{AbortQuotaExceeded, AbortAuth, AbortHarnessRefusal} {

@@ -108,6 +108,7 @@ func TestRunPM_LedgerRefusal_BlocksCompletionAndEvolve(t *testing.T) {
 		{"weekly limit", weeklyLimitDated, AbortUsageLimit},
 		{"org monthly quota", orgMonthlyQuota, AbortQuotaExceeded},
 		{"harness refused under root", harnessRootRefusal, AbortHarnessRefusal},
+		{"model limit", fableLimit, AbortModelLimit},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := tempDir(t)

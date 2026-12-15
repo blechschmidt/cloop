@@ -3526,6 +3526,30 @@ both before it starts and when the provider answers it with a limit message, so
 a plan that runs out of tasks as its window runs out pauses instead of
 ending as complete.
 
+Some plans limit one model on its own. Once the account's included Fable usage
+is spent and no usage credits cover more, Claude Code answers every request on
+Fable with *"You've reached your Fable limit. Switch to another model to
+continue."* A task that gets this answer goes back to pending too, and the run
+pauses at once instead of trying the next task against the same limit. The
+message has no reset time, so the run looks up Fable's weekly window in the
+usage API. If the API reports when it resets, the pause carries that time and
+the hub resumes the run then. If not, the run stays paused until you press
+**Run**. To carry on sooner, switch the project's model and press **Run**:
+the task that was cut off starts again from the tree it left.
+
+The credit limits in the same family are different, because none of them lifts
+on its own: a model that requires usage credits the account doesn't have,
+credits that have run out, a monthly spend limit, or a team's shared budget.
+Each of these pauses the run until someone switches the model or changes the
+account's billing.
+
+A run on an enrolled device or in a sandbox uses the cloop build of the
+executor, which may not recognise a newer message and record the task as done.
+When the run's results come back, the hub checks every task reported as done
+against the messages it knows. It reopens a task whose summary is one of them,
+notes that on the task and in the event history, and pauses the project for
+that limit instead of marking the plan complete.
+
 ```yaml
 ui:
   auto_resume_on_cap_reset: true   # the default; set false to require a human

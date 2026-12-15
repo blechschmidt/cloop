@@ -31,7 +31,6 @@ package orchestrator
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/logger"
@@ -43,42 +42,13 @@ import (
 // classifyStoredOutcome returns the abort record a task's stored summary
 // warrants, and whether that record was derived now rather than reused.
 //
-// Only done tasks are candidates: a failed or skipped task whose summary is a
-// refusal is already visible as not-complete, which is the state this sweep
-// exists to restore.
-//
-// An empty summary is deliberately not a signature. Live, an empty response is
-// an abort and the orchestrator classifies it as one. Stored, it only means no
-// summary was ever recorded — true of dozens of tasks in this project that
-// genuinely shipped (#174 and #20043 among them). Treating absence as evidence
-// here would reopen real work, so the sweep demands a recognisable refusal and
-// nothing less.
+// Only done tasks are candidates, and an empty summary is deliberately not a
+// signature: stored, it only means no summary was ever recorded — true of
+// dozens of tasks in this project that genuinely shipped (#174 and #20043 among
+// them). The rules are pm.StoredRefusal's, which the hub applies to what a run
+// on an executor reports as well (Task 20555).
 func classifyStoredOutcome(t *pm.Task) (rec *pm.TaskAbort, fresh bool) {
-	if t == nil || t.Status != pm.TaskDone {
-		return nil, false
-	}
-	if strings.TrimSpace(t.Result) == "" {
-		return nil, false
-	}
-	// A persisted record that still describes this exact summary is reused
-	// verbatim — that is the point of persisting it. The fingerprint is what
-	// makes the reuse safe: once the task runs again and its summary changes, the
-	// record stops matching and is re-derived below, so neither a stale
-	// classification nor a stale clearance can outlive the text it judged.
-	if pm.AbortAppliesTo(t.Abort, t.Result) {
-		return t.Abort, false
-	}
-	ab, ok := ClassifyAbort(t.Result)
-	if !ok || ab.Class == AbortEmptyOutput {
-		return nil, false
-	}
-	return &pm.TaskAbort{
-		Class:              string(ab.Class),
-		Reason:             ab.Reason,
-		Evidence:           ab.Evidence,
-		DetectedAt:         time.Now().UTC(),
-		SummaryFingerprint: pm.FingerprintSummary(t.Result),
-	}, true
+	return pm.StoredRefusal(t, time.Now())
 }
 
 // ClassifyStoredOutcome returns the abort record a task's stored summary

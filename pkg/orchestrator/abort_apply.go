@@ -100,6 +100,10 @@ func (o *Orchestrator) abortTask(s *state.ProjectState, task *pm.Task, ab Abort,
 
 	outcome := "it never ran, so it is not done"
 	switch ab.Class {
+	case AbortUsageLimit, AbortModelLimit:
+		// Cut off at the wall, which may be minutes into the work or before
+		// any of it: either way the attempt is not the task done.
+		outcome = "the limit cut it off, so it is not done; the next attempt starts from the tree it left"
 	case AbortUnfinishedTurn:
 		// It did run — it stopped before the end, which is a different thing
 		// to tell the person reading the task.
@@ -163,9 +167,15 @@ func (o *Orchestrator) abortTask(s *state.ProjectState, task *pm.Task, ab Abort,
 //   - A usage window whose reset the message named is waited out, up to
 //     ceiling. Beyond that — Claude's weekly limit is days away — pausing and
 //     letting the operator or the UI resume beats blocking a hub for a week.
-//   - A retryable abort with no parseable reset falls back to backoff.
+//   - A model's own limit whose reset is not known pauses at once: it is an
+//     allowance that reopens up to a week later, so a backoff would only send
+//     the next attempt into the same wall (Task 20555).
+//   - Any other retryable abort with no parseable reset falls back to backoff.
 func abortWait(ab Abort, now time.Time, ceiling, backoff time.Duration) (wait time.Duration, pause bool) {
 	if !ab.Class.Retryable() {
+		return 0, true
+	}
+	if ab.Class == AbortModelLimit && ab.RetryAfter.IsZero() {
 		return 0, true
 	}
 	wait = backoff
@@ -195,14 +205,19 @@ func abortWait(ab Abort, now time.Time, ceiling, backoff time.Duration) (wait ti
 // stop the run hitting again. mu, when the parallel loop passes it, guards the
 // state while the pause is written; it is not held during the wait.
 func (o *Orchestrator) scheduleAbortRetry(ctx context.Context, s *state.ProjectState, ab Abort, mu sync.Locker) (stop bool, err error) {
+	ab = o.withModelLimitReset(s, ab)
 	wait, pause := abortWait(ab, o.now(), o.abortWaitCeiling(), o.abortRetryBackoff())
 	if pause {
 		if err := o.pauseLocked(s, abortPauseReason(ab), "the pause ("+ab.Reason+")", mu); err != nil {
 			return true, err
 		}
-		if ab.RetryAfter.IsZero() {
+		switch {
+		case ab.Class == AbortModelLimit && ab.RetryAfter.IsZero():
+			color.New(color.FgYellow).Printf("⏸ Pausing run: %s. Switch the project's model and run cloop again, "+
+				"or run it again once the limit has reset.\n", ab.Reason)
+		case ab.RetryAfter.IsZero():
 			color.New(color.FgYellow).Printf("⏸ Pausing run: %s. Resolve it and run cloop again.\n", ab.Reason)
-		} else {
+		default:
 			color.New(color.FgYellow).Printf(
 				"⏸ Pausing run: %s; it does not reset until %s (%s away). "+
 					"A hub resumes it then (ui.auto_resume_on_cap_reset); without one, run cloop again after that.\n",
@@ -261,8 +276,13 @@ func (o *Orchestrator) abortRetryBackoff() time.Duration {
 // run. A usage window reopens on its own and carries the instant it does; the
 // classes that need an operator do not, and saying so is the difference
 // between a project the hub may resume and one it must not touch.
+//
+// A model's own limit is a usage cap as well: a window the plan meters for that
+// model, which reopens by itself. Its message does not say when, so the pause
+// carries a reset only when the usage API reported one (withModelLimitReset);
+// without one the hub leaves it for a person, who can switch the model.
 func abortPauseReason(ab Abort) pausereason.Reason {
-	if ab.Class == AbortUsageLimit {
+	if ab.Class == AbortUsageLimit || ab.Class == AbortModelLimit {
 		return pausereason.NewUntil(pausereason.CodeUsageCap, ab.Reason, ab.RetryAfter)
 	}
 	return pausereason.New(pausereason.CodeAbort, ab.Reason)

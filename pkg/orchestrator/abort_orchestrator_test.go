@@ -286,6 +286,24 @@ func TestAbortWait(t *testing.T) {
 			ab:       Abort{Class: AbortEmptyOutput},
 			wantWait: backoff,
 		},
+		{
+			// A model's own limit is a weekly allowance: a backoff would only
+			// send the next attempt into the same wall (Task 20555).
+			name:      "model limit with no known reset pauses at once",
+			ab:        Abort{Class: AbortModelLimit},
+			wantPause: true,
+		},
+		{
+			name:     "model limit about to reset is waited out",
+			ab:       Abort{Class: AbortModelLimit, RetryAfter: now.Add(25 * time.Minute)},
+			wantWait: 25 * time.Minute,
+		},
+		{
+			name:      "model limit days from its reset pauses until then",
+			ab:        Abort{Class: AbortModelLimit, RetryAfter: now.Add(3 * 24 * time.Hour)},
+			wantWait:  3 * 24 * time.Hour,
+			wantPause: true,
+		},
 	}
 
 	for _, tt := range tests {

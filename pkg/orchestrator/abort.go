@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/blechschmidt/cloop/pkg/pm"
 )
 
 // This file implements the "aborted" task outcome (Task 20211).
@@ -34,14 +34,24 @@ type AbortClass string
 const (
 	// AbortUsageLimit is a subscription or rate window the caller has
 	// exhausted. These carry a reset time and are retryable by waiting.
-	AbortUsageLimit AbortClass = "usage_limit"
+	AbortUsageLimit = AbortClass(pm.RefusalUsageLimit)
+	// AbortModelLimit is a limit on the model the run uses rather than on the
+	// plan: "You've reached your Fable limit. Switch to another model to
+	// continue." (Task 20555). Unrecognised, it recorded seven tasks in a row
+	// as done, six of them three seconds apart, and the plan as complete. The
+	// model's own window reopens by itself — but up to a week later, and its
+	// message does not say when — while any other model carries on at once.
+	// So the run pauses at once rather than spending another attempt on it,
+	// until the window's reset when the usage API knows it, and for a person
+	// otherwise.
+	AbortModelLimit = AbortClass(pm.RefusalModelLimit)
 	// AbortQuotaExceeded is a hard billing or organisation quota. Waiting
 	// out the current window does not help; a human has to raise the cap.
-	AbortQuotaExceeded AbortClass = "quota_exceeded"
+	AbortQuotaExceeded = AbortClass(pm.RefusalQuotaExceeded)
 	// AbortAuth is a credential the provider rejected.
-	AbortAuth AbortClass = "auth_refused"
+	AbortAuth = AbortClass(pm.RefusalAuth)
 	// AbortHarnessRefusal is the agent harness declining to start at all.
-	AbortHarnessRefusal AbortClass = "harness_refused"
+	AbortHarnessRefusal = AbortClass(pm.RefusalHarness)
 	// AbortEmptyOutput is a provider that returned successfully with nothing
 	// in it.
 	AbortEmptyOutput AbortClass = "empty_output"
@@ -61,7 +71,7 @@ const (
 	// a configuration fault — a firewall, a resolver, a proxy — that the next
 	// attempt will meet again. Pausing names it; retrying every minute would
 	// burn the plan against it.
-	AbortNetwork AbortClass = "network_unreachable"
+	AbortNetwork = AbortClass(pm.RefusalNetwork)
 	// AbortUnfinishedTurn is an agent that ended its turn while waiting on
 	// work it had started — "the suite is still running; I'll commit when it
 	// reports" — and did not finish when given the turn back (Task 20349). In
@@ -111,6 +121,9 @@ type Abort struct {
 	// RetryAfter is when the limit lifts, when the message says so. Zero
 	// otherwise.
 	RetryAfter time.Time
+	// Model is the model a model limit names ("Fable"), which is how its
+	// reset is looked up in the usage API.
+	Model string
 	// Details are extra fields for the abort's event-journal row: what an
 	// uncommitted_work abort found outstanding, for one.
 	Details map[string]any
@@ -124,282 +137,37 @@ func (a Abort) String() string {
 		a.RetryAfter.UTC().Format(time.RFC1123))
 }
 
-// abortShortOutput bounds what counts as "the message is the whole response".
-// Every corrupted summary in the ledger is a single line under 80 bytes; the
-// margin is for harnesses that wrap a refusal in a little framing.
-const abortShortOutput = 2000
-
-// abortTailLines is how far back from the end a long response is scanned,
-// matching pm.CheckTaskSignal's convention: a real refusal is the last thing
-// an agent says, and scanning the whole body would trip on any transcript
-// that merely discusses rate limits — including this project's own tasks
-// about rate limiting.
-const abortTailLines = 5
-
-// abortPattern is one recognised refusal. Matching is on a lowercased scan
-// region, so needles must be lowercase.
-type abortPattern struct {
-	class  AbortClass
-	needle string
-	// re, when set, is matched instead of needle: for a refusal the harness
-	// has worded more than one way, and is likely to reword again.
-	re     *regexp.Regexp
-	reason string
-	// wholeOnly restricts the pattern to responses that are *entirely* the
-	// message. Harness refusals happen before the agent produces anything,
-	// so they are never a postscript to real work — and their needles
-	// ("command not found") are common enough in genuine transcripts that
-	// tail matching alone would misfire.
-	wholeOnly bool
-}
-
-// abortPatterns is scanned in order, so specific entries precede general ones:
-// "hit your org's monthly usage limit" is a quota, not the retryable
-// five-hour window that the broader "usage limit" needle would classify it as.
-var abortPatterns = []abortPattern{
-	// --- Hard quotas: waiting does not help. ---
-	{class: AbortQuotaExceeded, needle: "org's monthly usage limit", reason: "organisation monthly usage limit reached"},
-	{class: AbortQuotaExceeded, needle: "org monthly usage limit", reason: "organisation monthly usage limit reached"},
-	{class: AbortQuotaExceeded, needle: "monthly usage limit", reason: "monthly usage limit reached"},
-	{class: AbortQuotaExceeded, needle: "credit balance is too low", reason: "provider credit balance exhausted"},
-	{class: AbortQuotaExceeded, needle: "insufficient_quota", reason: "provider reported insufficient quota"},
-	{class: AbortQuotaExceeded, needle: "exceeded your current quota", reason: "provider quota exceeded"},
-	{class: AbortQuotaExceeded, needle: "quota exceeded", reason: "provider quota exceeded"},
-	{class: AbortQuotaExceeded, needle: "billing_hard_limit_reached", reason: "provider billing limit reached"},
-
-	// --- Usage windows: retryable once the window rolls over. ---
-	{class: AbortUsageLimit, needle: "hit your weekly limit", reason: "weekly subscription limit reached"},
-	{class: AbortUsageLimit, needle: "hit your 5-hour limit", reason: "five-hour subscription limit reached"},
-	// Claude Code's current name for the five-hour window. Missing it is how
-	// a task the limit cut off 39 minutes in was recorded as done, summary
-	// "You've hit your session limit · resets 11:30pm (UTC)" (Task 20440).
-	{class: AbortUsageLimit, needle: "hit your session limit", reason: "five-hour session limit reached"},
-	{class: AbortUsageLimit, needle: "hit your usage limit", reason: "subscription usage limit reached"},
-	{class: AbortUsageLimit, needle: "hit your limit", reason: "subscription limit reached"},
-	{class: AbortUsageLimit, needle: "usage limit reached", reason: "subscription usage limit reached"},
-	// The shapes behind the wordings above, for the next one. The window's
-	// name has changed before ("5-hour" became "session"), and each rename
-	// the needles did not know closed tasks as done. Anchored on the
-	// harness's own phrasing — "you've hit your", "limit reached · resets" —
-	// rather than on "limit", which any transcript about rate limiting says.
-	{class: AbortUsageLimit, re: regexp.MustCompile(`\byou(?:'|’|)ve hit your (?:[a-z0-9]+[ -]){1,3}limit\b|\byou have hit your (?:[a-z0-9]+[ -]){1,3}limit\b`), reason: "subscription limit reached"},
-	{class: AbortUsageLimit, re: regexp.MustCompile(`\blimit reached\s*[·∙•|-]\s*resets?\b`), reason: "subscription limit reached"},
-	{class: AbortUsageLimit, needle: "rate limit exceeded", reason: "provider rate limit exceeded"},
-	{class: AbortUsageLimit, needle: "rate_limit_error", reason: "provider rate limit exceeded"},
-	{class: AbortUsageLimit, needle: "too many requests", reason: "provider rate limit exceeded"},
-	{class: AbortUsageLimit, needle: "overloaded_error", reason: "provider overloaded"},
-
-	// --- Credentials. ---
-	{class: AbortAuth, needle: "authentication_error", reason: "provider rejected the credentials"},
-	{class: AbortAuth, needle: "invalid api key", reason: "provider rejected the API key"},
-	{class: AbortAuth, needle: "invalid x-api-key", reason: "provider rejected the API key"},
-	{class: AbortAuth, needle: "invalid bearer token", reason: "provider rejected the bearer token"},
-	{class: AbortAuth, needle: "oauth token has expired", reason: "OAuth token expired — re-authenticate"},
-	{class: AbortAuth, needle: "oauth authentication is currently not supported", reason: "provider refused OAuth authentication"},
-	{class: AbortAuth, needle: "please run /login", reason: "harness requires re-authentication"},
-	{class: AbortAuth, needle: "invalid_api_key", reason: "provider rejected the API key"},
-	{class: AbortAuth, needle: "401 unauthorized", reason: "provider returned 401 Unauthorized"},
-	{class: AbortAuth, needle: "403 forbidden", reason: "provider returned 403 Forbidden"},
-
-	// --- The provider could not be reached at all. ---
-	{class: AbortNetwork, needle: "can't reach the api server", reason: "the harness could not reach the provider's API — check the sandbox's network, firewall and DNS"},
-	{class: AbortNetwork, needle: "api error: connection error", reason: "the harness lost its connection to the provider's API"},
-	// Whole responses only: a transcript about DNS may well end on the
-	// resolver's error code without being one.
-	{class: AbortNetwork, needle: "eai_again", reason: "the harness could not resolve the provider's API host (DNS)", wholeOnly: true},
-
-	// --- Harness refused to start. ---
-	{class: AbortHarnessRefusal, needle: "cannot be used with root/sudo", reason: "harness refused to run under root/sudo", wholeOnly: true},
-	{class: AbortHarnessRefusal, needle: "dangerously-skip-permissions cannot be used", reason: "harness refused --dangerously-skip-permissions", wholeOnly: true},
-	{class: AbortHarnessRefusal, needle: "command not found", reason: "agent harness binary not found", wholeOnly: true},
-	{class: AbortHarnessRefusal, needle: "executable file not found", reason: "agent harness binary not found", wholeOnly: true},
-	{class: AbortHarnessRefusal, needle: "no such file or directory", reason: "agent harness could not start", wholeOnly: true},
-}
-
 // ClassifyAbort decides whether an agent's output is a provider or harness
 // refusal rather than work. It never inspects a response that signalled
 // TASK_DONE — callers must check the signal first, because a completed task is
 // allowed to *discuss* rate limits (several in this very project do).
+//
+// The refusals themselves are pm.ClassifyRefusal's, which the hub reads too
+// when it merges what a run on an executor reports (Task 20555). An empty
+// response is the one abort decided here: live, it is a provider that answered
+// with nothing.
 func ClassifyAbort(output string) (Abort, bool) {
 	return classifyAbortAt(output, time.Now())
 }
 
 func classifyAbortAt(output string, now time.Time) (Abort, bool) {
-	trimmed := strings.TrimSpace(output)
-	if trimmed == "" {
+	if strings.TrimSpace(output) == "" {
 		return Abort{
 			Class:  AbortEmptyOutput,
 			Reason: "provider returned empty output",
 		}, true
 	}
-
-	whole := len(trimmed) <= abortShortOutput
-	region := trimmed
-	if !whole {
-		region = tailLines(trimmed, abortTailLines)
+	r, ok := pm.ClassifyRefusal(output, now)
+	if !ok {
+		return Abort{}, false
 	}
-	lower := strings.ToLower(region)
-
-	for _, p := range abortPatterns {
-		if p.wholeOnly && !whole {
-			continue
-		}
-		if !p.matches(lower) {
-			continue
-		}
-		ab := Abort{
-			Class:    p.class,
-			Reason:   p.reason,
-			Evidence: excerpt(region, p.matches),
-		}
-		// Only usage windows publish a reset time; a quota message that
-		// happens to contain a date is not a window that will reopen.
-		if p.class == AbortUsageLimit {
-			if t, ok := parseResetTime(region, now); ok {
-				ab.RetryAfter = t
-			}
-		}
-		return ab, true
-	}
-	return Abort{}, false
-}
-
-// tailLines returns the last n non-discarded lines of s.
-func tailLines(s string, n int) string {
-	lines := strings.Split(s, "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
-}
-
-// matches reports whether the pattern occurs in lower, a lowercased region.
-func (p abortPattern) matches(lower string) bool {
-	if p.re != nil {
-		return p.re.MatchString(lower)
-	}
-	return strings.Contains(lower, p.needle)
-}
-
-// excerpt returns the first line the pattern matches, trimmed and bounded, so
-// the event journal records the provider's own words.
-func excerpt(region string, matches func(lower string) bool) string {
-	for _, line := range strings.Split(region, "\n") {
-		if matches(strings.ToLower(line)) {
-			return truncate(strings.TrimSpace(line), 200)
-		}
-	}
-	return truncate(strings.TrimSpace(region), 200)
-}
-
-// resetTimeRe matches the reset clause of a usage-limit message. The observed
-// shapes are "resets 2:50pm (UTC)", "resets 10pm (UTC)" and
-// "resets Aug 28, 10pm (UTC)"; the optional leading month/day group covers the
-// third without requiring a separate pattern. The parenthesised zone is
-// captured too: the harness renders the time in its own zone and names it.
-var resetTimeRe = regexp.MustCompile(
-	`(?i)resets?\s+(?:at\s+)?(?:([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([^()]{1,64})\))?`)
-
-var monthByPrefix = map[string]time.Month{
-	"jan": time.January, "feb": time.February, "mar": time.March,
-	"apr": time.April, "may": time.May, "jun": time.June,
-	"jul": time.July, "aug": time.August, "sep": time.September,
-	"oct": time.October, "nov": time.November, "dec": time.December,
-}
-
-// parseResetTime extracts when a usage window reopens. It returns false
-// whenever the message does not carry an unambiguous time — a wrong guess
-// would either hot-loop against the wall or park the run for hours, and
-// falling back to the caller's default backoff is better than either.
-func parseResetTime(msg string, now time.Time) (time.Time, bool) {
-	m := resetTimeRe.FindStringSubmatch(msg)
-	if m == nil {
-		return time.Time{}, false
-	}
-	monthStr, dayStr, hourStr, minStr, ampm, zone := m[1], m[2], m[3], m[4], strings.ToLower(m[5]), m[6]
-
-	hour, err := strconv.Atoi(hourStr)
-	if err != nil {
-		return time.Time{}, false
-	}
-	minute := 0
-	if minStr != "" {
-		if minute, err = strconv.Atoi(minStr); err != nil {
-			return time.Time{}, false
-		}
-	}
-	switch ampm {
-	case "am":
-		if hour == 12 {
-			hour = 0
-		}
-	case "pm":
-		if hour != 12 {
-			hour += 12
-		}
-	case "":
-		// A bare hour is already 24-hour; anything above 23 is not a time.
-	}
-	if hour > 23 || minute > 59 {
-		return time.Time{}, false
-	}
-
-	loc := resetZone(zone)
-	nowIn := now.In(loc)
-
-	if monthStr != "" && dayStr != "" {
-		month, ok := monthByPrefix[strings.ToLower(monthStr)[:3]]
-		if !ok {
-			return time.Time{}, false
-		}
-		day, err := strconv.Atoi(dayStr)
-		if err != nil || day < 1 || day > 31 {
-			return time.Time{}, false
-		}
-		t := time.Date(nowIn.Year(), month, day, hour, minute, 0, 0, loc)
-		// A date that already passed by more than a month is last year's
-		// rendering of next year's reset (a December message naming January).
-		if t.Before(nowIn.Add(-31 * 24 * time.Hour)) {
-			t = t.AddDate(1, 0, 0)
-		}
-		return t, true
-	}
-
-	// Time only: the next occurrence of that clock time.
-	t := time.Date(nowIn.Year(), nowIn.Month(), nowIn.Day(), hour, minute, 0, 0, loc)
-	if !t.After(nowIn) {
-		t = t.AddDate(0, 0, 1)
-	}
-	return t, true
-}
-
-// resetZone is the zone a reset clause's clock time is in.
-//
-// The harness renders the reset in its own time zone and names it in
-// parentheses — "(UTC)" on a host set to UTC, as this hub's is, but
-// "(Europe/Berlin)" on a developer's laptop. Reading every one as UTC put the
-// wait out by the host's offset: east of Greenwich the run came back hours
-// late, and west of it too early — or, when the clock time looked already
-// past, a day late (Task 20440).
-//
-// A zone that is missing or cannot be loaded — an abbreviation, a host without
-// zoneinfo — is read as UTC, as before, and the caller's ceiling bounds the
-// damage.
-func resetZone(name string) *time.Location {
-	name = strings.TrimSpace(name)
-	if name == "" || strings.EqualFold(name, "utc") {
-		return time.UTC
-	}
-	// To LoadLocation "Local" means this process's zone, which is no zone a
-	// harness prints.
-	if strings.EqualFold(name, "local") {
-		return time.UTC
-	}
-	loc, err := time.LoadLocation(name)
-	if err != nil {
-		return time.UTC
-	}
-	return loc
+	return Abort{
+		Class:      AbortClass(r.Class),
+		Reason:     r.Reason,
+		Evidence:   r.Evidence,
+		RetryAfter: r.RetryAfter,
+		Model:      r.Model,
+	}, true
 }
 
 // CompletionEvidence is what a run left behind, and is the only thing that may

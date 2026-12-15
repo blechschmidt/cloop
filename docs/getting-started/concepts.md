@@ -226,13 +226,17 @@ a non-empty artifact. The agent's process exiting is not enough, because
 otherwise every refusal from a provider would count as a finished task
 (`pkg/orchestrator/abort.go`).
 
-If the output has no signal and is a recognisable refusal (a usage limit, a
-used-up quota, a rejected credential, a harness that wouldn't start), cloop
-treats it as an **abort**, not a failure. A failure says something about the
-work; an abort means there was no work to judge. The task goes back to
-`pending`, the event is logged under its own type, and the run waits for the
-limit to reset or pauses for you, instead of running the rest of the plan into
-the same limit.
+If the output has no signal and is a recognisable refusal (a usage limit, the
+limit on one model such as Fable, a used-up quota or credit balance, a
+rejected credential, a harness that wouldn't start), cloop treats it as an
+**abort**, not a failure. A failure says something about the work; an abort
+means there was no work to judge. The task goes back to `pending`, the event is
+logged under its own type, and the run waits for the limit to reset or pauses
+for you, instead of running the rest of the plan into the same limit. The list
+of refusals is in `pkg/pm/refusal.go`. A run on an executor decides with the
+cloop build the executor has, which can be older than the hub's, so the hub
+checks the tasks such a run reports as done against its own list and reopens
+any whose summary is a refusal.
 
 If the output has no signal and is a *question*, cloop asks the agent, at most
 twice, to decide for itself. If that doesn't settle it, the task fails; cloop

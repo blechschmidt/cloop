@@ -233,3 +233,44 @@ func TestModelWindowsAreShownNotEnforced(t *testing.T) {
 		t.Errorf("CheckExhaustedWindows = %+v", got)
 	}
 }
+
+// TestModelWindowFindsTheWindowARefusalNames: Claude Code names the model
+// whose own limit it hit ("You've reached your Fable limit"), and the
+// orchestrator looks up when that limit lifts by that name (Task 20555). The
+// usage API names the window after the model's family, so a version or the
+// "Claude" prefix still finds it, and Opus and Sonnet are found under the
+// fields they are filed in.
+func TestModelWindowFindsTheWindowARefusalNames(t *testing.T) {
+	reset := time.Date(2026, time.December, 18, 22, 0, 0, 0, time.UTC)
+	u := &ClaudeUsage{
+		SevenDayOpus: &UsageDetail{Utilization: 40, ResetsAt: reset.Add(time.Hour)},
+		SevenDayModels: []ModelWindow{
+			{Model: "Haiku", UsageDetail: UsageDetail{Utilization: 3, ResetsAt: reset.Add(-time.Hour)}},
+			{Model: "Fable", UsageDetail: UsageDetail{Utilization: 100, ResetsAt: reset}},
+		},
+	}
+	for _, name := range []string{"Fable", "fable", "Fable 5.1", "Claude Fable 5.2"} {
+		w := u.ModelWindow(name)
+		if w == nil || !w.ResetsAt.Equal(reset) || w.Utilization != 100 {
+			t.Errorf("ModelWindow(%q) = %+v, want Fable's window", name, w)
+		}
+	}
+	if w := u.ModelWindow("Opus"); w == nil || !w.ResetsAt.Equal(reset.Add(time.Hour)) {
+		t.Errorf("ModelWindow(Opus) = %+v, want the seven_day_opus window", w)
+	}
+	for _, name := range []string{"", "  ", "Mythos", "Sonnet"} {
+		if w := u.ModelWindow(name); w != nil {
+			t.Errorf("ModelWindow(%q) = %+v, want none", name, w)
+		}
+	}
+	var none *ClaudeUsage
+	if w := none.ModelWindow("Fable"); w != nil {
+		t.Errorf("a nil snapshot gave %+v", w)
+	}
+
+	// The window returned is a copy: the cached snapshot is shared.
+	u.ModelWindow("Fable").Utilization = 0
+	if u.SevenDayModels[1].Utilization != 100 {
+		t.Error("ModelWindow handed out the cached snapshot's own window")
+	}
+}

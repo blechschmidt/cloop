@@ -32,10 +32,11 @@ import (
 // TaskAbort records that a task's stored summary is a provider or harness
 // refusal rather than a description of work done.
 type TaskAbort struct {
-	// Class is the orchestrator's AbortClass as a string ("usage_limit",
-	// "quota_exceeded", "harness_refused", ...). It is kept as a plain string
-	// because the classifier lives in pkg/orchestrator, which imports this
-	// package; holding the typed value here would invert that dependency.
+	// Class is the refusal's class as a string ("usage_limit", "model_limit",
+	// "quota_exceeded", "harness_refused", ...): a RefusalClass, which is the
+	// orchestrator's AbortClass too. It is kept as a plain string because it
+	// is stored and sent as one, and a record a newer build wrote may name a
+	// class this one does not know.
 	Class string `json:"class"`
 	// Reason is operator-facing prose naming what the provider said.
 	Reason string `json:"reason"`

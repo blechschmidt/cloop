@@ -456,6 +456,7 @@ function fmtTaskLinks(t) {
 function abortClassLabel(cls) {
   switch (cls) {
     case 'usage_limit':     return 'provider usage limit';
+    case 'model_limit':     return 'model limit';
     case 'quota_exceeded':  return 'provider quota exhausted';
     case 'auth_refused':    return 'credentials rejected';
     case 'harness_refused': return 'agent harness refused to start';

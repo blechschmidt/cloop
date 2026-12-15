@@ -6059,10 +6059,14 @@ func (o *Orchestrator) evolvePM(ctx context.Context) (int, error) {
 	if err != nil || len(newTasks) == 0 {
 		// No tasks, and possibly not because the project is finished: a
 		// round sent into an exhausted window comes back as "You've hit your
-		// session limit · resets …". Only an answer with no tasks in it is
-		// asked, so a discovered task that merely mentions rate limits is
-		// never mistaken for a refusal.
-		if ab, refused := ClassifyAbort(result.Output); refused && ab.Class == AbortUsageLimit {
+		// session limit · resets …", one sent on a model whose own limit is
+		// spent with Claude Code's model-limit message, and one the account
+		// has no credit left for with a quota (Task 20555). Each pauses the
+		// run like the task it would otherwise have been, rather than count
+		// towards the empty rounds that end it as complete. Only an answer
+		// with no tasks in it is asked, so a discovered task that merely
+		// mentions rate limits is never mistaken for a refusal.
+		if ab, refused := ClassifyAbort(result.Output); refused && evolveRoundRefusal(ab.Class) {
 			o.persistBestEffort(s, "an evolve round's bookkeeping (its step and tokens)",
 				"no task and no plan content changed, and the next write stores them too")
 			o.queueFailed(evolveQueueID, abortSummaryForQueue(ab))

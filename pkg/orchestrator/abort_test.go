@@ -53,6 +53,14 @@ func TestClassifyAbort(t *testing.T) {
 		{"older 'limit reached' shape", "5-hour limit reached ∙ resets 3pm", true, AbortUsageLimit},
 		{"org quota still wins over the shape", "You've hit your org's monthly usage limit · resets Nov 1", true, AbortQuotaExceeded},
 
+		// --- Claude Code's walls of a model the account cannot use right now,
+		// which it ends with "switch to another model" (Task 20555). The Fable
+		// limit recorded seven tasks in a row as done. ---
+		{"fable limit", fableLimit, true, AbortModelLimit},
+		{"model that needs usage credits", "Claude Opus 5.5 requires usage credits. Switch to another model to continue.", true, AbortQuotaExceeded},
+		{"usage credits used up", "You're out of usage credits. Switch to another model to continue.", true, AbortQuotaExceeded},
+		{"monthly spend limit is no window that reopens", "You've hit your monthly spend limit. Switch to another model to continue.", true, AbortQuotaExceeded},
+
 		// --- Empty output is its own class, not a no-evidence fallthrough. ---
 		{"empty output", "", true, AbortEmptyOutput},
 		{"whitespace-only output", "   \n\t\n  ", true, AbortEmptyOutput},
@@ -150,7 +158,7 @@ func TestClassifyAbort_TailOfLongOutput(t *testing.T) {
 // this backwards either parks a run for an hour on a credential that will
 // never fix itself, or burns the rest of the plan against a hard quota.
 func TestAbortClassRetryable(t *testing.T) {
-	retryable := []AbortClass{AbortUsageLimit, AbortEmptyOutput, AbortZeroArtifact, AbortNoEvidence}
+	retryable := []AbortClass{AbortUsageLimit, AbortModelLimit, AbortEmptyOutput, AbortZeroArtifact, AbortNoEvidence}
 	terminal := []AbortClass{AbortQuotaExceeded, AbortAuth, AbortHarnessRefusal}
 	for _, c := range retryable {
 		if !c.Retryable() {
@@ -161,122 +169,6 @@ func TestAbortClassRetryable(t *testing.T) {
 		if c.Retryable() {
 			t.Errorf("%s needs an operator, so it must not be retryable", c)
 		}
-	}
-}
-
-func TestParseResetTime(t *testing.T) {
-	// A fixed "now" so the relative assertions below are deterministic.
-	now := time.Date(2026, time.August, 27, 13, 0, 0, 0, time.UTC)
-
-	tests := []struct {
-		name   string
-		msg    string
-		want   time.Time
-		wantOK bool
-	}{
-		{
-			name:   "ledger: 2:50pm later the same day",
-			msg:    limitResetAfternoon,
-			want:   time.Date(2026, time.August, 27, 14, 50, 0, 0, time.UTC),
-			wantOK: true,
-		},
-		{
-			name:   "ledger: bare 10pm later the same day",
-			msg:    weeklyLimitEvening,
-			want:   time.Date(2026, time.August, 27, 22, 0, 0, 0, time.UTC),
-			wantOK: true,
-		},
-		{
-			name:   "ledger: dated Aug 28, 10pm",
-			msg:    weeklyLimitDated,
-			want:   time.Date(2026, time.August, 28, 22, 0, 0, 0, time.UTC),
-			wantOK: true,
-		},
-		{
-			name: "time already passed today rolls to tomorrow",
-			msg:  "You've hit your limit · resets 9am (UTC)",
-			// 09:00 is behind the 13:00 "now", so the next occurrence is
-			// tomorrow — not eight hours in the past, which would hot-loop.
-			want:   time.Date(2026, time.August, 28, 9, 0, 0, 0, time.UTC),
-			wantOK: true,
-		},
-		{
-			name:   "12am is midnight, not noon",
-			msg:    "resets 12am (UTC)",
-			want:   time.Date(2026, time.August, 28, 0, 0, 0, 0, time.UTC),
-			wantOK: true,
-		},
-		{
-			name:   "12pm is noon",
-			msg:    "resets 12:30pm (UTC)",
-			want:   time.Date(2026, time.August, 28, 12, 30, 0, 0, time.UTC),
-			wantOK: true,
-		},
-		{
-			name:   "'resets at' phrasing",
-			msg:    "Limit reached; resets at 03:15 (UTC)",
-			want:   time.Date(2026, time.August, 28, 3, 15, 0, 0, time.UTC),
-			wantOK: true,
-		},
-		{
-			name: "January date seen from December rolls to next year",
-			msg:  "You've hit your weekly limit · resets Jan 3, 10pm (UTC)",
-			// Evaluated against a December "now" below.
-			wantOK: true,
-		},
-		// The harness prints the reset in its own zone and names it. Read as
-		// UTC, east of Greenwich the run came back hours late, and west of it
-		// the time looked past and was taken for tomorrow's (Task 20440).
-		{
-			name:   "zone east of UTC",
-			msg:    "You've hit your session limit · resets 4pm (Europe/Berlin)",
-			want:   time.Date(2026, time.August, 27, 14, 0, 0, 0, time.UTC), // 16:00 CEST
-			wantOK: true,
-		},
-		{
-			name:   "zone west of UTC whose clock time looks past in UTC",
-			msg:    "You've hit your session limit · resets 9am (America/Los_Angeles)",
-			want:   time.Date(2026, time.August, 27, 16, 0, 0, 0, time.UTC), // 09:00 PDT, not tomorrow
-			wantOK: true,
-		},
-		{
-			name:   "dated reset in a named zone",
-			msg:    "You've hit your weekly limit · resets Aug 28, 10pm (Asia/Tokyo)",
-			want:   time.Date(2026, time.August, 28, 13, 0, 0, 0, time.UTC),
-			wantOK: true,
-		},
-		{
-			name:   "unloadable zone reads as UTC, as before",
-			msg:    "You've hit your limit · resets 2:50pm (Mars/Olympus_Mons)",
-			want:   time.Date(2026, time.August, 27, 14, 50, 0, 0, time.UTC),
-			wantOK: true,
-		},
-		{name: "no reset clause", msg: orgMonthlyQuota, wantOK: false},
-		{name: "vague reset", msg: "resets soon", wantOK: false},
-		{name: "weekday, not a time", msg: "resets Monday", wantOK: false},
-		{name: "impossible hour", msg: "resets 47 (UTC)", wantOK: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ref := now
-			if strings.Contains(tt.name, "December") {
-				ref = time.Date(2026, time.December, 30, 13, 0, 0, 0, time.UTC)
-			}
-			got, ok := parseResetTime(tt.msg, ref)
-			if ok != tt.wantOK {
-				t.Fatalf("parseResetTime(%q) ok = %v, want %v (got %s)", tt.msg, ok, tt.wantOK, got)
-			}
-			if !ok {
-				return
-			}
-			if !got.After(ref) {
-				t.Errorf("reset time %s is not after now %s — retrying then would hot-loop", got, ref)
-			}
-			if !tt.want.IsZero() && !got.Equal(tt.want) {
-				t.Errorf("parseResetTime(%q) = %s, want %s", tt.msg, got, tt.want)
-			}
-		})
 	}
 }
 

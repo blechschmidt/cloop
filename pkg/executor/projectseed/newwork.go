@@ -166,6 +166,14 @@ func ordinaryEnd(st *state.ProjectState, pr *pausereason.Reason) bool {
 // keeps its own pause.
 func finishPlan(st *state.ProjectState, devicePause *pausereason.Reason, prov Provenance, rep *MergeReport,
 	now time.Time, opt mergeOptions) bool {
+	// Tasks the run recorded as done on a refusal were reopened (Task 20555):
+	// the run did not reach the end of its plan, it ran into a wall that a
+	// run started now would meet again. Unless the run was asked to stop,
+	// which a person decided, the project pauses for that wall.
+	if pr, ok := rep.refusalPause(); ok && !opt.stopRequested {
+		st.SetPaused(pr)
+		return true
+	}
 	work := newWork(st.Plan, prov.Sent, rep.Added, rep.reported)
 	if len(work) > 0 {
 		rep.NewWork = make([]int, 0, len(work))

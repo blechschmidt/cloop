@@ -136,3 +136,46 @@ func cleanModelName(s string) string {
 	}
 	return s
 }
+
+// ModelWindow returns the weekly window the plan meters for model alone, or
+// nil when the snapshot has none for it.
+//
+// model is the name Claude Code gives the model when it refuses it — "You've
+// reached your Fable limit" (Task 20555) — and the usage API names the window
+// after the model's family too, "Fable", so they are matched on the family: the
+// first word, past a leading "Claude". Opus and Sonnet have fields of their own
+// (addModelWindows), and are found there.
+func (u *ClaudeUsage) ModelWindow(model string) *UsageDetail {
+	if u == nil {
+		return nil
+	}
+	family := modelFamily(model)
+	switch family {
+	case "":
+		return nil
+	case "opus":
+		return u.SevenDayOpus
+	case "sonnet":
+		return u.SevenDaySonnet
+	}
+	for i := range u.SevenDayModels {
+		if modelFamily(u.SevenDayModels[i].Model) == family {
+			d := u.SevenDayModels[i].UsageDetail
+			return &d
+		}
+	}
+	return nil
+}
+
+// modelFamily is a model name's family, lowercased: "Fable" and "Fable 5.1"
+// are "fable", as is "Claude Fable 5.2".
+func modelFamily(name string) string {
+	words := strings.Fields(strings.ToLower(name))
+	if len(words) > 1 && words[0] == "claude" {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return ""
+	}
+	return words[0]
+}

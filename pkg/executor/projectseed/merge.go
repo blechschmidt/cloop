@@ -42,6 +42,12 @@ package projectseed
 //     work the hub's plan gained while it was out. That work is carried on
 //     with: the project is paused work_added, and the hub starts a run for it
 //     (newwork.go).
+//   - A task the run reports done whose summary is a provider or harness
+//     refusal — a usage limit, a model's limit, a quota — is not done, whatever
+//     the run's cloop concluded (refused.go). An executor runs the build it
+//     has, which may not know a wording the hub does: one recorded seven tasks
+//     done on "You've reached your Fable limit" (Task 20555). The hub reopens
+//     such a task and pauses the project for the wall it hit.
 
 import (
 	"bytes"
@@ -172,6 +178,12 @@ type MergeReport struct {
 	// project's review gate is on (Task 20357): the device's cloop predates
 	// the gate, so it ran them — and published their work — unreviewed.
 	Unreviewed []int
+	// Reopened are the tasks the run reported done whose summary is a
+	// provider or harness refusal (Task 20555), by the hub's numbering: they
+	// are pending again, each with the record of what its summary is, and
+	// refused holds those records in the same order.
+	Reopened []int
+	refused  []*pm.TaskAbort
 	// Attached counts the run's files stored on the hub (Task 20428),
 	// LeftBehind names, one sentence each, the ones recorded without their
 	// bytes — left in the executor's workspace, or refused here — and
@@ -353,6 +365,9 @@ func (m MergeReport) Summary() string {
 	if len(m.NotRecorded) > 0 {
 		msg += " Attachments not recorded: " + strings.Join(m.NotRecorded, "; ") + "."
 	}
+	if len(m.Reopened) > 0 {
+		msg += " " + reopenedSentence(m.Reopened, m.refused[0])
+	}
 	if len(m.Unreviewed) > 0 {
 		var each []string
 		for _, id := range m.Unreviewed {
@@ -418,6 +433,10 @@ func merge(st *state.ProjectState, r *Result, prov Provenance, scrub func(string
 		}
 	}
 
+	// The hub's own journal rows for tasks it reopened, written after the
+	// run's, whose account of the same tasks they correct.
+	var reopenedRows []statedb.EventRow
+
 	// Tasks the hub sent.
 	for _, tc := range r.Tasks {
 		if tc.Before == nil || tc.After == nil {
@@ -482,6 +501,10 @@ func merge(st *state.ProjectState, r *Result, prov Provenance, scrub func(string
 		}
 		applyOutcome(h, after, scrub)
 		appendAnnotations(h, tc.Before, after, scrub)
+		if ab := reopenRefused(h, now); ab != nil {
+			rep.noteReopened(id, ab)
+			reopenedRows = append(reopenedRows, reopenedEvent(h, ab, now))
+		}
 		if startedByRun {
 			stamp(h, prov)
 			rep.Dispatched = append(rep.Dispatched, id)
@@ -539,6 +562,10 @@ func merge(st *state.ProjectState, r *Result, prov Provenance, scrub func(string
 	for _, tc := range creations {
 		newID := assigned[tc.After.ID]
 		t := created(tc.After, newID, assigned, byID, scrub)
+		if ab := reopenRefused(t, now); ab != nil {
+			rep.noteReopened(newID, ab)
+			reopenedRows = append(reopenedRows, reopenedEvent(t, ab, now))
+		}
 		if t.StartedAt != nil || t.Status != pm.TaskPending {
 			stamp(t, prov)
 			rep.Dispatched = append(rep.Dispatched, newID)
@@ -600,6 +627,7 @@ func merge(st *state.ProjectState, r *Result, prov Provenance, scrub func(string
 		rec.Events = append(rec.Events, row)
 	}
 	rep.Events = len(rec.Events)
+	rec.Events = append(rec.Events, reopenedRows...)
 
 	// Costs.
 	for _, c := range r.Costs {

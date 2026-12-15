@@ -111,6 +111,34 @@ func (o *Orchestrator) handleUsageCap(ctx context.Context, s *state.ProjectState
 	return stop, nil
 }
 
+// withModelLimitReset fills in when a model's own limit lifts, which Claude
+// Code's message does not say (Task 20555): the usage API meters the model's
+// weekly window, reset time included, as a row of its limits. With it the run
+// pauses until then and the hub resumes it (pkg/ui/autoresume.go); without it
+// the pause waits for a person, who can switch the project's model instead.
+//
+// Best effort, and only for a claudecode run: a usage API that cannot be read
+// leaves the abort as it was. The snapshot is the cached one the subscription
+// check reads, so asking costs a call at most once a minute.
+func (o *Orchestrator) withModelLimitReset(s *state.ProjectState, ab Abort) Abort {
+	if ab.Class != AbortModelLimit || !ab.RetryAfter.IsZero() || ab.Model == "" {
+		return ab
+	}
+	active := o.config.ProviderName
+	if s != nil && s.Provider != "" {
+		active = s.Provider
+	}
+	if active != "claudecode" {
+		return ab
+	}
+	usage, _ := o.subscriptionUsage()
+	now := o.now()
+	if w := usage.At(now).ModelWindow(ab.Model); w != nil && w.ResetsAt.After(now) {
+		ab.RetryAfter = w.ResetsAt
+	}
+	return ab
+}
+
 // evolveRefused is what evolvePM returns for a round the subscription turned
 // away: the provider answered with a usage-limit message instead of tasks.
 //
@@ -123,6 +151,18 @@ type evolveRefused struct{ ab Abort }
 
 func (e *evolveRefused) Error() string {
 	return "evolve round refused by the provider: " + e.ab.String()
+}
+
+// evolveRoundRefusal reports whether an evolve round answered with an abort of
+// class c was turned away by the subscription or the account's billing — a
+// usage window, a model's own limit, a quota — rather than having found
+// nothing to do.
+func evolveRoundRefusal(c AbortClass) bool {
+	switch c {
+	case AbortUsageLimit, AbortModelLimit, AbortQuotaExceeded:
+		return true
+	}
+	return false
 }
 
 // auditCapPause writes the run.cap_paused row. Best-effort: a project whose DB

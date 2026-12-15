@@ -2444,6 +2444,30 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **A task that runs into the limit on its model is no longer recorded as
+  done.** Once an account's included Fable usage was spent and no usage
+  credits covered more, Claude Code answered every task with "You've reached
+  your Fable limit. Switch to another model to continue." No refusal pattern
+  knew that wording, so the answer counted as the task's summary: a run on an
+  enrolled device recorded seven tasks in a row as done, six of them three
+  seconds apart, and then the plan as complete. The message is now an abort of
+  its own class, `model_limit`. The task goes back to pending, and the run
+  pauses at once instead of handing the next task to the same limit. The pause
+  is a usage cap that carries Fable's reset time when the usage API reports
+  it, so the hub resumes the run then; otherwise it waits for someone to switch
+  the project's model or press Run. The credit limits Claude Code words the
+  same way (a model that requires usage credits, credits used up, a monthly
+  spend limit, a team's shared budget) now pause the run as quota aborts; the
+  monthly spend limit used to be taken for a usage window and retried a minute
+  later. An auto-evolve round answered with any of them pauses too. The
+  refusal patterns moved to `pkg/pm/refusal.go` so the hub can use them: an
+  executor decides with its own cloop build, which may not know a wording, so
+  when a run's results come back the hub checks every task reported as done,
+  reopens each one whose summary is a refusal, notes that on the task and in
+  the event history, and pauses the project for that limit instead of closing
+  the plan. The ledger sweep reopens tasks that earlier runs recorded as done
+  on these messages (Task 20555).
+
 - **An agent that is not root stages a sandbox's `resolv.conf` in a directory
   of its own.** A hub and an enrolled device on one machine share `/dev/shm`,
   which is where a container driver with no stage directory of its own writes
