@@ -2466,7 +2466,8 @@ schema and the hub's HTTP API may change in any release.
   reopens each one whose summary is a refusal, notes that on the task and in
   the event history, and pauses the project for that limit instead of closing
   the plan. The ledger sweep reopens tasks that earlier runs recorded as done
-  on these messages (Task 20555).
+  on these messages. A reopened task's details now say it is pending again,
+  where they used to ask for a reopen it already had (Task 20555).
 
 - **An agent that is not root stages a sandbox's `resolv.conf` in a directory
   of its own.** A hub and an enrolled device on one machine share `/dev/shm`,

@@ -96,15 +96,25 @@ func TestClassifyRefusal_ModelWallsAreNotProse(t *testing.T) {
 		"Documented that the premium tier requires usage credits, and how an admin turns them on.",
 		"Added a banner for accounts that are out of usage credits; it links to the billing page.",
 		"Rate limiting now backs off once a client has reached its request limit.",
-		// A window named in the model's place is not a model limit.
-		"You've reached your weekly limit. Switch to another model to continue.",
-		"You've reached your usage limit. Switch to another model to continue.",
 		strings.Repeat("Analysed why seven tasks closed in three seconds.\n", 60) +
 			"Their summary was the harness's Fable-limit message.\n" +
 			strings.Repeat("Added the classifier and its tests.\n", 60) + "Build and vet are clean.",
 	} {
 		if got, ok := ClassifyRefusal(out, now); ok && (got.Class == RefusalModelLimit || got.Class == RefusalQuotaExceeded) {
 			t.Errorf("ClassifyRefusal(%q) = %s (%s): prose is not a refusal", clipEvidence(out, 100), got.Class, got.Reason)
+		}
+	}
+
+	// A window named where the model would be is no model limit, but with
+	// the harness's remedy after it, it is the harness refusing all the same:
+	// the plan's window, never work.
+	for _, out := range []string{
+		"You've reached your weekly limit. Switch to another model to continue.",
+		"You've reached your usage limit. Switch to another model to continue.",
+	} {
+		got, ok := ClassifyRefusal(out, now)
+		if !ok || got.Class != RefusalUsageLimit || got.Model != "" {
+			t.Errorf("ClassifyRefusal(%q) = %+v (ok=%v), want a usage limit naming no model", out, got, ok)
 		}
 	}
 }

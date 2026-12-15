@@ -485,6 +485,14 @@ function _renderTaskDetails(d) {
         ', so its summary below is not a description of work. It was verified anyway'+
         (ab.cleared_by ? ' by '+esc(ab.cleared_by) : '')+': '+esc(ab.cleared_note || '')+'</div>'+
         '</div>';
+    } else if ((t.status || 'pending') !== 'done') {
+      // Reopened by the ledger sweep, or by the hub when a run on an
+      // executor recorded it done (Task 20555): already queued again.
+      html += '<div class="td-section"><h3>Reopened</h3>'+
+        '<div class="td-text">It was recorded as done, but its entire summary is a '+esc(label)+
+        ', not a description of work. It is pending again, and the next run starts it.</div>'+
+        (ab.evidence ? '<div class="td-text"><code>'+esc(ab.evidence)+'</code></div>' : '')+
+        '</div>';
     } else {
       html += '<div class="td-section fail"><h3>This task never ran</h3>'+
         '<div class="td-text">Its entire recorded summary is a '+esc(label)+

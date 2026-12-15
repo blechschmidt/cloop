@@ -92,7 +92,8 @@ type refusalPattern struct {
 	wholeOnly bool
 	// model says re's first group names a model, which reason (a format
 	// with one verb per mention) is written around. A group that names a
-	// window instead ("weekly") is no model, and the pattern does not apply.
+	// window instead ("weekly") is no model: the match is the plan's usage
+	// window.
 	model bool
 }
 
@@ -227,17 +228,19 @@ func ClassifyRefusal(output string, now time.Time) (Refusal, bool) {
 			Evidence: excerpt(region, p.matches),
 		}
 		if p.model {
-			name := modelNamed(p.re.FindStringSubmatch(lower))
-			if name == "" {
-				// A window, not a model: the patterns below judge it.
-				continue
+			if name := modelNamed(p.re.FindStringSubmatch(lower)); name != "" {
+				r.Model = name
+				r.Reason = fmt.Sprintf(p.reason, name, name)
+			} else {
+				// A window where the model would be — "you've reached your
+				// weekly limit. Switch to another model …" — is still the
+				// harness refusing, with its remedy: the plan's window.
+				r.Class, r.Reason = RefusalUsageLimit, "subscription limit reached"
 			}
-			r.Model = name
-			r.Reason = fmt.Sprintf(p.reason, name, name)
 		}
 		// Only usage windows publish a reset time; a quota message that
 		// happens to contain a date is not a window that will reopen.
-		if p.class == RefusalUsageLimit {
+		if r.Class == RefusalUsageLimit {
 			if t, ok := parseResetTime(region, now); ok {
 				r.RetryAfter = t
 			}
