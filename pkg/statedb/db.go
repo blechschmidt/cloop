@@ -68,6 +68,15 @@ type State struct {
 	PlanOnly          bool
 	RetryFailed       bool
 	DryRun            bool
+	// SeenTasks, on a save, is every task id the writer has read from this
+	// database or written to it. A stored task the plan does not carry is
+	// deleted only when its id is among them: one another process stored
+	// after the writer last read the plan — a schedule's firing, a task added
+	// on the dashboard while a run held the plan — is one the writer never
+	// saw, cannot have meant to drop, and is left exactly as it is (Task
+	// 20556). Nil keeps the old meaning: the plan is the whole of what is
+	// stored, and every task it does not carry is deleted. Never read back.
+	SeenTasks map[int]bool
 	// ReviewGate is the project's review-gate configuration (Task 20357),
 	// stored as JSON under the review_gate meta key. Nil when never set.
 	ReviewGate *pm.ReviewGate
@@ -503,32 +512,46 @@ func (d *DB) saveStateLocked(s *State) (changed []taskAuditChange, deleted []int
 		droppedOutboxes    []int
 	)
 	if s.Plan != nil {
+		// The stored tasks this save leaves alone: ones the writer never saw
+		// (State.SeenTasks), which another process stored after it last read
+		// the plan. Read inside this transaction, which holds the database's
+		// write lock from its BEGIN (_txlock=immediate), so a task stored
+		// concurrently is either in this read or stored after this save
+		// commits: it can no longer fall between the writer's read of the plan
+		// and this write, and be deleted as one the plan dropped (Task 20556).
+		// Every step below treats them as untouched: not deleted, not audited
+		// as deleted, their lifecycle cursor and attachments kept.
+		var unseen map[int]bool
+		unseen, err = unseenTasksTx(tx, s.Plan.Tasks, s.SeenTasks)
+		if err != nil {
+			return nil, nil, nil, err
+		}
 		// Diff before the write: afterwards the previous payloads are gone, and
 		// "what changed" is unanswerable. The fingerprint table is updated in
 		// this same transaction, so a rollback below leaves the audit
 		// bookkeeping exactly as consistent as the tasks.
-		changed, deleted, err = diffPlanTaskFingerprints(tx, s.Plan.Tasks)
+		changed, deleted, err = diffPlanTaskFingerprints(tx, s.Plan.Tasks, unseen)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		// Execution-boundary detection, in the same transaction and for the
 		// same reason: the cursor it advances must commit or roll back with
 		// the statuses it describes (Task 20282).
-		edges, err = diffTaskLifecycle(tx, s.Plan.Tasks)
+		edges, err = diffTaskLifecycle(tx, s.Plan.Tasks, unseen)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		// The attachments of a task this save drops, or whose id it stores
 		// afresh, go with it (Task 20428). Read before upsertTasks writes
 		// plan_tasks, which is what says which ids were already stored.
-		droppedAttachments, droppedOutboxes, err = settleTaskAttachmentsTx(tx, s.Plan.Tasks)
+		droppedAttachments, droppedOutboxes, err = settleTaskAttachmentsTx(tx, s.Plan.Tasks, unseen)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		if err := upsertTasks(tx, s.Plan.Tasks); err != nil {
 			return nil, nil, nil, err
 		}
-		if err := deleteTasksNotIn(tx, s.Plan.Tasks); err != nil {
+		if err := deleteTasksNotIn(tx, s.Plan.Tasks, unseen); err != nil {
 			return nil, nil, nil, err
 		}
 	}
@@ -987,19 +1010,48 @@ func upsertTasks(tx *sql.Tx, tasks []*pm.Task) error {
 	return nil
 }
 
+// unseenTasksTx returns the ids of the stored tasks a save of tasks leaves
+// alone: the ones the plan does not carry whose ids are not in seen — stored
+// by another process after the writer last read the plan (State.SeenTasks).
+// A nil seen leaves none alone.
+func unseenTasksTx(tx *sql.Tx, tasks []*pm.Task, seen map[int]bool) (map[int]bool, error) {
+	if seen == nil {
+		return nil, nil
+	}
+	stored, err := distinctInts(tx, `SELECT id FROM plan_tasks`)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range tasks {
+		if t != nil {
+			delete(stored, t.ID)
+		}
+	}
+	for id := range stored {
+		if seen[id] {
+			delete(stored, id)
+		}
+	}
+	return stored, nil
+}
+
 // deleteTasksNotIn deletes the stored tasks whose ids tasks does not carry:
-// the ones the plan being saved has dropped.
+// the ones the plan being saved has dropped. A stored task in unseen is not
+// one it dropped, but one its writer never saw (unseenTasksTx), and stays.
 //
 // SaveState calls it after upsertTasks, so every stored id is either one the
 // plan carries, which stays, or one it dropped. Deleting by id rather than
 // emptying the table is what keeps a carried task's row — and with it every
 // column this binary does not know — intact across the save (Task 20388).
-func deleteTasksNotIn(tx *sql.Tx, tasks []*pm.Task) error {
-	keep := make(map[int]struct{}, len(tasks))
+func deleteTasksNotIn(tx *sql.Tx, tasks []*pm.Task, unseen map[int]bool) error {
+	keep := make(map[int]struct{}, len(tasks)+len(unseen))
 	for _, t := range tasks {
 		if t != nil {
 			keep[t.ID] = struct{}{}
 		}
+	}
+	for id := range unseen {
+		keep[id] = struct{}{}
 	}
 
 	// Read every id first and delete afterwards: a statement on this

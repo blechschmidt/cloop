@@ -69,7 +69,10 @@ type taskAuditChange struct {
 // A task with no stored fingerprint counts as changed. That is what makes the
 // first save after migration 0027 re-establish a baseline (one row per task,
 // once) and every save after it cost O(changed).
-func diffPlanTaskFingerprints(tx *sql.Tx, tasks []*pm.Task) (changed []taskAuditChange, deleted []int, err error) {
+//
+// A task in unseen is one the save leaves alone (unseenTasksTx): it has not
+// disappeared, and its fingerprint stays as it is.
+func diffPlanTaskFingerprints(tx *sql.Tx, tasks []*pm.Task, unseen map[int]bool) (changed []taskAuditChange, deleted []int, err error) {
 	stored := make(map[int]string)
 	rows, err := tx.Query(`SELECT task_id, fingerprint FROM audit_task_fingerprints`)
 	if err != nil {
@@ -114,7 +117,7 @@ func diffPlanTaskFingerprints(tx *sql.Tx, tasks []*pm.Task) (changed []taskAudit
 	}
 
 	for id := range stored {
-		if !seen[id] {
+		if !seen[id] && !unseen[id] {
 			deleted = append(deleted, id)
 			if _, err := tx.Exec(`DELETE FROM audit_task_fingerprints WHERE task_id = ?`, id); err != nil {
 				return nil, nil, fmt.Errorf("drop task fingerprint %d: %w", id, classifyDriverErr(err))

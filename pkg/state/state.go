@@ -1033,6 +1033,17 @@ func toRaw(s *ProjectState) *statedb.State {
 		RequirementsGate:   s.RequirementsGate.Clone(),
 		KnowledgeRetrieval: s.KnowledgeRetrieval.Clone(),
 	}
+	// Every task this process has read or written: a save deletes a stored
+	// task its plan no longer carries only if it is one of them, so a task
+	// another process stored since — after the merge in Save read the plan —
+	// is not deleted as one this process dropped (Task 20556). A state that
+	// never read a plan has no base, and replaces the stored one outright.
+	if s.base != nil {
+		r.SeenTasks = make(map[int]bool, len(s.base))
+		for id := range s.base {
+			r.SeenTasks[id] = true
+		}
+	}
 	r.Steps = make([]statedb.StepRow, len(s.Steps))
 	for i, sr := range s.Steps {
 		r.Steps[i] = statedb.StepRow{

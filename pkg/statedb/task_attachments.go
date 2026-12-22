@@ -551,8 +551,9 @@ func queryAttachments(q attachmentQuerier, where string, args ...any) ([]Attachm
 // task even when attachments are recorded against it: ids are reused, and a
 // build that predates this table deletes a task without its attachments, so
 // whatever is still recorded under it — or waiting in its outbox — belongs to
-// a task that is gone.
-func settleTaskAttachmentsTx(tx *sql.Tx, tasks []*pm.Task) (files []string, outboxes []int, err error) {
+// a task that is gone. A stored task in unseen is one the save leaves alone
+// (unseenTasksTx): its attachments and outbox stay.
+func settleTaskAttachmentsTx(tx *sql.Tx, tasks []*pm.Task, unseen map[int]bool) (files []string, outboxes []int, err error) {
 	stored, err := distinctInts(tx, `SELECT id FROM plan_tasks`)
 	if err != nil {
 		return nil, nil, err
@@ -567,7 +568,7 @@ func settleTaskAttachmentsTx(tx *sql.Tx, tasks []*pm.Task) (files []string, outb
 		}
 	}
 	for id := range stored {
-		if !carried[id] {
+		if !carried[id] && !unseen[id] {
 			outboxes = append(outboxes, id)
 		}
 	}
@@ -576,7 +577,7 @@ func settleTaskAttachmentsTx(tx *sql.Tx, tasks []*pm.Task) (files []string, outb
 		return nil, nil, err
 	}
 	for id := range attached {
-		if carried[id] && stored[id] {
+		if (carried[id] && stored[id]) || unseen[id] {
 			continue
 		}
 		ids, err := deleteTaskAttachmentsTx(tx, id)

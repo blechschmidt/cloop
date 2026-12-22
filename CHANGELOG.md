@@ -2444,6 +2444,20 @@ schema and the hub's HTTP API may change in any release.
 
 ### Fixed
 
+- **Saving a plan no longer deletes a task another process added meanwhile.**
+  Every write of a project's plan deleted the stored tasks that the plan it
+  wrote did not carry. A run merges in the tasks added elsewhere before it
+  saves, but it read the plan for that merge before the write. A task stored
+  in between was deleted as if the run had dropped it, with a `task.delete`
+  row in the audit trail. Writes that replace the plan without merging, such
+  as the dashboard's task edits, `cloop task` commands, the hub merging a
+  device run's result, or a run's own split or replan, deleted anything added
+  since they read the plan. A schedule that fired just as a run started could
+  lose its task this way, while its firing still said the task had joined
+  that run. A save now deletes only the tasks its process has read or
+  written. A task it never saw stays as stored, with its attachments, its
+  audit trail and its lifecycle record (Task 20556).
+
 - **A task that runs into the limit on its model is no longer recorded as
   done.** Once an account's included Fable usage was spent and no usage
   credits covered more, Claude Code answered every task with "You've reached

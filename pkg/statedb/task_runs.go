@@ -137,7 +137,10 @@ func forgetTaskRunTx(tx *sql.Tx, taskID int) error {
 // terminal row for a crash-recovered task name the run that actually spent the
 // leases: the process writing that row is a *different* process, which never
 // dispatched the task and has no run id of its own to stamp.
-func diffTaskLifecycle(tx *sql.Tx, tasks []*pm.Task) ([]taskLifecycleEdge, error) {
+//
+// A task in unseen is one the save leaves alone (unseenTasksTx): its cursor
+// stays as it is.
+func diffTaskLifecycle(tx *sql.Tx, tasks []*pm.Task, unseen map[int]bool) ([]taskLifecycleEdge, error) {
 	stored, err := loadTaskRuns(tx)
 	if err != nil {
 		return nil, err
@@ -195,7 +198,7 @@ func diffTaskLifecycle(tx *sql.Tx, tasks []*pm.Task) ([]taskLifecycleEdge, error
 	// has lost track of it. Inventing a finish would assert an outcome nobody
 	// observed.
 	for id := range stored {
-		if !seen[id] {
+		if !seen[id] && !unseen[id] {
 			if err := forgetTaskRunTx(tx, id); err != nil {
 				return nil, err
 			}
