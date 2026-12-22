@@ -156,8 +156,8 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	// mode). The request shape follows the model's generation (models.go):
 	// a budget_tokens block or a sampling parameter sent to a model that
 	// refuses it fails every call with a 400. Without --think, the Fable
-	// models and Claude Opus 5.5 still think, at the API's default effort:
-	// thinking cannot be turned off on them.
+	// models and Claude Opus 5.5 and 5.6 still think, at the API's default
+	// effort: thinking cannot be turned off on them.
 	if opts.ExtendedThinking {
 		if adaptiveThinking(model) {
 			body.Thinking = &thinkingConfig{Type: "adaptive"}

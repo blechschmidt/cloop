@@ -539,7 +539,7 @@ function updateScopeHint(name) {
 // The Claude lineup both Claude providers offer: provider.ClaudeModels
 // (pkg/provider/claudemodels.go) in the same order, which a pkg/ui test
 // checks. Each label is its ID spelled out: fable-5-2 is "Claude Fable 5.2".
-const claudeModels = 'fable-5-2 fable-5-1 fable-5 opus-5-5 opus-5 opus-4-8 opus-4-7 opus-4-6 opus-4-5 sonnet-5-5 sonnet-5 sonnet-4-6 sonnet-4-5 haiku-5-5 haiku-4-5'
+const claudeModels = 'fable-5-2 fable-5-1 fable-5 opus-5-6 opus-5-5 opus-5 opus-4-8 opus-4-7 opus-4-6 opus-4-5 sonnet-5-5 sonnet-5 sonnet-4-6 sonnet-4-5 haiku-5-5 haiku-4-5'
   .split(' ').map(id => ({value: 'claude-' + id, label: 'Claude ' + id[0].toUpperCase() + id.slice(1).replace('-', ' ').split('-').join('.')}));
 const providerModels = {
   claudecode: [{value: '', label: '(default — claude-sonnet-4-6)'}, ...claudeModels],
@@ -870,6 +870,7 @@ function estimateCost(provider, model, inputTok, outputTok) {
     'claude-fable-5-2': [8, 40],
     'claude-fable-5-1': [10, 50],
     'claude-fable-5': [10, 50],
+    'claude-opus-5-6': [4, 20],
     'claude-opus-5-5': [4, 20],
     'claude-opus-5': [5, 25],
     'claude-opus-4-8': [5, 25],

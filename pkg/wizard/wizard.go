@@ -305,12 +305,13 @@ func keyEnvVar(providerName string) (string, bool) {
 }
 
 // OpenRouterSampleModels are the model slugs the wizard offers for
-// OpenRouter, from OpenRouter's model list on 2026-12-13; any other slug can
+// OpenRouter, from OpenRouter's model list on 2026-12-22; any other slug can
 // be typed. OpenRouter writes Anthropic's versions with a dot
-// (anthropic/claude-opus-5.5), and has no default model, so the list has no
+// (anthropic/claude-opus-5.6), and has no default model, so the list has no
 // "(provider default)" entry.
 func OpenRouterSampleModels() []string {
 	return []string{
+		"anthropic/claude-opus-5.6",
 		"anthropic/claude-opus-5.5",
 		"anthropic/claude-sonnet-5.5",
 		"openai/gpt-5",

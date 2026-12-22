@@ -119,6 +119,7 @@ func TestEstimateCost_claudeSonnet(t *testing.T) {
 func TestEstimateCost_newestClaudeModels(t *testing.T) {
 	for model, want := range map[string]float64{
 		"claude-fable-5-2":  8 + 40,
+		"claude-opus-5-6":   4 + 20,
 		"claude-opus-5-5":   4 + 20,
 		"claude-sonnet-5-5": 2 + 10,
 		"claude-haiku-5-5":  0.10 + 0.50,

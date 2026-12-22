@@ -10,14 +10,16 @@ import (
 )
 
 // requestRules is what the Messages API accepts from each model cloop offers
-// (Anthropic's model pages and thinking guide, checked 2026-11-10): whether
-// thinking is turned on with {type: "adaptive"}, and whether temperature and
-// top_p are accepted. A model added to provider.ClaudeModels needs a row, so
-// whoever adds it checks the rules instead of trusting the generation guess.
+// (Anthropic's model pages and thinking guide, checked 2026-11-10; Claude Opus
+// 5.6's migration guide on 2026-12-22): whether thinking is turned on with
+// {type: "adaptive"}, and whether temperature and top_p are accepted. A model
+// added to provider.ClaudeModels needs a row, so whoever adds it checks the
+// rules instead of trusting the generation guess.
 var requestRules = map[string]struct{ adaptive, sampling bool }{
 	"claude-fable-5-2":  {adaptive: true, sampling: false},
 	"claude-fable-5-1":  {adaptive: true, sampling: false},
 	"claude-fable-5":    {adaptive: true, sampling: false},
+	"claude-opus-5-6":   {adaptive: true, sampling: false},
 	"claude-opus-5-5":   {adaptive: true, sampling: false},
 	"claude-opus-5":     {adaptive: true, sampling: false},
 	"claude-opus-4-8":   {adaptive: true, sampling: false},
@@ -143,7 +145,7 @@ func TestCompleteKeepsTheThinkingBudgetForOlderModels(t *testing.T) {
 
 func TestCompleteDropsSamplingParametersTheModelRefuses(t *testing.T) {
 	temp, topP := 0.2, 0.9
-	for _, model := range []string{"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-7"} {
+	for _, model := range []string{"claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-4-7"} {
 		body := captureBody(t, provider.Options{Model: model, Temperature: &temp, TopP: &topP})
 		if _, has := body["temperature"]; has {
 			t.Errorf("%s: temperature sent (%s); the model answers it with a 400", model, body["temperature"])

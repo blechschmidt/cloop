@@ -274,7 +274,7 @@ type ModelPricing struct {
 	// CacheReadFactor is the price of a prompt-cache read as a multiple of
 	// InputPerM. Zero means the standard tenth (cacheReadPriceFactor). Claude
 	// Fable 5.1 and 5.2 and Claude Mythos 5.1 and 5.2 bill a fortieth, Claude
-	// Opus 5.5 and Claude Sonnet 5.5 a twentieth.
+	// Opus 5.5 and 5.6 and Claude Sonnet 5.5 a twentieth.
 	CacheReadFactor float64
 	// LongPromptOver and LongPromptFactor are Claude Haiku 5.5's long-prompt
 	// price: a request whose prompt has more than LongPromptOver tokens,
@@ -289,16 +289,18 @@ type ModelPricing struct {
 // Keys are lowercase model IDs. Partial prefix matches are tried on miss.
 var prices = map[string]ModelPricing{
 	// Anthropic Claude 5 / 4.x, from Anthropic's pricing page (checked
-	// 2026-11-10). The model relay enforces daily_cost_usd from this table
-	// (Task 20435), so an unpriced model is a free one: lookup misses,
-	// Estimate reports (0, false), EstimateSessionCost returns 0, and no
-	// spend cap can stop what it measures as zero. Every model in
-	// provider.ClaudeModels must have an exact entry here; cost_test.go
-	// checks that. Lookup is exact-match first, so a key such as
-	// claude-opus-5 never shadows claude-opus-5-5.
+	// 2026-11-10, Opus 5.6 on 2026-12-22). The model relay enforces
+	// daily_cost_usd from this table (Task 20435), so an unpriced model is a
+	// free one: lookup misses, Estimate reports (0, false),
+	// EstimateSessionCost returns 0, and no spend cap can stop what it
+	// measures as zero. Every model in provider.ClaudeModels must have an
+	// exact entry here; cost_test.go checks that. Lookup is exact-match first,
+	// so a key such as claude-opus-5 never shadows claude-opus-5-5 or
+	// claude-opus-5-6.
 	"claude-fable-5-2":  {InputPerM: 8.00, OutputPerM: 40.00, CacheReadFactor: 0.025},
 	"claude-fable-5-1":  {InputPerM: 10.00, OutputPerM: 50.00, CacheReadFactor: 0.025},
 	"claude-fable-5":    {InputPerM: 10.00, OutputPerM: 50.00},
+	"claude-opus-5-6":   {InputPerM: 4.00, OutputPerM: 20.00, CacheReadFactor: 0.05},
 	"claude-opus-5-5":   {InputPerM: 4.00, OutputPerM: 20.00, CacheReadFactor: 0.05},
 	"claude-opus-5":     {InputPerM: 5.00, OutputPerM: 25.00},
 	"claude-opus-4-8":   {InputPerM: 5.00, OutputPerM: 25.00},

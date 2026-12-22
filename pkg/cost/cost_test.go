@@ -23,11 +23,13 @@ import (
 
 // anthropicPricing is Anthropic's published price for each Claude model, per
 // million tokens, from https://platform.claude.com/docs/en/about-claude/pricing
-// (checked 2026-11-10). A model added to provider.ClaudeModels needs a row.
+// (checked 2026-11-10, Opus 5.6 on 2026-12-22). A model added to
+// provider.ClaudeModels needs a row.
 var anthropicPricing = map[string]ModelPricing{
 	"claude-fable-5-2":  {InputPerM: 8, OutputPerM: 40, CacheReadFactor: 0.025},
 	"claude-fable-5-1":  {InputPerM: 10, OutputPerM: 50, CacheReadFactor: 0.025},
 	"claude-fable-5":    {InputPerM: 10, OutputPerM: 50},
+	"claude-opus-5-6":   {InputPerM: 4, OutputPerM: 20, CacheReadFactor: 0.05},
 	"claude-opus-5-5":   {InputPerM: 4, OutputPerM: 20, CacheReadFactor: 0.05},
 	"claude-opus-5":     {InputPerM: 5, OutputPerM: 25},
 	"claude-opus-4-8":   {InputPerM: 5, OutputPerM: 25},
@@ -98,12 +100,12 @@ func TestEstimate_SelectableModelsArePriced(t *testing.T) {
 	}
 }
 
-// A newer model's ID often extends an older one's (claude-opus-5-5 and
+// A newer model's ID often extends an older one's (claude-opus-5-6 and
 // claude-opus-5, claude-fable-5-2 and claude-fable-5), and lookup falls back
 // to a longest-prefix match. Exact matching must win, or the newer model is
-// priced as the older one.
+// priced as the older one: claude-opus-5-6 ($4/$20) as claude-opus-5 ($5/$25).
 func TestLookup_ExactMatchBeatsPrefix(t *testing.T) {
-	for _, model := range []string{"claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5"} {
+	for _, model := range []string{"claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5"} {
 		got, ok := lookup(model)
 		if !ok {
 			t.Fatalf("%s is absent from the prices table", model)

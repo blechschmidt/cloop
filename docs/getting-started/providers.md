@@ -191,13 +191,13 @@ with whatever default the account has, so cloop refuses to call it without a
 model.
 
 For `claudecode` and `anthropic`, the dashboard's model pickers and
-`cloop init --interactive` offer every Claude model Anthropic serves: Claude
-Fable 5.2, 5.1 and 5, Claude Opus 5.5, 5, 4.8, 4.7, 4.6 and 4.5, Claude Sonnet
-5.5, 5, 4.6 and 4.5, and Claude Haiku 5.5 and 4.5. Their IDs follow one
-pattern, for example `claude-fable-5-2`, `claude-opus-5-5` and
-`claude-haiku-4-5`. Any other model ID works too: pass it with `--model` or
-`cloop config set`, or type it in the wizard. Claude Mythos is not offered
-because Anthropic serves it only to organizations in its verification programs.
+`cloop init --interactive` offer these Claude models: Claude Fable 5.2, 5.1 and
+5, Claude Opus 5.6, 5.5, 5, 4.8, 4.7, 4.6 and 4.5, Claude Sonnet 5.5, 5, 4.6
+and 4.5, and Claude Haiku 5.5 and 4.5. Their IDs follow one pattern, for
+example `claude-fable-5-2`, `claude-opus-5-6` and `claude-haiku-4-5`. Any other
+model ID works too: pass it with `--model` or `cloop config set`, or type it in
+the wizard. Claude Mythos is not offered because Anthropic serves it only to
+organizations in its verification programs.
 
 cloop only reads the per-provider key of the provider in use. Setting
 `openai.model` changes nothing while the project runs on `anthropic`, so you can
@@ -233,8 +233,8 @@ from `--effort`, and only for models whose name begins with `o1`, `o3` or
 With `--think`, the `anthropic` provider asks Claude Opus 4.6, Claude Sonnet 4.6
 and every later Claude model for adaptive thinking, where the model decides how
 much to think. Only older models accept a fixed budget, so `--think-budget` is
-sent to them alone. The Fable models and Claude Opus 5.5 think on every call,
-with or without `--think`.
+sent to them alone. The Fable models and Claude Opus 5.5 and 5.6 think on every
+call, with or without `--think`.
 
 ---
 

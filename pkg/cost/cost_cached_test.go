@@ -30,9 +30,9 @@ func TestEstimateCachedPricesCacheTokensAtTheirOwnRates(t *testing.T) {
 
 // Anthropic bills cache reads on the newest models below the usual tenth of
 // the input price: a fortieth on Fable 5.1 and 5.2 and Mythos 5.1 and 5.2, a
-// twentieth on Opus 5.5 and Sonnet 5.5. An agent harness's input is mostly
-// cache reads, so the standard tenth would meter a relayed Fable 5.2 run at
-// several times what it costs and stop it at its spend cap far too early.
+// twentieth on Opus 5.5 and 5.6 and Sonnet 5.5. An agent harness's input is
+// mostly cache reads, so the standard tenth would meter a relayed Fable 5.2 run
+// at several times what it costs and stop it at its spend cap far too early.
 func TestEstimateCachedPricesEachModelsCacheReads(t *testing.T) {
 	read := CachedUsage{CacheRead: 1_000_000}
 	for model, want := range map[string]float64{
@@ -40,6 +40,7 @@ func TestEstimateCachedPricesEachModelsCacheReads(t *testing.T) {
 		"claude-fable-5-1":  0.25, // $10 × 0.025
 		"claude-mythos-5-2": 0.20,
 		"claude-fable-5":    1.00, // $10 × 0.1
+		"claude-opus-5-6":   0.20, // $4 × 0.05
 		"claude-opus-5-5":   0.20, // $4 × 0.05
 		"claude-sonnet-5-5": 0.10, // $2 × 0.05
 		"claude-opus-4-8":   0.50, // $5 × 0.1

@@ -12,8 +12,9 @@ type ClaudeModel struct {
 }
 
 // ClaudeModels is every Claude model the Anthropic Models API listed on
-// 2026-11-10, grouped by line (Fable, Opus, Sonnet, Haiku) and newest first
-// within each line.
+// 2026-11-10, and Claude Opus 5.6 (released 2026-12-21), grouped by line
+// (Fable, Opus, Sonnet, Haiku) and newest first within each line. Claude
+// Sonnet 5.6, released the same day, is not offered yet.
 //
 // The setup wizard offers this list. The dashboard's model pickers and its
 // price table are JavaScript, so pkg/ui's tests compare them with this list
@@ -27,6 +28,7 @@ var ClaudeModels = []ClaudeModel{
 	{ID: "claude-fable-5-2", Name: "Claude Fable 5.2"},
 	{ID: "claude-fable-5-1", Name: "Claude Fable 5.1"},
 	{ID: "claude-fable-5", Name: "Claude Fable 5"},
+	{ID: "claude-opus-5-6", Name: "Claude Opus 5.6"},
 	{ID: "claude-opus-5-5", Name: "Claude Opus 5.5"},
 	{ID: "claude-opus-5", Name: "Claude Opus 5"},
 	{ID: "claude-opus-4-8", Name: "Claude Opus 4.8"},

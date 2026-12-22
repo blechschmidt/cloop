@@ -10,6 +10,16 @@ schema and the hub's HTTP API may change in any release.
 
 ## [Unreleased]
 
+### Added
+
+- **Claude Opus 5.6 can be selected.** The dashboard's model pickers and `cloop
+  init --interactive` offer Claude Opus 5.6 (`claude-opus-5-6`), which
+  Anthropic released on 2026-12-21, and the wizard's OpenRouter list offers
+  `anthropic/claude-opus-5.6`. Spend caps, the cost card and `cloop stats`
+  price it at Anthropic's $4/$20 per million input/output tokens, with cache
+  reads at a twentieth of the input price. Until now a typed-in
+  `claude-opus-5-6` was priced as Claude Opus 5, at $5/$25 (Task 20557).
+
 ## [0.0.8] - 2026-12-22
 
 Four things to know before upgrading. **Runs on the hub's own host are
