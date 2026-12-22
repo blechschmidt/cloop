@@ -10,1993 +10,975 @@ schema and the hub's HTTP API may change in any release.
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-22
+
+Four things to know before upgrading. **Runs on the hub's own host are
+sandboxed.** Under the default `executors.host_sandbox.mode: auto`, a hub with
+single sign-on runs the work of each person who is not an administrator in a
+Landlock sandbox on its host, and once a host serves a second project every run
+there is kept to its own project, administrators' included. That needs Linux
+6.2 or later, and the hub's own directory then runs only once it is listed in
+`executors.host_sandbox.opt_out` (Tasks 20480, 20500). **On a hub with single
+sign-on, privileged actions need a recent sign-in**, and a role held hub-wide
+no longer reaches a project somebody else created (Tasks 20448, 20478).
+**Executor agents speak protocol v35**, against 0.0.7's v26: v27 human review
+gates, v28 executor pool runners, v29 captures for project moves, v30 keeping a
+host payload to its project, v31 other projects' trees read-only, v32 a run's
+plan while it runs, v33 the egress proxy's trust, v34 container engine probes
+and v35 the OpenRouter relay (Tasks 50, 20477, 20482, 20495, 20500, 20501,
+20541, 20550; commit 7ea40b5c). A device left on 0.0.7 keeps running its
+ordinary work, and one the Upgrade button moves to 0.0.8 can keep no host
+payload to its project until `cloop executor agent install --upgrade` runs on
+it (Tasks 49, 20500). **Migrations 0083–0122 are additive**: thirty-five
+recorded `additive` and five, which add columns to `plan_tasks`,
+`additive-columns`, so a 0.0.7 build sharing the database still opens and saves
+it (Tasks 20460, 20461, 20472, 20477, 20544).
+
+The release carries the security fixes `main` has made since 0.0.7: a build
+with Go 1.26.12 and golang.org/x/net v0.64.0, for GO-2026-7052, GO-2026-7051,
+GO-2026-7049, GO-2026-7039 and GO-2026-7037 (Task 20536), after Go 1.26.11 for
+net/http's GO-2026-6859 (Task 20492), and the OpenTelemetry SDK v1.47.0 for
+GO-2026-6974 (Task 20515); people's runs on the hub's host that could read each
+other's projects and Claude logins, with the hub's root key in their
+environment (Task 20480); runs of one project that could open another's files
+on a shared host or device (Task 20500) or reach its sandboxes over the network
+(Task 20502); run credentials a hub without sign-in served on its dashboard API
+as its operator (Task 20499); session cookies that carried full authority for a
+day (Task 20448); `copilot` runs on the hub's own Copilot sign-in (Task 20449);
+unsigned cloop images, and Pods that ran a tag rather than the digest the image
+policy checked (Tasks 20453, 20457); minted tokens an adopted run was not
+scanned for (Task 20454); and a kept device checkout whose git hooks ran during
+an authenticated fetch (Task 20484). With them come customer accounts with
+budgets and billing (Tasks 20522, 20527, 20528, 20529), executor pools on
+Kubernetes (Tasks 20482, 20483, 20485), proxy-only credentials (Tasks 20537,
+20538, 20541), project schedules (Tasks 20544, 20545), knowledge sources from
+Confluence and Jira (Tasks 20467, 20468, 20469), requirements (Tasks 20458,
+20461), project moves (Tasks 20494, 20495), readers lists (Tasks 20498, 20501),
+human review gates (Task 20477), teams (Task 20478), an `openrouter` provider
+(Tasks 20549, 20550) and hub autoscaling in the Helm chart (Task 20532). Read
+*Upgrading from 0.0.7* before upgrading a hub, a Helm release or a device.
+
 ### Security
 
 - **An OpenRouter key belongs to a person and never enters a sandbox.** A new
-  secret kind, `openrouter_api_key`, holds one OpenRouter key; the project's
-  card stores a pasted key as one, as your personal secret. A run of an
-  `openrouter` project in a container, a Pod, on an enrolled device or on a
-  pool runner gets no key at all: the hub's model relay takes custody of the
-  key its lease carries, serves OpenRouter's chat completions API at
-  `/_openrouter` beside `/_anthropic`, sends the key upstream as the bearer, and
-  hands the sandbox `CLOOP_OPENROUTER_RELAY_URL`, a run-scoped
-  `CLOOP_OPENROUTER_RELAY_TOKEN` (scrubbed from the run's output and refused in
-  its pushes) and, under `tls: auto`, the hub's CA in `CLOOP_OPENROUTER_RELAY_CA`,
-  which the provider trusts for the relay and nothing else. The relay checks
-  every model a call can be billed on against
-  `executors.model_relay.openrouter_models`, reading the fields it decides on
-  by their exact names, holds each call to the daily budgets of the person the
-  run acts for and to the holds on the project's customer, charges the cost
-  OpenRouter reports to that person and records it once per generation on the
-  usage ledger, and refuses the run's calls once its lease ends. An answer
-  that ends before its usage, such as a stream the run breaks off, is charged
-  the cost OpenRouter reports for its generation when asked by id afterwards. There is no fallback: with the relay off, unable to serve, or on
-  a device whose agent speaks a protocol below v35 (bumped here), the run is
-  refused with `409 openrouter_relay_unavailable`. A run of another provider
-  has its project's OpenRouter key withheld from its sandbox. On a hub with
-  single sign-on every run, dashboard model call, replay, resume and failover
-  spends its own person's key, never one in the hub's environment, and sends
-  it to OpenRouter whatever `base_url` the project's configuration names; it is
-  refused with `409 harness_credential_missing` when they have none, and a
-  resume then waits paused `starter_unavailable`. A personal key can be shared with
-  named colleagues, whose runs count it only through grants they make
-  themselves. A binding of the project's own on `openrouter.ai` for an
-  OpenRouter run is refused (Task 20550).
+  secret kind, `openrouter_api_key`, holds it. Runs of an `openrouter` project
+  in a container, Pod, device or pool runner get no key: the hub's model relay
+  serves OpenRouter's API at `/_openrouter`, hands them
+  `CLOOP_OPENROUTER_RELAY_URL` and a run-scoped `CLOOP_OPENROUTER_RELAY_TOKEN`,
+  and checks every model a call can be billed on against
+  `executors.model_relay.openrouter_models`. With the relay off, or a device
+  agent below protocol v35, the run is refused with
+  `409 openrouter_relay_unavailable`. On a hub with single sign-on every run
+  spends its own person's key, never one in the hub's environment, or is refused
+  with `409 harness_credential_missing` (Task 20550).
 
-- **Runs of a project with proxy-only credentials get only what they need
-  to use the egress proxy.** At dispatch, a run whose project has active
-  credential bindings gets an egress proxy session, under the project's egress
-  grant or, when it holds none, for its bindings alone. It gets the session's
-  proxy URL in `HTTPS_PROXY` and the related variables, declared sensitive,
-  the session's interception CA (constrained to the bound https hosts) and the
-  SSH relay's `known_hosts` line for the bound ssh hosts. Every executor kind
-  writes them read-only where the run reads them: `/etc/cloop/egress` in a
-  container (runc, gVisor or Kata), in a Pod (from the run's lease Secret) and
-  in a container on a device, and a private directory beside a host process,
-  granted read-only under the host sandbox. The run's environment names them:
-  `NODE_EXTRA_CA_CERTS` (with the hub's own CA beside it when the model relay
-  asked for it), git's `http.<url>.sslCAInfo` for each bound host,
-  `GIT_SSH_COMMAND` with a generated `ssh_config` whose `ProxyCommand` is
-  `cloop egress connect`, and `CLOOP_EGRESS_CA_FILE`, from which `cloop`
-  makes a copy of the sandbox's own trust store with the CA added at the
-  workload's start and points `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`,
-  `CURL_CA_BUNDLE`, `PIP_CERT` and `AWS_CA_BUNDLE` at it. No credential value
-  is in the environment, a file, a Pod or a Secret. The session reaches the
-  bound destinations whether or not the grant names them, while a binding
-  still names them and only at public addresses. A run is refused with the
-  reason and the remedy, rather than started without its credentials: on a
-  hub without the egress proxy, with no route to it, on a device whose agent
-  speaks a protocol below v33 (bumped here; a project binding only cleartext
-  `http` needs no trust and runs anywhere), for a destination outside the
-  firewall superset of the executor the run lands on that no egress grant
-  names, and for an https destination another of the hub's proxies already
-  authenticates the run to (the model API when the harness uses its own Claude
-  credential or the model relay, a forge the git proxy serves, the hub's own
-  endpoints). A session for bindings alone puts the harness's own model and
-  sign-in hosts, the model relay's included, in `NO_PROXY` when the run's own
-  network reaches them and no binding names them, so the harness and the
-  extra-usage hold keep their direct path. A session's CA key is now derived from its
-  token and its certificate kept in the session's record, so the hub process
-  that adopts a run after a restart, or another member of the cluster, goes on
-  presenting with the CA the run already trusts. Unbinding, deleting the
-  secret or suspending its owner ends terminated connections, WebSockets,
-  relayed SSH connections and streaming answers that relied on the binding
-  within two seconds, and at once when the hub ends the binding itself; a
-  failed read of the binding ends nothing. During a rolling upgrade, an older
-  hub process that adopts such a run ends a session for bindings alone (Task
-  20541).
+- **Runs of a project with proxy-only credentials get only what they need to use
+  the egress proxy.** A run whose project has active credential bindings gets an
+  egress proxy session: the proxy URL in `HTTPS_PROXY` and the related
+  variables, and the session's interception CA and the SSH relay's `known_hosts`
+  line, read-only in `/etc/cloop/egress` in a container or Pod. git (with
+  `cloop egress connect` as the SSH `ProxyCommand`) and Node are pointed at
+  them, and `SSL_CERT_FILE` and other CA bundle variables at a trust store with
+  the CA added. No credential value is in the environment, a file, a Pod or a
+  Secret. A run is refused on a hub without the egress proxy or a route to it,
+  on a device agent below protocol v33 (unless the project binds only cleartext
+  `http`), and for an https destination another hub proxy already authenticates
+  the run to (Task 20541).
 
 - **SSH credentials stay on the hub: the egress proxy relays SSH and logs in
-  itself.** When a run's session is issued for the relay, a CONNECT to a host
-  and port that an `ssh` binding of its project names is answered by the
-  proxy's SSH relay. The relay presents a host certificate from a CA derived
-  from the session's token, which the run trusts for the project's SSH-bound
-  hosts only, and lets the run log in with nothing. It checks that the run
-  asked for the user the credential is for, connects to the server, verifies
-  its host key against the credential's pin (plain and hashed `known_hosts`
-  lines, `@cert-authority` and `@revoked` lines, a single key or its
-  fingerprint; a host certificate must name the host) and logs in with the
-  stored key, certificate or password. A server the pin does not accept is
-  never logged in to. git's own services are relayed; a shell, other commands
-  and the `sftp` subsystem only when the binding's new `commands` allows them,
-  which keeps a forge's other SSH commands, such as minting an access token,
-  out of the run's reach; agent, X11 and port forwarding only when the new
-  `agent_forwarding`, `x11_forwarding` or `port_forwarding` allows each; and
-  the server's `hostkeys-00@openssh.com` never reaches the run. A
-  `git-receive-pack` runs without a terminal and is held to the git proxy's
-  branch policy (narrowed further by the binding's new `branches`) and push
-  scan,
-  with the pack's checksum withheld until the scan finds nothing, whether or
-  not the hub runs a git proxy; any other command naming `receive-pack` is
-  refused, and so are `git-lfs-authenticate` and `git-lfs-transfer`. Revoking
-  the grant or the session ending closes the connection at once, unbinding
-  within two seconds, and what it moves counts against the session's
-  quotas. A session gets 8 relayed connections of 8 channels each, idle
-  channels close after 30 seconds, and logins, which open the stored key, run
-  two at a time per session. Each connection writes `egress.connect` and `egress.close` rows,
-  pushes and fetches `gitproxy.*` rows, and refusals are counted in
-  `cloop_egress_injection_refusals_total` as `host_key`, `user`, `forwarding`
-  and `command`. `cloop egress connect` is the run's `ProxyCommand` (Task
-  20540).
+  itself.** For a host and port an `ssh` binding names, the proxy's SSH relay
+  verifies the server's host key against the credential's pin and logs in with
+  the stored key, certificate or password. It relays git's own services; a
+  shell, other commands and `sftp` only when the binding's new `commands` allows
+  them; agent, X11 and port forwarding only under the new `agent_forwarding`,
+  `x11_forwarding` and `port_forwarding`. A `git-receive-pack` is held to the
+  git proxy's branch policy, narrowed by the binding's new `branches`, and push
+  scan. A session gets 8 relayed connections of 8 channels each. Refusals count
+  in `cloop_egress_injection_refusals_total` as `host_key`, `user`, `forwarding`
+  and `command` (Task 20540).
 
 - **The egress proxy presents Digest, OAuth 2.0, AWS SigV4 and client
-  certificate credentials.** Until now it presented only credentials written
-  into a request as stored and refused the other HTTP schemes. A `digest`
-  credential answers the destination's 401 challenge (MD5, SHA-256 and
-  SHA-512-256, each also `-sess`, with `qop` `auth`, `auth-int` or none, and
-  `userhash`), keeps the challenge for the session's later requests and counts
-  each nonce's uses per session; it never falls back to Basic. An
-  `oauth2_client_credentials` or `oauth2_refresh_token` credential is presented
-  as a bearer token the proxy obtains from the credential's token endpoint,
-  caches per binding in each hub member's memory, renews in the background
-  before it expires, and fetches once for any number of concurrent requests.
-  The endpoint is contacted only within the run's egress grant, past the
-  address guard, over verified TLS and without redirects, and only at the
-  endpoint recorded when the secret was minted; its answer never reaches the
-  run. While the endpoint is unreachable the current token is used until it
-  expires, then requests get 502 with the reason. Fetches are shared per
-  credential, so projects bound to one credential never send its refresh
-  token twice at once. A refresh token the provider rotates is sealed into the
-  secret in its place, so a restarted hub or another member asks with the
-  token the provider expects. An `aws_sigv4`
-  credential re-signs the request after removing the run's own signature and
-  presigned parameters, with the stored region, service and session token,
-  over the body's SHA-256 or, with the new `unsigned_payload` option,
-  `UNSIGNED-PAYLOAD` for streamed S3 uploads; chunk-signed uploads are refused
-  with 400. An `mtls_client_cert` is presented in the TLS handshake to the host
-  and port it is bound to; a destination refusing it in the handshake is a
-  502. A body that Digest or SigV4 needs held whole is capped at 8 MiB per
-  request (413), and counted as it arrives against 16 MiB per run's session
-  and 64 MiB at once (503). Digest responses and signatures are masked in
-  answers like stored values, and `Authentication-Info` is dropped from
-  headers and trailers. Every failure is
-  answered with a reason that quotes no credential, written as a denied
-  `egress.request` row and counted in `cloop_egress_injection_refusals_total`
-  under a new reason (`body_too_large`, `busy`, `token_endpoint`, `challenge`,
-  `signing`, `credential_rejected`); token fetches are counted in the new
-  `cloop_egress_token_fetches_total`. A stored certificate's end is recorded at
-  mint: one within 30 days is warned about by `cloop secret mint`, the mint's
-  audit row, each session's `egress_credential.use` row, and `cloop hub
-  doctor` and the hub health panel (`egress.credential_expiry`) (Task 20539).
+  certificate credentials.** `oauth2_client_credentials` and
+  `oauth2_refresh_token` are presented as a bearer token from the token endpoint
+  recorded at mint; once it is unreachable and the current token expires,
+  requests get 502. `aws_sigv4` re-signs the request, with the new
+  `unsigned_payload` option for streamed S3 uploads; chunk-signed uploads are
+  refused with 400. A body Digest or SigV4 needs whole is capped at 8 MiB per
+  request (413), 16 MiB per session and 64 MiB at once (503). New refusal
+  reasons in `cloop_egress_injection_refusals_total` are `body_too_large`,
+  `busy`, `token_endpoint`, `challenge`, `signing` and `credential_rejected`;
+  token fetches count in `cloop_egress_token_fetches_total`.
+  `cloop secret mint`, `cloop hub doctor` and Hub health
+  (`egress.credential_expiry`) warn of a stored certificate ending within 30
+  days (Task 20539).
 
-- **The egress proxy presents proxy-only credentials, and hands none back.**
-  A proxy session can now carry its own certificate authority, minted from
-  `pkg/hubca` when the session is issued and limited by critical X.509 name
-  constraints to the https hosts the project's credentials are bound to, so
-  Go, OpenSSL and GnuTLS refuse a certificate it signs for any other host. The
-  proxy ends TLS only on a CONNECT to such a host; every other CONNECT stays a
-  tunnel it does not read. On a terminated connection each request is parsed
-  by Go's HTTP/1.1 or HTTP/2 server and must name the CONNECT's host and port
-  in its Host or `:authority`, any absolute-form target and the TLS server
-  name (421 otherwise); TRACE, CONNECT, HTTP/1.0 and non-WebSocket upgrades
-  are refused. A `basic`, `bearer`, `header`, `query` or `cookie` credential is
-  added only when host, port, path prefix and method match a binding, after
-  the request's `Authorization`, `Proxy-Authorization`, `Cookie` and the
-  credential's own header, parameter and cookie names are removed; other
-  schemes are refused before their payload is opened, and a method override
-  in any spelling (or a form body on a method-limited destination) gets no
-  credential. Requests to a bound host lose `Cookie`, `Range` and `If-Range`,
-  and its answers lose `Set-Cookie`, so the run cannot borrow a session the
-  credential opened. Requests go on over TLS verified against the system
-  roots or the credential's `server_ca`, never unverified, and no redirect is
-  followed. Every value a session presented is masked, raw, base64, percent-
-  or JSON-encoded, in answers' headers, bodies, trailers, WebSocket frames and
-  refusal messages, with a same-length mask so `Content-Length` holds; the
-  tail held back between chunks does not depend on the bytes, so an echo's
-  timing reveals nothing, and a cut answer drops it. Answers are requested
-  unencoded, gzip and deflate are decoded, and other encodings and partial
-  answers are refused. Values the proxy writes must be at least 8 bytes.
-  Plain HTTP to a bound host is refused unless a binding marks that
-  destination `cleartext`, and WebSocket upgrades unless a binding allows
-  them. HTTP/2 streams and buffers and terminated connections per session are
-  bounded. Presented values join the run's output redaction and its git push
-  scan, the secret broker writes one `egress_credential.use` row per session
-  and binding, and new metrics `cloop_egress_injections_total` and
-  `cloop_egress_injection_refusals_total` count presentations and refusals.
-  Quotas, session expiry and revocation hold on terminated connections (Task
-  20538).
+- **The egress proxy presents proxy-only credentials, and hands none back.** It
+  ends TLS only on a CONNECT to an https host a project's credentials are bound
+  to, with a per-session CA name-constrained to those hosts; each request must
+  then name that host and port (421 otherwise). A `basic`, `bearer`, `header`,
+  `query` or `cookie` credential is added only when host, port, path prefix and
+  method match a binding. Requests to a bound host lose `Cookie`, `Range` and
+  `If-Range`, its answers `Set-Cookie`. Upstream TLS is verified against the
+  system roots or the credential's `server_ca`. Values the proxy writes must be
+  at least 8 bytes. Plain HTTP to a bound host needs a binding marked
+  `cleartext`, and WebSocket upgrades a binding that allows them. New metrics
+  `cloop_egress_injections_total` and `cloop_egress_injection_refusals_total`
+  count presentations and refusals (Task 20538).
 
-- **Proxy-only credentials: a secret kind no workload ever holds.** A new
-  secret kind, `egress_credential`, holds a credential the hub's egress proxy
-  presents on a run's behalf, and its payload is a typed, validated document:
-  HTTP `basic`, `bearer`, custom `header`s, a `query` parameter, `cookie`s,
-  `digest`, `oauth2_client_credentials`, `oauth2_refresh_token`, `aws_sigv4`
-  and `mtls_client_cert`, and SSH `ssh_private_key` (with an optional
-  passphrase), `ssh_password` and `ssh_certificate`. Every SSH credential
-  carries a required `known_hosts` or host-key pin. Minting checks the whole
-  document (unknown fields, a key that does not match its certificate, an
-  expired certificate, a cleartext or loopback token URL, a header that frames
-  the request, and more) and no refusal quotes a value. Such a secret is never
-  granted, requested or leased. Every opening of a secret's payload now goes
-  through one function that refuses this kind to every use except the proxy's,
-  so it never reaches an environment variable, a credential file, a kubeconfig
-  or anything else sent to an executor, and a `tests/arch` gate keeps every
-  delivery path away from the proxy's accessor. Instead, an injection binding
-  ties the secret to one project and the destinations it may be presented to:
-  a scheme (`https` or `ssh`), an exact host or a one-label wildcard, a port,
-  and for https an optional path prefix and methods. Bindings refuse a bare
-  `*`, a wildcard over a public suffix (`*.com`, `*.github.io`), loopback,
-  link-local and metadata addresses (in any notation, `127.1` and
-  `0x7f000001` included), cleartext http, TRACE and CONNECT, a destination
-  the project's firewall or egress grants do not reach (for OAuth, the token
-  endpoint too), a path or method limit on a client certificate, and two
-  bindings of a project naming the same request, checked inside the insert's
-  own transaction so two hub processes cannot both win. A request path with a
-  second spelling (`..;`, `%2e`, `//`) or a method override matches no
-  limited destination. Ownership, the personal secret rules and RBAC are those
-  of every other secret: only a personal secret's owner binds it, it cannot be
-  shared, and the hub must say the caller may attach credentials to that
-  project. Viewers and readers-list entries do not count, and a project's
-  maintainers can remove any credential from their project. Deleting the
-  secret, offboarding its owner (under a legal hold too) or removing the
-  project ends its bindings, and an identity-provider deactivation suspends
-  them until reactivation. A run of another project gets nothing. New audit
-  actions `egress_credential.create`, `.bind`, `.unbind`, `.use` and
-  `.refuse`. Migration 0115 is additive. The proxy does not present these
-  yet; that comes next (Task 20537).
+- **Proxy-only credentials: a secret kind no workload ever holds.** A new secret
+  kind, `egress_credential`, holds a credential the egress proxy presents for a
+  run: HTTP `basic`, `bearer`, `header`, `query`, `cookie`, `digest`,
+  `oauth2_client_credentials`, `oauth2_refresh_token`, `aws_sigv4` or
+  `mtls_client_cert`, or SSH `ssh_private_key`, `ssh_password` or
+  `ssh_certificate` with a required `known_hosts` or host-key pin. An injection
+  binding ties it to one project and to destinations: `https` or `ssh`, an exact
+  host or a one-label wildcard, a port, and for https an optional path prefix
+  and methods. Only a personal secret's owner binds it, where the hub says they
+  may attach credentials to that project. New audit actions
+  `egress_credential.create`, `.bind`, `.unbind`, `.use` and `.refuse`;
+  migration 0115 is additive (Task 20537).
 
-- **cloop is built with Go 1.26.12 and golang.org/x/net v0.64.0**, for five
-  advisories published after the last green run: GO-2026-7052 (CPU in
-  `ReverseProxy` forwarding many trailers), GO-2026-7051 (CPU in IDNA
-  processing), GO-2026-7049 (an HTTPS proxy's HTTP/2 connection pooled under
-  the target's authority), GO-2026-7039 (multipart `Content-Disposition`
-  headers pinned in memory) and GO-2026-7037 (allocations in media type
-  parsing). The hub's reverse proxies, its multipart uploads and its forge host
-  checks reach them, and Go 1.26.11 and x/net v0.60.0 are affected. `go.mod`
-  now pins `toolchain go1.26.12`. The x/net upgrade brings golang.org/x/sys
-  v0.50.0, whose Landlock ruleset struct gained fields; the host sandbox still
-  passes the kernel the same struct as before (Task 20536).
+- **cloop is built with Go 1.26.12 and golang.org/x/net v0.64.0**, for
+  GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7039 and GO-2026-7037, which
+  the hub's reverse proxies, multipart uploads and forge host checks reach.
+  Go 1.26.11 and x/net v0.60.0 are affected. `go.mod` now pins
+  `toolchain go1.26.12` (Task 20536).
 
-- **A customer's administrators keep its people, teams and invitations.**
-  Only hub administrators could change anything about a customer, so an
-  organisation on a shared hub had to ask the provider to add a colleague or a
-  team. A person named in a customer at `customer.admin` now keeps that
-  customer, and only that one, while it is active: from Settings → Customer,
-  from `/api/customers/{id}/members`, `/teams` and `/invitations`, or with
-  `cloop customer member` and `cloop customer team` on the hub host. They
-  change people's roles, take people off, create, rename and delete the
-  customer's teams, put its people on them, and share its projects with its
-  teams or with its built-in team of everyone in it. They bring people in by
-  invitation only: the invited person opens the link, signs in as the invited
-  address through the identity provider, and presses Join. An invitation works
-  once, for that address only, expires (7 days unless set, 30 at most), dies
-  with its sender's administrator role, and is stored as a SHA-256 of its
-  token; the token rides in the link's fragment. A
-  person who administers the hub through its role policy cannot accept one,
-  since joining would end that. Somebody a customer's administrator removes is
-  held at the boundary, reaching nothing, until a hub administrator lets them
-  go, so a removal never hands anyone what people in no customer hold. A
-  customer's teams are named inside its part of the hub's team names
-  (`acme.payments`), hold its own people only, and are shared only with its own
-  projects; a project's Members card no longer offers other customers' teams.
-  Belonging to an active customer now lets a person use the dashboard
-  (`view.prefs`, and nothing of the hub's own reads), so an invited person can
-  sign in on a hub whose default role is `none` and see what was shared with
-  them. Each write asks for a recent sign-in, is audited
-  (`customer.invitation.*`, `customer.member.*`, `team.*`, `project.member.*`)
-  and goes through its store, so a removed person's open streams close at once.
-  A customer's administrator gains nothing hub-wide. Migration 0107 is additive
-  (Task 20523).
+- **A customer's administrators keep its people, teams and invitations.** A
+  person at `customer.admin` keeps that customer, and only it, while it is
+  active: in Settings → Customer, `/api/customers/{id}/members`, `/teams` and
+  `/invitations`, or `cloop customer member` and `cloop customer team` on the
+  hub host. People join by invitation only; an invitation works once, for its
+  address only, and expires (7 days unless set, 30 at most). Somebody they
+  remove is held until a hub administrator lets them go. Members of an active
+  customer may use the dashboard (`view.prefs`) even where the default role is
+  `none`. Each write asks for a recent sign-in and is audited
+  (`customer.invitation.*`, `customer.member.*`, `team.*`, `project.member.*`).
+  Migration 0107 is additive (Task 20523).
 
 - **Customer accounts: a tenant above people, teams, projects, executors and
-  executor pools.** A hub one provider runs for several organisations had no
-  line between them: a person given a role hub-wide, or a project shared with
-  `everyone`, reached every organisation's work. A hub can now keep customers
+  executor pools.** A hub can now keep customers
   (`cloop customer create|list|show|suspend|resume|close|assign|member`,
-  `/api/customers`), each with a slug, a name, a billing contact and a status,
-  and own projects, executors, pools and teams. With none, nothing changes.
-  With one, access is denied by default across them, decided by one predicate,
-  `authz.CustomerAllows`: a person who belongs to customer A never reads,
-  lists, shares with, binds to or moves into anything customer B owns, nor
-  anything the operator keeps for itself, whatever their role or what was
-  shared with them. Every project, executor and pool route answers another
-  customer's resource with a 404 before its handler runs; lists, grants,
-  knowledge sources and hub-wide pushes are narrowed alike; and a customer's
-  people hold no hub-wide authority beyond working inside it, administer none
-  of the executor fleet and hand out none of the organisation's shared
-  credentials. No binding, team share or readers-list entry joins two
-  customers, and a customer's executor or pool runs that customer's projects
-  alone, checked again on the executor every dispatch resolves to. Membership
-  comes from a named row, an identity-provider group or a SCIM group. Only hub
-  administrators keep customers. Suspending one stops its projects' runs and
-  closes its people's streams and terminals into it; closing is for good.
-  Every change is in the audit trail (`customer.*`). Migration 0106 is
+  `/api/customers`) that own projects, executors, pools and teams; with none,
+  nothing changes. With one, access across them is denied by default whatever a
+  person's role: every project, executor and pool route answers another
+  customer's resource with a 404, and a customer's executor or pool runs its own
+  projects alone. Changes are audited (`customer.*`). Migration 0106 is
   additive; builds from before it enforce no boundary, so upgrade every hub
   member before the first customer (Task 20522).
 
 - **The OpenTelemetry SDK is updated from v1.45.0 to v1.47.0.** In v1.45.0 a
   span attribute made of U+FFFD runes passed the attribute value length limit
-  (GO-2026-6974), and cloop's tracing calls that code when tracing is enabled
-  (`pkg/tracing`). govulncheck flagged it once the advisory was published,
-  which turned the CI's vulnerability scan red for every commit (Task 20515).
+  (GO-2026-6974), code cloop's tracing calls when enabled (Task 20515).
 
 - **Two runs of different projects on one executor can no longer reach each
-  other over the network.** A container executor with `network: bridge` and
-  no egress filter started every project's sandbox on the engine's default
-  bridge, where a container connects to its neighbours' listeners directly
-  (measured on docker 29 with every capability dropped); an `internal: true`
-  filter put every project on one internal bridge; and a direct-egress filter
-  or a set of firewall rules shared one bridge between every project confined
-  alike. Every sandbox network is now its project's alone: named after the
-  project, created with a bridge named `clsb…`, removed with its nftables
-  table once the project's last workload has gone, and swept at startup (and
-  by an agent when it builds a driver) if a dead process left it. Creating,
-  joining and removing a network happen under a host-wide lock, so one
-  process's cleanup can never delete the table of a network another is
-  starting a sandbox on. podman creates the network with `isolate=true`,
-  without which netavark routes between its networks, and runs a derived
-  image's `setup:` on an isolated network of its own instead of its default
-  network; docker keeps user-defined networks apart already. Every ruleset
-  now refuses what its sandbox sends to another sandbox's bridge, ahead of its
-  allows, so an allow list covering an engine's subnets (`10.0.0.0/8`) no
-  longer opens one project to another (logged under the rule `peer`), and
-  refuses every connection opened into its sandbox from anywhere else. An
-  unfiltered or internal sandbox network gets that inbound rule on its own
-  where the control plane may use `nft`; preflight warns when it cannot on
-  podman, whose default network its isolation does not cover. The hub's egress
-  proxy, which dials from the hub's host past every sandbox rule, refuses the
-  addresses of the host's sandbox networks whatever a grant's CIDRs cover. An
-  unfiltered sandbox on docker resolves through the host's resolvers, as it
-  did on the default bridge. An operator's own `network:` is still shared by
-  every project's sandboxes, and preflight now warns that it is. A host whose
-  engine gives each network a subnet from a small pool may need more (docker:
-  `default-address-pools`). On Kubernetes every workload Pod now gets a
-  NetworkPolicy, with or without an egress filter, that admits no inbound
-  connection, so no run's Pod can be reached from another's; the executor
-  Role's `networkpolicies` rule, which the chart always granted, is now
-  required, and preflight checks it on every executor. An agent no longer
-  lets a virtual executor's USB selector, a device path (through a link too)
-  or a host device grant name a device it attached for another run's
-  forwarder, and leaves such devices out of the inventory it reports; a
-  `host_interface` inventory may not name a forwarded TAP (`cfwd…`) or a
-  sandbox bridge (`clsb…`). The egress proxy, git proxy and Kubernetes monitor
-  were checked and already refuse one run's session id with another's secret,
-  both ways, and a request with no credential; tests now hold them to it
-  (Task 20502).
+  other over the network.** Every sandbox network is now its project's alone
+  (bridge `clsb…`; on podman, `isolate=true`). Every ruleset refuses what its
+  sandbox sends to another sandbox's bridge, ahead of its allows (logged under
+  the rule `peer`), and every connection opened into its sandbox from elsewhere.
+  An operator's own `network:` is still shared by every project's sandboxes, and
+  preflight warns. A host whose engine gives each network a subnet from a small
+  pool may need more (docker: `default-address-pools`). On Kubernetes every
+  workload Pod gets a NetworkPolicy admitting no inbound connection; the
+  executor Role's `networkpolicies` rule is now required (Task 20502).
 
-- **A run of one project can no longer open, list or write another project
-  on the same executor, whoever starts it.** The host sandbox used to confine
-  only a person's runs on a hub with sign-in: an administrator's run, the
-  hub's own automatic work and every run on a hub without sign-in forked on
-  the hub's host with every registered project in reach, and a device ran
-  every project's host-mode payload beneath one root as one user. Under
-  `executors.host_sandbox.mode: auto`, once a host serves a second project,
-  every run there is kept to its own project: on the hub's host by the host
-  sandbox, administrators included, and on a device by its agent (protocol
-  30; an older agent is refused such a dispatch). A project that needs more
-  of the host can be listed in `executors.host_sandbox.opt_out`, which
-  `cloop hub doctor` reports as a warning; the hub's own directory, which
-  cannot be confined, runs on a shared host only once it is listed. On a
-  device each project's directory is now one level below the agent's root,
-  mode 0700 and never a link, a payload naming no directory gets a private
-  one instead of the root, and the package caches are per project. A
-  container sandbox never binds the hub's own directory, and a derived image
-  built from `setup:` is the project's own. A dispatch of the hub's own
-  directory is refused when the projects root, and every project in it, lies
-  inside it. A run kept to its project needs Linux 6.2 or later with
-  Landlock: on an older kernel a hub that serves several projects refuses its
-  host runs until each is opted out, and `cloop hub doctor` fails it. A
-  device's own git, which provisions the next run outside that confinement,
-  now vets a kept checkout on a shared device before it trusts it, and the
-  device records which project each directory belongs to, refusing another
-  whose path the hub happens to name the same way (Task 20500).
+- **A run of one project can no longer open, list or write another project on
+  the same executor, whoever starts it.** Under
+  `executors.host_sandbox.mode: auto`, once a host serves a second project every
+  run there is kept to its own project: by the host sandbox on the hub's host,
+  administrators included, and by the agent on a device (protocol 30; an older
+  agent is refused such a dispatch). Projects that need more of the host go in
+  `executors.host_sandbox.opt_out`; the hub's own directory runs on a shared
+  host only once listed. This needs Linux 6.2 or later with Landlock; on an
+  older kernel such a hub refuses host runs until each project is opted out
+  (Task 20500).
 
-- **A run's credentials now reach its own project and nothing else, and the
-  one way across is a read the other project's readers list allows.** A
-  credential the hub mints for a run (a knowledge session, a model relay, git
-  proxy, Kubernetes monitor or egress session) or for a pool or CI job
-  presented to the dashboard's API was answered like a mistyped password: a
-  401 recorded nowhere, or on a hub without sign-in a request served as the
-  hub's operator, whatever project it named. Every dashboard route now refuses
-  such a credential with 403 before the hub looks at its own, on every kind of
-  hub, and records `run.credential_refused` with the run and project of a live
-  session. A hub without sign-in still serves a request that carries no
-  credential at all. A run may read another project only where that project's
-  readers list names its own, asked at every request: a knowledge search or
-  lookup may name another project by its path (`project`, `cloop knowledge
-  search --project`, the MCP tools' `project`), and a git proxy session lent to
-  read another project's repository fetches and never pushes. Citations stay
-  the run's own, a feature's run reads only its project, and a pool controller
-  naming another pool's runner is recorded. A lookup of another project's
-  document is still answered "nothing by that name", and its audit row now
-  says whose it was. A tests/arch gate classifies every entry point a run's
-  credential reaches as own-project, readers-gated read or refused, so a new
-  one fails CI until it is classified (Task 20499).
+- **A run's credentials now reach its own project and nothing else, except a
+  read another project's readers list allows.** A credential the hub mints for a
+  run, pool or CI job now gets 403 on every dashboard route and is recorded as
+  `run.credential_refused`; a hub without sign-in used to serve it as its
+  operator. A run may read another project only where that project's readers
+  list names its own: a knowledge search may name it
+  (`cloop knowledge search --project`), and a git proxy session lent to read it
+  fetches and never pushes (Task 20499).
 
-- **cloop is built with Go 1.26.11**, for GO-2026-6859 ("HTTP/1 server crash
-  due to MaxBytesReader header race in net/http"). The hub's HTTP server
-  reads request bodies through `http.MaxBytesReader`, as does the git proxy,
-  and Go 1.26.10 is affected. `go.mod` now pins `toolchain go1.26.11`
-  (Task 20492).
+- **cloop is built with Go 1.26.11**, for GO-2026-6859 ("HTTP/1 server crash due
+  to MaxBytesReader header race in net/http"), which the hub's HTTP server and
+  git proxy reach. Go 1.26.10 is affected. `go.mod` now pins
+  `toolchain go1.26.11` (Task 20492).
 
 - **Revoking an executor pool, or the controller credential that minted its
-  runners, now revokes the leases those runners hold everywhere, and the
-  audit trail records it.** The revocation was pushed only to runners
-  connected to the hub member that handled the request, the hub kept its own
-  copy of each lease and went on renewing it until the run ended, and nothing
-  was written to the audit trail, so it could not show that a revoked
-  runner's credentials were ever taken back. Each lease a revoked runner
-  holds, found in the control plane's record whichever hub member issued it,
-  is now revoked the way the Leases panel revokes one: the revocation is
-  recorded first, so a holder no member can reach stays bound by it, then the
-  hub's copy goes and every holder on every hub member is told to kill the
-  workload, with `lease.revoke_sent` and the holders' answers in the audit
-  trail. Each lease has a time budget of its own, so one runner that never
-  answers cannot hold up the others. Found by the new end-to-end suite
-  `tests/kubecontroller`, which runs an executor pool on a real cluster with
-  the controller from its Helm chart: it scales from zero and back, keeps a
-  project's runner volume for its next run and wipes it for any other,
-  refuses replayed and expired runner tokens, survives the controller's
-  leader and runners being killed mid-run, and leaves no credential on any
-  volume. CI runs it in the `kube-controller` job (Task 20487).
+  runners, now revokes their leases everywhere.** Each lease a revoked runner
+  holds, whichever hub member issued it, is revoked the way the Leases panel
+  revokes one: recorded first, then every holder on every hub member is told to
+  kill the workload. The audit trail records `lease.revoke_sent` and the
+  holders' answers (Task 20487).
 
-- **A checkout a device keeps between runs no longer runs its own hooks
-  while the agent fetches into it.** Workspace provisioning ran git in a kept
-  checkout with the repository's own hooks and filesystem monitor in force,
-  so a hook a previous run left in `.git/hooks` (`reference-transaction` runs
-  on every fetch that moves a ref) ran during the next run's authenticated
-  fetch, with the leased git credential in its environment. Every git command
+- **A checkout a device keeps between runs no longer runs its own hooks while
+  the agent fetches into it.** A hook a previous run left in `.git/hooks` ran
+  with the leased git credential in its environment. Every git command
   provisioning runs now sets `core.hooksPath=/dev/null` and
   `core.fsmonitor=false` (Task 20484).
 
 - **People's runs on the hub's own host are sandboxed from each other, and no
-  host run inherits the hub's root key.** The host executor ran every person's
-  run, and the agent in it, as the hub's own user, so on a hub with single
-  sign-on one person's agent could read every other person's projects and
-  Claude login, other runs' lease files and environments, and the hub's
-  database; on a hub running as root the Docker and systemd sockets gave it
-  the whole machine. Every run, resume, failover and model call the hub now
-  forks on its host for a person who is not a hub administrator runs in the
-  host sandbox (`pkg/hostsandbox`), and so does an administrator's of a project
-  such a person may write, which would otherwise run what their agent left
-  there. Landlock (Linux 6.2 or later) limits the run to its project, its
-  person's Claude login and a home kept for them there, a private temporary
-  directory, its own lease files and the system's read-only directories, under
-  `no_new_privs`, and never follows a link a run left in what it may write. On
-  a root hub it also gets private mount, PID and IPC namespaces, which hide
-  `/run`, the host's terminals and other people's processes, a filesystem that
-  is read-only outside its grants, and only the file-access capabilities. A
-  host that cannot sandbox refuses the run; the hub's own directory, which
-  holds the control plane, is left to administrators, and the in-process
-  replays are refused to people whose runs are sandboxed.
-  `executors.host_sandbox.mode` is `auto` by default, `all` sandboxes
+  host run inherits the hub's root key.** Every run, resume, failover and model
+  call the hub forks on its host for a person who is not a hub administrator, or
+  on a project such a person may write, runs in the host sandbox: Landlock
+  (Linux 6.2 or later) keeps it to its project, its person's Claude login and
+  home, a private temporary directory, its own lease files and read-only system
+  directories. A host that cannot sandbox refuses the run.
+  `executors.host_sandbox.mode` is `auto` by default; `all` sandboxes
   administrators too, and `off`, which `cloop hub doctor` fails on a hub with
-  sign-in, sandboxes nobody. Separately, every workload the host driver starts
-  now loses the hub's own credentials from its environment (`CLOOP_SECRET_KEY`
-  and the other root key variables, `CREDENTIALS_DIRECTORY`, `CLOOP_UI_TOKEN`,
-  `CLOOP_OIDC_CLIENT_SECRET`, `CLOOP_NOTIFY_*`), and a sandboxed one inherits
-  only an allow-list of harmless settings (plus `executors.host_sandbox.pass_env`):
-  a hub whose service unit set the root key handed it to every run. And a
-  person who is not an administrator can no longer grant themselves the hub's
-  directory, the identity root or another person's project as a `local_repo`,
-  on any executor (Task 20480).
+  sign-in, sandboxes nobody. Host workloads lose `CLOOP_SECRET_KEY` and the
+  hub's other credentials; sandboxed ones inherit only an allow-list plus
+  `executors.host_sandbox.pass_env` (Task 20480).
 
 - **A knowledge source can no longer be pointed at the hub's own network, and
   pasted Atlassian tokens are scrubbed.** The Confluence connector accepts only
-  an `https` base URL with no credentials, query or fragment in it. It checks
-  every connection at the address it is about to connect to, after DNS, so a
-  name that resolves or is rebound somewhere it should not is refused: never
-  loopback, link-local or a cloud metadata service, and a private address only
-  for an organisation's Data Center source. A personal source, which any
-  operator can connect, therefore cannot make the hub request its own internal
-  services. The connector follows no redirect, uses no proxy from the
-  environment, refuses a next-page link that leaves the endpoint it is paging,
-  and removes the credential, in every form it is sent in, from every error it
-  returns. pkg/redact's registry now recognises Atlassian API tokens
-  (`ATATT…`, detector `atlassian-api-token`), so a token pasted into a wiki page
-  is scrubbed before the page is indexed, and every other scanner in cloop
-  catches one too (Task 20468).
+  an `https` base URL without credentials, query or fragment and, checking each
+  address after DNS, never connects to loopback, link-local or a cloud metadata
+  service, nor to a private address except for an organisation's Data Center
+  source. pkg/redact now recognises Atlassian API tokens (`ATATT…`, detector
+  `atlassian-api-token`) (Task 20468).
 
 - **A Kubernetes Pod runs the digest its image's tag resolved to, so it runs
-  what the image policy evaluated.** The Kubernetes executor applied the image
-  policy with no resolver: a tag a project named reached the kubelet as a tag
-  and was resolved whenever some node pulled it, so the image that ran need not
-  be the one anything checked. The only protection was refusing tags outright
-  (`require_digest`, which the chart set) or under `require_signature`. Now the
-  hub resolves every tag a Pod would carry at its registry before building the
-  Pod: a project's image, `executors.kubernetes.image`, and cloop's own images,
-  which it then verifies against their publishing workflow. The Pod carries
-  `repo@sha256:…`. Under `require_signature` the signature is verified on that
-  digest. If the hub cannot resolve a tag, `require_digest` or
-  `require_signature` refuse the run, naming the registry and the remedy, before
-  anything is leased. Under any other policy the tag runs as before, with a
-  warning on the run's log. A private registry is asked with the new
-  `executors.kubernetes.registry_secret`: a shared registry secret in the
-  Docker-configuration form, opened as the hub's own credential (never granted,
-  so no workload holds it). Each login goes to its own registry only, and
-  cosign gets the same login, in a private temporary `DOCKER_CONFIG`. The
-  namespace's `imagePullSecrets` are never read. The digest is on the handle and
-  its persisted row, and on the run's log. A run carried out as a seed, on a Pod
-  or a device, now gets hub-side `task.dispatch` rows (`recorded_by: hub`)
-  carrying the new `image_digest`; before, those rows stayed in the executor's
-  copy of the project. Registry requests now follow redirects over https only
-  and refuse a token service on the hub's own loopback, since a project can name
-  any registry. The Helm chart's `sandbox.imagePolicy.requireDigest` now
-  defaults to off (see values.yaml for why), and the chart gains
-  `executor.kubernetes.registrySecret` and `imagePullPolicy`. The chart also
-  sets `TUF_ROOT`. Its hub runs on a read-only root filesystem, so cosign could
-  not create `$HOME/.sigstore` and verified no keyless signature at all: on
-  every chart install, cloop's own images were unverifiable and a
-  `cosign_identities` policy refused every image (Task 20457).
+  what the image policy evaluated.** The hub resolves every tag a Pod would
+  carry at its registry first, and the Pod carries `repo@sha256:…`, on which
+  `require_signature` verifies the signature. If the hub cannot resolve a tag,
+  `require_digest` and `require_signature` refuse the run; under any other
+  policy the tag runs with a warning. A private registry is asked with the new
+  `executors.kubernetes.registry_secret`. The Helm chart's
+  `sandbox.imagePolicy.requireDigest` now defaults to off, the chart gains
+  `executor.kubernetes.registrySecret` and `imagePullPolicy`, and it sets
+  `TUF_ROOT`: before, on every chart install, cloop's own images were
+  unverifiable and a `cosign_identities` policy refused every image
+  (Task 20457).
 
 - **A run adopted after a hub restart keeps full push-scan and output-redaction
-  coverage.** The process that adopts a run another one dispatched scrubbed its
-  output and scanned its pushes only for env secrets' values and personal
-  access tokens. Until the run ended nothing caught a GitHub App token the dead
-  process minted, a kubeconfig's or registry secret's contents, an egress proxy
-  secret's password, or the tokens of the run's git proxy, Kubernetes monitor,
-  egress and model relay sessions. :8888's nightly deploy, and every rolling
-  upgrade, puts every device run that crosses it in that state. Now every
-  grant's material is re-derived through the delivery's own narrowing, so the
-  set equals what the lease delivered. Every token the hub mints carries a
-  prefix that says what it is: git proxy passwords `cloop_git1_`, Kubernetes
-  monitor tokens `cloop_kube1_`, egress passwords `cloop_egress1_`. A hash is
-  now recorded for every App token too, before it leaves the hub. So an adopted
-  run's stream and push scan find each minted token by its prefix and redact or
-  refuse it only when it hashes to one of the run's own; a look-alike passes.
-  The new prefixes are in the credential registry for `cloop audit`, telemetry
-  and the provider-call audit. Sessions minted before the change keep
-  authenticating. A fresh run's hub-side redaction now also scrubs each
-  credential inside a delivered document on its own, not only the whole file
-  (Task 20454).
+  coverage.** Every grant's material is now re-derived as the lease delivered
+  it, minted tokens carry a prefix (`cloop_git1_`, `cloop_kube1_`,
+  `cloop_egress1_`) and App tokens' hashes are recorded too, so a minted token
+  is redacted or refused only when it hashes to one of the run's own. Sessions
+  minted before the change keep authenticating (Task 20454).
 
 - **Sudo mode: on a hub with single sign-on, privileged actions need a recent
-  interactive sign-in, not just a live session cookie.** A session carried its
-  owner's full authority for its whole absolute lifetime (24 h by default), and
-  silent renewal kept it alive without the person ever authenticating again,
-  so a cookie lifted from a laptop could mint API tokens, grant secrets and
-  rewrite role mappings for up to a day. Now creating or deleting a secret or a
-  grant, approving a grant request or an API token, minting an API token or an
-  executor enrollment token, editing `ui.oidc` (role mappings, `require_rbac`),
-  retiring the static token, rotating the hub CA, upgrading or deregistering an
-  executor, attaching to a sandbox, granting project membership at maintainer,
-  ending someone else's session, offboarding, minting a SCIM credential or a
-  glasses link, and setting a provider's API key or base URL, the dictation key
-  or the CI relay's settings ask for a sign-in within
-  `ui.oidc.sudo_max_age_minutes` (default 120, 1–1440, `-1` off). It is measured from the ID token's `auth_time`, or — where the
-  provider reports none, as Entra ID does unless that optional claim is
-  configured — from a sign-in the hub started with `prompt=login`; silent
-  renewal never counts, and the time is stored on the session row (migration
-  0083, additive) so every hub member agrees. A stale session gets
-  `401 REAUTH_REQUIRED`, which the dashboard turns into a "Confirm it's you"
-  dialog that signs in again at the provider (`prompt=login&max_age=0`) in a
-  window of its own and then replays the action. A terminal session counts from
-  the sign-in behind its `cloop login` approval — approving from a browser whose
-  sign-in is not recent is itself a `prompt=login` sign-in — and a stale one is
-  told to run `cloop login` again. API
-  tokens and the static token are not sessions and are not asked. The route
-  table declares the rule beside each permission and a test fails a privileged
-  route that neither asks nor is exempted with a reason. Refusals and
+  interactive sign-in, not just a live session cookie.** Privileged actions,
+  such as creating a secret or grant, minting a token or editing `ui.oidc`, ask
+  for a sign-in within `ui.oidc.sudo_max_age_minutes` (default 120, 1–1440, `-1`
+  off), counted from the ID token's `auth_time` or, without one (Entra ID unless
+  configured), from a sign-in the hub started with `prompt=login`,
+  never a silent renewal; the time is stored on the session row (migration 0083,
+  additive). A stale session gets `401 REAUTH_REQUIRED` and a "Confirm it's you"
+  dialog in the dashboard; a stale terminal session must run `cloop login`
+  again. API tokens and the static token are not asked. Refusals and
   confirmations are audited as `session.reauth` and counted in
   `cloop_session_reauth_total{outcome}`; `cloop hub doctor` and Hub health warn
-  (`oidc.sudo`) when it is off. **On :8888 (Entra ID, no `auth_time`) admin
-  actions will ask for a fresh sign-in after the next deploy** — the first one
-  in each two hours. To turn that off, set `sudo_max_age_minutes: -1` under
-  `ui.oidc` in that hub's `.cloop/config.ui-8081.yaml` (or in Settings →
-  Single sign-on) and restart it (Task 20448).
-- **Copilot on a hub with single sign-on acts for the person: no run on the
-  hub's host, dashboard model call or resume spends the hub's own Copilot
-  sign-in any more.** The `copilot` provider passed the hub's environment to
-  the CLI, which signs in with `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`,
-  `GITHUB_TOKEN`, then the hub user's `copilot login` — so every person's run
-  on the hub's host, every Split, Revise, blocker analysis, plan-assistant
-  call and replay on a copilot project, and every auto-resume and failover ran
-  on one person's seat or on a token the service held for something else, a
-  person with no credential was served on it, and everybody's conversations
-  went into one `~/.copilot`. Now such a dispatch needs a Copilot credential
-  granted to the project that counts for its person — their own token, pasted
-  into the *Copilot credential* card and kept as their personal secret
-  (`github_pat_`, `gho_`, `ghu_`; never `ghp_`, `ghs_`, `ghr_`), or one shared
-  with the project — and is refused with the `409 harness_credential_missing`
-  that opens the dialog otherwise; a resume or failover acts for the recorded
-  starter and holds the run `starter_unavailable` without one. Every harness
-  dispatch to the hub's host — whatever its provider, as a review gate's
-  reviewer may be Copilot — has the hub's own Copilot variables blanked before
-  the lease and the person's own Copilot home (inside their identity home, so
-  offboarding and the denied identities' sweep remove it) pinned after it, and
-  the provider strips every `COPILOT_*`, `GH_TOKEN`, `GITHUB_TOKEN` and
-  `GH_HOST` the CLI would inherit but that credential. A deactivation at the identity provider suspends the
-  credential with the person's other personal ones; offboarding and a deletion
-  destroy it. `tests/arch` and the `tests/security` call graph now hold every
-  lease and every in-hub path to the pin. Single-user hubs are unchanged
+  (`oidc.sudo`) when it is off (Task 20448).
+- **Copilot on a hub with single sign-on acts for the person and no longer
+  spends the hub's own Copilot sign-in.** A `copilot` project's runs on the
+  hub's host, dashboard model calls, resumes and failovers need a Copilot
+  credential granted to the project that counts for their person: their own
+  token in the *Copilot credential* card (`github_pat_`, `gho_`, `ghu_`; never
+  `ghp_`, `ghs_`, `ghr_`) or one shared with the project. Without one a dispatch
+  is refused with `409 harness_credential_missing`, and a resume or failover
+  holds the run `starter_unavailable`. Single-user hubs are unchanged
   (Task 20449).
-- **cloop's published images are signed, and a hub verifies cloop's own image
-  by digest before a sandbox runs it.** `publish-images.yml` pushed
-  `ghcr.io/blechschmidt/cloop`, `cloop-harness` and `cloop-harness-copilot`
-  unsigned, and the image every sandbox runs by default — the mutable tag
-  `cloop-harness:latest` — was exempt from `sandbox.image_policy` along with
-  every image an operator chose, so anyone who could push to those packages (a
-  leaked publishing token, a compromised workflow) decided what ran beside every
-  lease's credentials on every hub using the default. Now the workflow signs
-  every digest it pushes, keyless — the multi-arch index and each platform
-  manifest — verifies them against its own identity, and proves the negative: a
-  digest nobody signed, and the release and edge pins, are refused, including
-  by the published hub's own `cloop hub verify-image` with the cosign it now
-  bundles. `pkg/provenance` gains a third pin, `ImagesIdentityRegexp`, for that
-  workflow on `main` and release tags only, overridable on its own with
-  `CLOOP_PROVENANCE_IMAGES_ISSUER` / `CLOOP_PROVENANCE_IMAGES_IDENTITY`, and a
-  drift test holds the workflow's triggers, pin and cosign version to it.
-  Wherever the hub dispatches one of cloop's own images — the default, one
-  configured explicitly, a device's or a virtual executor's sandbox image, one a
-  project names — it resolves the digest (from the local store on the container
-  executor, at the registry for a device), verifies it with cosign and
-  dispatches the digest; Kubernetes can check only an image configured by
-  digest and warns on a tag. The verdict and the verified digest are recorded on
-  the handle, every task artifact (`sandbox_image_provenance`,
-  `sandbox_image_verified_digest`) and the `task.dispatch` audit row
-  (`image_provenance`, `verified_digest`). A signature present and wrong always
-  refuses the dispatch. An unsigned image — every one published before this —
-  or a hub without cosign is a warning on the run and in `cloop hub doctor` and
-  Settings → Hub health (`images.provenance`, which also reports cosign's
-  version), so an upgrade never stops a working hub; the new
-  `executors.image_provenance: required` refuses them. The hub image bundles
-  cosign v3.1.4, pinned by checksum. The new
+- **cloop's published images are signed, and a hub verifies cloop's own image by
+  digest before a sandbox runs it.** `publish-images.yml` signs every digest it
+  pushes of `ghcr.io/blechschmidt/cloop`, `cloop-harness` and
+  `cloop-harness-copilot`, keyless. When it dispatches one of cloop's own images
+  to a container executor or a device, the hub resolves its digest, verifies it
+  with cosign (v3.1.4, bundled in the hub image) and dispatches the digest. A
+  signature present and wrong always refuses the dispatch; an unsigned image, as
+  every earlier one is, or a hub without cosign is a warning
+  (`cloop hub doctor`, Hub health `images.provenance`), and the new
+  `executors.image_provenance: required` refuses them. The new
   `sandbox.image_policy.govern_operator_images: true` applies the project rules
-  to operator-chosen images that are not cloop's own. A device holding an
-  older copy of a cloop image refuses a dispatch of the verified digest until it
-  pulls it (`docker pull` of the digest the refusal names) (Task 20453).
+  to operator-chosen images that are not cloop's own (Task 20453).
+
+### Upgrading from 0.0.7
+
+0.0.8 sandboxes the runs 0.0.7 forked on the hub's host with its whole
+filesystem and environment, keeps every run on a shared host or device to its
+own project, and refuses privileged actions, dashboard calls and dispatches
+0.0.7 let through. Act on *Before you upgrade*, then upgrade every hub process
+on a control plane together, then the edge devices, and run 0.0.8's `cloop hub
+doctor` right after.
+
+#### Before you upgrade
+
+- **Check that the hub's host can sandbox its runs.** Under the default
+  `executors.host_sandbox.mode: auto`, a hub with sign-in sandboxes every run,
+  resume or model call it forks on its host for a person who is not a hub
+  administrator, and once a host serves a second project every run there is
+  kept to its own project. That needs Linux 6.2 or
+  later with Landlock and, on a root hub, mount, PID and IPC namespaces; a host
+  without them refuses those runs, and `cloop hub doctor` fails it (Tasks
+  20480, 20500).
+- **List the hub's own directory in `executors.host_sandbox.opt_out` if you
+  run it.** It holds the control plane and cannot be confined: on a shared
+  host its runs are refused until it is listed, and under `auto` only a hub
+  administrator may run it. An opted-out project's runs are unconfined and can
+  read every other project on the host (Tasks 20480, 20500).
+- **Name what sandboxed runs need from the hub.** They inherit only an
+  allow-list of harmless settings from its environment: add other variables to
+  `executors.host_sandbox.pass_env`, and a toolchain outside the system
+  directories, such as one under `/opt`, to `executors.host_sandbox.read_only`.
+  No host run gets the hub's root key or other credentials (Task 20480).
+- **On a hub with sign-in, give each person who runs `copilot` projects a
+  Copilot credential.** Their runs on the hub's host, model calls, resumes and
+  failovers act for them and need their own token (`github_pat_`, `gho_` or
+  `ghu_`) in the project's *Copilot credential* card, or one shared with the
+  project. Without one a dispatch gets `409 harness_credential_missing` and a
+  resume waits paused `starter_unavailable` (Task 20449).
+- **Check who reaches the projects people created.** On a hub with sign-in, a
+  project somebody owns gives everyone but its owner, who is `admin` on it, and
+  the hub's administrators only what its shares and the role mappings naming
+  it give: shared in at `viewer`, a hub-wide `operator` may only view. Anyone
+  mapped to `admin` hub-wide now sees every project. Unowned projects (the
+  hub's own directory, `cloop ui --projects` paths, projects registered before
+  sign-on) are unchanged. Raise shares on the Members card (Task 20478).
+- **Back up: a rollback is a restore.** Migrations 0083–0122 add tables and
+  defaulted columns: thirty-five are recorded `additive`, and the five that add
+  columns to `plan_tasks` (0087, 0088, 0096, 0097, 0117) `additive-columns`.
+  0.0.7 writes those rows in place, so it still opens and saves an upgraded
+  database, and ignores what is new: it enforces no customer boundary, fires
+  no schedule, runs a review gate as a task and asks for no recent sign-in.
+  Run `cloop db backup` in the hub's directory and in each project's (Tasks
+  20448, 20460, 20461, 20472, 20477, 20522, 20544, 20545).
+
+#### Running 0.0.7 and 0.0.8 side by side
+
+Members of one control plane can run both releases during the upgrade, but
+0.0.8's fixes hold only on its own members:
+
+- **A 0.0.7 member forks host runs unsandboxed and unconfined**, with the
+  hub's environment and its Copilot sign-in, serves a run's credential on
+  dashboard routes, asks for no recent sign-in and lets a hub-wide role reach
+  an owned project (Tasks 20448, 20449, 20478, 20480, 20499, 20500).
+- **A 0.0.7 member, or a run it starts, runs a review gate as an ordinary
+  task** and reports it done: add gates once every member runs 0.0.8 (Task
+  20477).
+- **Create the first customer and bind proxy-only credentials once every
+  member runs 0.0.8.** A 0.0.7 member enforces no customer boundary or budget,
+  and one that adopts a run with bindings ends an egress session issued for
+  the bindings alone. Pool runners start on wiped volumes until then (Tasks
+  20484, 20522, 20527, 20541).
+- **While a 0.0.7 member leads the cluster**, no schedule fires, no recurring
+  task becomes one, no knowledge source syncs, and no usage rollup, cloud cost
+  sync, budget alert, Stripe report or PayPal invoice is made (Tasks 20470,
+  20524, 20526, 20527, 20528, 20529, 20544, 20545).
+- **A 0.0.7 member stopped just after it adopted a run can close the run's git
+  session**, failing its next push: stop members one at a time, and one that
+  took runs over only after each run's `gitproxy.session_restored` audit row
+  (Task 20520).
+- **A run a 0.0.7 member dispatched keeps its starter's concurrency slot past
+  a handover**, so that person can run one fewer at once until a member starts
+  alone and rebuilds the gauges (Task 20452).
+
+#### Executors and devices
+
+- **A device on 0.0.7 speaks protocol v26 and keeps running its ordinary
+  work.** A 0.0.8 hub refuses it a plan holding a pending review gate (v27), a
+  host run it must keep to its project (v30), one whose proxy-only credentials
+  need trust placed (v33) and an OpenRouter run (`409
+  openrouter_relay_unavailable`, v35), and blocks a move off it with an
+  "upgrade the agent" finding (v29). Its runs get no other project's tree
+  (v31), its plan reaches the hub only when a run ends (v32) and its engines go
+  unprobed (v34) (Tasks 50, 20477, 20495, 20500, 20501, 20541, 20550; commit
+  7ea40b5c). Move a project onto a device only once its agent runs 0.0.8: an
+  older one's next run checks the forge's tip out over the working copy the
+  move put there (Task 20497).
+- **Press Upgrade on its row in the Executors panel, then run `cloop executor
+  agent install --upgrade` on it as root.** The button has the device's 0.0.7
+  installer swap the binary under a unit that forbids the three Landlock
+  calls: the device then keeps no host payload to its project, and the hub
+  refuses such runs with a note on its card. 0.0.8's `--upgrade` adds the
+  grant as `11-host-sandbox.conf`, whether or not the binary changes (Tasks
+  49, 20500).
+- **For a rootless podman on a device whose agent is not root, run `cloop
+  executor agent install --upgrade --podman`**: a plain upgrade keeps the unit,
+  under which podman cannot start and the Executors panel marks it "unusable".
+  The drop-in it writes, `12-rootless-podman.conf`, also sandboxes every host
+  payload and terminal there (Task 20554; commit 7ea40b5c).
+- **The hub verifies cloop's own images by digest before a sandbox runs one.**
+  A device holding an older copy refuses the verified digest until it pulls it
+  (`docker pull` of the digest the refusal names). An unsigned image, as all
+  published before this release are, or a hub without cosign is a warning;
+  `executors.image_provenance: required` refuses it (Task 20453).
+- **Container executors give each project its own network** (`clsb…`). An
+  engine with a small subnet pool may need a larger one (docker:
+  `default-address-pools`), a `network:` you named stays shared and preflight
+  warns about it, and a rule set now refuses traffic to another sandbox's
+  bridge ahead of its allows, logged as `peer` (Task 20502).
+- **Kubernetes Pods each get a NetworkPolicy and run the digest their tag
+  resolved to.** A Role you wrote yourself needs `create`, `delete` and `list`
+  on `networkpolicies`, as the chart's always had. A private registry needs
+  `executors.kubernetes.registry_secret` (the chart's `registrySecret`), as
+  the hub never reads `imagePullSecrets`; a tag it cannot resolve is refused
+  under `require_digest` or `require_signature`, and runs with a warning
+  otherwise (Tasks 20457, 20502).
+
+#### Operations, CLI and API
+
+- **New routes**, for a path allowlist in front of the hub. Without a dashboard
+  session: `GET /install.sh/{enrollment-id}` (TLS only), `GET
+  /charts/cloop-executor-controller.tgz`, `POST /api/billing/stripe/webhook`
+  and `/api/billing/paypal/webhook`, a pool controller's
+  `/api/pool-controller/*` (its feed may be a WebSocket: pass the upgrade and
+  `Authorization` through), a run session's `/api/run/knowledge/*`, a
+  pipeline's `/api/ci/runs` and the model relay's `/_openrouter`. The
+  dashboard's: `/api/customers/`, `/api/billing/`, `/api/invitations/`,
+  `/api/teams`, `/api/executor-pools`, `/api/knowledge/`, `/api/requirements`,
+  `/api/requirement-runs`, `/api/openrouter/`, `/api/egress/`, and new paths
+  under `/api/projects/`, `/api/budget/`, `/api/secrets/{id}/`, `/api/ci/`,
+  `/api/options/`, `/api/chat/` and `/api/tasks/`, where `POST
+  /api/tasks/{id}/attachments` takes `application/octet-stream` (Tasks 20458,
+  20461, 20467, 20472, 20477, 20478, 20482, 20486, 20493, 20498, 20511, 20521,
+  20522, 20523, 20528, 20529, 20533, 20535, 20536, 20542, 20546, 20548, 20550,
+  20551).
+- **Sudo mode on hubs with single sign-on.** Privileged actions, such as
+  creating a secret or grant, minting a token or editing `ui.oidc`, ask for a
+  sign-in within `ui.oidc.sudo_max_age_minutes` (120; `-1` turns it off). A
+  session from before the upgrade records no sign-in time, so each person's
+  first such action opens *Confirm it's you*, and a terminal session is told
+  to run `cloop login` again. Where the provider reports no `auth_time`, as
+  Entra ID by default, confirming is a `prompt=login` sign-in. API tokens and
+  the static token are not asked (Task 20448).
+- **A run's credentials get 403 on every dashboard route**, recorded as
+  `run.credential_refused`, where a hub without sign-in served them as its
+  operator; a request with no credential is served as before (Task 20499).
+- **Recurring tasks become schedules.** The hub moves each task `cloop task
+  recurring` set into a schedule of its project, owned by the project's owner
+  and read in the hub's time zone, disabled with a note when the new engine
+  refuses the expression (every minute, `5/10`). The orchestrator no longer
+  resets recurring tasks and only `cloop ui` fires schedules, so a project run
+  without a hub repeats nothing (Tasks 20544, 20545).
+- **Set `ui.external_url` where runs leave the hub's host.** A run on a device,
+  in a Pod or in a container reaches the hub's run session (knowledge search,
+  input files, attachment uploads) there, or else at the sign-in callback's
+  origin, and goes without it when the hub has neither (Tasks 20472, 20511,
+  20513).
+- **Cost reports and `daily_cost_usd`** count Fable 5.2 at $8/$40 per million
+  input/output tokens, Opus 5.5 at $4/$20 and Sonnet 5 at $2/$10, where 0.0.7
+  counted $10/$50, $5/$25 and $3/$15, cache reads at each model's own rate,
+  and Haiku 5.5, which relayed runs counted as free (Task 20489).
+- **Helm chart 0.6.0 → 0.7.0.** `autoscaling.enabled`, off by default, adds a
+  HorizontalPodAutoscaler, which needs metrics-server and room on the volume's
+  node for `maxReplicas` + 1 hub Pods. `sandbox.imagePolicy.requireDigest` now
+  defaults to off, since the hub resolves tags itself: a release that relied on
+  the old default admits a project's tagged image, and runs a tag the hub
+  cannot resolve with a warning, unless you set it to `true`. The new
+  `cloop-executor-controller` chart, 0.1.0, installs an executor pool's
+  controller (Tasks 20457, 20485, 20532).
 
 ### Added
 
 - **An enrolled device can limit where the hub's payloads run on it, and the
-  hub cannot change the limit.** The Executors panel's enrollment dialog, and
-  `cloop executor enroll`, now ask where payloads may run on the device:
-  decided by the hub (the default, as before), only in a container
-  (optionally under one engine and one runtime, such as `runsc` for gVisor),
-  or only on the device's own host. The install command and the foreground
-  command carry the choice as `--sandbox`, `--sandbox-engine` and
-  `--sandbox-runtime` flags, so whoever runs them can read it. The installer
-  writes it to a root-owned drop-in beside the agent's unit
-  (`30-sandbox.conf`), which a plain upgrade and every upgrade the hub asks for
-  keep; root on the device changes it with `install --upgrade --sandbox …` and
-  removes it with `--sandbox hub`. The agent holds every start, virtual
-  executor dispatch and isolation probe to the limit: it fills in what the
-  hub's settings leave unset and refuses what contradicts them, and a device
-  limited to containers also refuses to install a harness or open a terminal
-  on its host. The agent reports the limit in its hello; the hub applies it
-  before it dispatches, refuses Sandbox and virtual executor settings that
-  contradict it with `409 sandbox_pinned`, locks those fields in the Sandbox
-  dialog, shows the limit on the device's card, and records a device reporting
-  a different limit as `executor.sandbox_pin`. An enrollment that asks for a
-  limit encodes its bundle as `cloopenroll2.…`; the installer and the agent
-  refuse to enroll a device without the limit, before the token is spent, and
-  an older cloop refuses such a bundle outright. Requirement R-55 in
-  `.cloop/requirements.yaml` holds the device, the installer, the hub and the
-  dashboard to this (Task 20553).
+  hub cannot change the limit.** The enrollment dialog and
+  `cloop executor enroll` ask where payloads may run: decided by the hub (the
+  default), only in a container (optionally under one engine and runtime),
+  or only on the device's host. The installer takes `--sandbox`,
+  `--sandbox-engine` and `--sandbox-runtime` and writes the choice to a
+  root-owned drop-in, `30-sandbox.conf` (`--sandbox hub` removes it). The
+  hub refuses contradicting settings with `409 sandbox_pinned` and records a
+  device reporting another limit as `executor.sandbox_pin`. An older cloop
+  refuses a limited enrollment's `cloopenroll2.…` bundle (Task 20553).
 
 - **A guide to OpenRouter, and an end-to-end proof that a run reaches it only
-  with its starter's key.** `docs/guides/openrouter.md` covers using the
-  `openrouter` provider on your own machine and on a hub (the dashboard's
-  model picker and key cards, `cloop secret mint`, `cloop remote init`), every
-  `openrouter.*` setting, fallback models and provider routing, what a hub
-  needs turned on, how it keeps each person's key out of the sandboxes their
-  runs use and charges each call once, what each failure does, and the
-  limits, among them that the model gets no tools and that a run on an
-  enrolled machine or in a Pod gets the project's model but not its
-  fallbacks or routing. The README and the providers page now list
-  `openrouter`. `tests/openrouter` (`make test-openrouter`, CI job
-  `openrouter`, built with the race detector) runs a hub with single sign-on,
-  an enrolled device and a stand-in for openrouter.ai with TLS: a run
+  with its starter's key.** `docs/guides/openrouter.md` covers every
+  `openrouter.*` setting and the limits: the model gets no tools, and a run
+  on an enrolled machine or in a Pod gets the project's model but not its
+  fallbacks or routing. In `tests/openrouter` (`make test-openrouter`) a run
   completes through the model relay with its starter's own key, which is in
-  none of the live workload's environments or files; a 429 is retried; each
-  generation is on the usage ledger, the person's daily counter and the
-  project's cost ledger once, streamed or not; a 402 fails its task with the
-  reason; a person without a key and the administrator get 409
-  `harness_credential_missing` before anything is dispatched; and no form of
-  any key is in a file, log, event row, audit row or provider call row
-  afterwards. Requirement R-54 in `.cloop/requirements.yaml` holds the
-  guarantee to the suite and the package tests behind it (Task 20552).
+  none of the workload's environments or files (Task 20552).
 
 - **The dashboard offers OpenRouter: a searchable model picker, your own key
   on the Secrets tab, and its credit beside your limits.** `openrouter` is a
-  choice wherever a provider is chosen: the New project dialog, the form that
-  initialises a project, the Overview's Provider & Model and Review gate
-  dialogs, and Settings, which also gets an OpenRouter model field. While the
-  provider is `openrouter`, the model field searches OpenRouter's catalog by
-  slug or name and shows each model's context length and price per million
-  tokens. When the catalog cannot be read it says why and takes a slug typed
-  in full, and the hub refuses a model that is not a slug. The catalog comes
-  from `GET /api/openrouter/models` (config.write on the project) and, for a
-  project not yet created, `GET /api/projects/new/openrouter-models`
-  (project.write). The hub fetches it with the caller's own key, or with none
-  when they hold none, and keeps it an hour on each hub member; a failed fetch
-  serves the last catalog marked stale and is not retried for a minute. Its
-  prices feed the Overview's cost estimate for an OpenRouter project. The
-  Secrets tab's OpenRouter key card adds, replaces and deletes a person's key
-  (the hub's, on a hub without single sign-on). Each write asks for a recent
-  sign-in, a replacement keeps the secret and its grants, and no answer or
-  page ever shows the key. `GET /api/openrouter/key` reports the credit left
-  under the key's limit, what it spent today, this week, this month and in
-  all, and its request limits, read from OpenRouter at most once a minute and
-  never with the key's masked label. The Budget tab and an OpenRouter
-  project's Overview show it, and the hub pushes it to that person's own
-  dashboards once a minute while they are connected (`openrouter_key`), so
-  nothing polls. Effort is now offered for OpenRouter, which sends it as the
-  reasoning effort (Task 20551).
+  choice wherever a provider is chosen, and then the model field searches
+  OpenRouter's catalog by slug or name, with prices
+  (`GET /api/openrouter/models`; `GET /api/projects/new/openrouter-models`
+  for a new project). The Secrets tab's OpenRouter key card adds, replaces
+  and deletes your key after a recent sign-in. `GET /api/openrouter/key`
+  reports its credit, spend and request limits, shown on the Budget tab and
+  pushed as `openrouter_key`. Effort is now offered for OpenRouter
+  (Task 20551).
 
 - **OpenRouter is a provider: `provider: openrouter` runs tasks on any model
-  OpenRouter serves, with one key.** Set `openrouter.api_key`, or
-  `OPENROUTER_API_KEY` or `CLOOP_OPENROUTER_API_KEY` in the environment (the
-  second wins when both are set, and neither is ever written into
-  config.yaml), and `openrouter.model` to a model slug such as
-  `anthropic/claude-opus-5.5`. OpenRouter has no default model, so `cloop
-  config validate` reports a missing one as an error. The `openrouter:`
-  section also takes `models`, fallback slugs OpenRouter tries in order when
-  the model fails; `provider_prefs`, OpenRouter's routing preferences (`order`,
-  `only`, `ignore`, `allow_fallbacks`, `require_parameters`, `data_collection:
-  deny`, `zdr`, `sort` and `max_price`); `base_url`; and `referer` and
-  `title`, sent as the `HTTP-Referer` and `X-Title` attribution headers.
-  `cloop config set`, `cloop config validate` and the provider itself check
-  every value: `base_url` must be https, or http to a loopback address,
-  because the key goes in every request, and slugs, routing values and prices
-  must be ones OpenRouter accepts. Streaming skips OpenRouter's `: OPENROUTER
-  PROCESSING` comments and fails on an error sent part-way through, and an
-  attempt is retried only while no token has reached the caller. HTTP 401, 402
-  (out of credits) and 403 (moderation, or a guardrail on the key) fail at once
-  with the reason and what to do; 408, 429, 502 and 503 are retried and count
-  against the circuit breaker. The cost OpenRouter reports for each call is
-  what the cost ledger, the metrics and the daily budget book (for a key the
-  account brought itself, OpenRouter's fee plus the provider's charge). Pricing
-  the tokens from cloop's own table would have booked most of OpenRouter's
-  models as free. `cloop doctor` checks the key with `GET /api/v1/key`, which
-  costs nothing, and reports the credit left. The setup wizard, `cloop
-  providers`, `cloop router`, `cloop tune`, `cloop compare`, `cloop bench`,
-  `cloop task replay`, profiles, the review gate and consensus voting all know
-  the provider. No error carries the key, and `sk-or-v1-…` keys are in the
-  credential registry every scanner uses (Task 20549).
+  OpenRouter serves, with one key.** Set `openrouter.api_key` (or
+  `OPENROUTER_API_KEY` or `CLOOP_OPENROUTER_API_KEY`) and `openrouter.model`
+  to a slug such as `anthropic/claude-opus-5.5`; there is no default model.
+  The section also takes `models` (fallbacks), `provider_prefs` (routing),
+  `base_url` (https, or http to loopback), `referer` and `title`. HTTP 401,
+  402 and 403 fail at once; 408, 429, 502 and 503 are retried. The cost
+  ledger, metrics and daily budget book the cost OpenRouter reports.
+  `cloop doctor` checks the key and reports the credit left, and
+  `sk-or-v1-…` keys are in the credential registry (Task 20549).
 
 - **CI/CD pipelines can be tied to sandboxes: their agent runs only there,
   and those executors run only what the pipelines start.** A rule on Settings
-  → CI/CD pipelines can name executors, its sandboxes, and a project. The
-  association is the executor's access list, so the executor's Access dialog
-  edits it too, with a new principal kind, *CI/CD pipeline*. A pipeline the
-  rule admits gets no relay to Anthropic: it federates with `"runs": true`,
-  posts a task to the new `POST /api/ci/runs`, and reads its outcome back at
-  `GET /api/ci/runs/{id}`, with a workflow snippet on the panel and in the
-  guide. The hub adds the task to the rule's project and starts the project's
-  run in its sandbox, acting for the pipeline and for no person: no personal
-  credential, through every gate a person's run meets, carried on after a
-  usage cap only while the rule still admits pipelines and the executor still
-  names it, billed to the pipeline, and handed to the hub member holding the
-  project's device. A run lands only on an executor that isolates from the
-  hub's host and whose list names the rule and no person, and a pipeline's
-  task joins a run already going only if a pipeline of the same rule started
-  it. An access list names pipelines or people, never both. An executor whose
-  list names pipelines refuses every other dispatch, checked where every
-  dispatch passes, so no dashboard run, schedule, resume, reproduction or
-  model call lands there; its managers may still bind a project to it.
-  Changing a rule's sandboxes, from either side, needs the right to manage
-  each executor it touches and to run the rule's project, asks for
-  confirmation before it reserves an executor or opens one again, and revokes
-  the rule's sessions. Whether a rule's pipelines run in sandboxes is the
-  rule's own setting, which only its editor changes. Settings lists the runs,
-  and the audit trail records `ci.run.requested` and `ci.run.decided`. A
-  pipeline entry is stored as a user whose subject no identity provider
-  issues, so a hub build from before it, sharing the database, keeps the
-  executor closed, and an access-list entry this build cannot read now
-  restricts the executor instead of being dropped (Task 20548).
+  → CI/CD pipelines can name executors and a project, also edited in the
+  executor's Access dialog (new principal kind, *CI/CD pipeline*). Such a
+  pipeline gets no relay to Anthropic: it federates with `"runs": true`,
+  posts a task to `POST /api/ci/runs` and reads its outcome at
+  `GET /api/ci/runs/{id}`, and the hub runs it in the sandbox acting for the
+  pipeline. An access list names pipelines or people, never both, and an
+  executor naming pipelines refuses every other dispatch. Audit actions
+  `ci.run.requested` and `ci.run.decided` (Task 20548).
 
 - **An end-to-end suite proves a project's schedules on real hub processes,
-  and a guide explains them.** `tests/schedule` (`make test-schedule`, and
-  CI's schedules job) starts hubs with single sign-on and a stand-in claude,
-  and fires schedules by a clock the suite moves: its build of cloop,
-  `tests/schedule/schedhub`, sets `ui.SetScheduleClock`, which cloop itself
-  never calls and `tests/arch` lets nothing else call. A firing on time
-  creates one task, whose run finishes on the executor the project is bound
-  to, on the schedule owner's Claude login. A firing while that task runs is
-  skipped. A hub stopped across two firings creates one catch-up task under
-  `run_once` and none under `skip`. A schedule whose owner was removed from
-  the project fires nothing and is turned off. A held customer, the owner's
-  spent daily budget and the project's spent daily budget each skip a firing
-  with that reason. Two hub members create one task per fire time, also when
-  the leader is killed, or frozen, between recording a firing and creating
-  its task. Requirement R-52 in `.cloop/requirements.yaml` holds the
-  guarantee to the suite and to the package tests. The new guide,
-  `docs/guides/schedules.md`, covers cron expressions and time zones, the
-  overlap and missed-run policies, whom a scheduled run acts for, worked
-  examples for a weekly security scan, monthly patching and a gated update
-  deployment, and what happens while the hub is down. (Task 20547)
+  and a guide explains them.** `tests/schedule` (`make test-schedule`) fires
+  schedules on hubs with single sign-on by a clock the suite moves, also
+  across a stopped hub and a killed leader. `docs/guides/schedules.md`
+  covers cron expressions and time zones, the overlap and missed-run
+  policies, whom a scheduled run acts for, worked examples, and what happens
+  while the hub is down. (Task 20547)
 
 - **Projects have schedules: a cron expression in a time zone that creates a
-  new task at every firing.** A schedule lives in the hub's control plane,
-  keyed by the project's path, and records whom it acts for, so a run that can
-  write its project's own database cannot forge one. Its cron engine,
-  `pkg/schedule`, reads five fields with ranges, lists and steps, month and
-  weekday names, and @hourly, @daily, @weekly, @monthly and @yearly, combines
-  the two day fields as Vixie cron does, and reads each schedule in its own
-  IANA zone. A time a daylight-saving change skips fires once, when the clocks
-  jump; a time that happens twice fires once, at its first occurrence. It
-  refuses an expression that can never fire, such as the 31st of February, and
-  one that would fire more often than a floor the caller sets, five minutes by
-  default. Every firing creates a new task from the schedule's template
-  (title, description, priority, tags, linked requirements, which must be the
-  project's, a human review gate instead of work, a time limit), and the task
-  records the schedule and the firing, so each firing keeps its own outcome. A
-  firing is claimed with a compare-and-swap of the schedule's next firing and
-  a ledger row keyed by schedule and firing, and its task is created only if
-  none of that firing exists yet, so hub processes racing to one firing create
-  exactly one task; a claim whose process dies first is finished by the next
-  recovery. An overlap policy (skip, or queue one) decides what a firing does
-  while an earlier task of the schedule is unfinished, and a missed-run policy
-  (skip, or run once) what a firing claimed more than ten minutes late does.
-  (Task 20544)
+  new task at every firing.** Expressions take five fields with ranges,
+  lists, steps and month and weekday names, or @hourly, @daily, @weekly,
+  @monthly and @yearly, in each schedule's own IANA zone. One that can never
+  fire, or fires more often than a floor (five minutes by default), is
+  refused. An overlap policy (skip, or queue one) covers an earlier task
+  still unfinished, and a missed-run policy (skip, or run once) a firing
+  claimed over ten minutes late. (Task 20544)
 
 - **The hub fires schedules, and starts a run for their tasks acting for the
-  schedule's owner.** The hub-cluster leader runs a dispatcher
-  (`pkg/scheduler`) that sleeps until the next firing, at most fifteen
-  seconds, and wakes when a schedule changes. For each due firing it checks the
-  owner, claims the firing, creates its task and, when the project has no run,
-  starts one through the Run button's own dispatch: the owner's Claude or
-  Copilot credential under the rules an automatic resume follows, one of their
-  concurrency slots for the run's life, and their budget. The run is recorded
-  as theirs, so a resume or failover of it acts for them too. A project on an
-  executor pool queues for a runner, and one on a device that another member
-  holds the connection to is handed to that member. A gate that would refuse
-  the run (the owner's quota or budget, the project's or the host's budget,
-  their credential, a held customer, a move, the executor's access list, the
-  disk floor, a subscription cap, or a hub that refuses host processes for a
-  host-bound project) skips the firing with the reason. Nothing is created and
-  no run is forced. An executor's access list is met as the owner's own Run
-  would meet it, and a project a person stopped stays stopped: the firing
-  creates its task and the run waits for Run. An owner who was offboarded, is denied, left the project's
-  customer or is no longer a maintainer of the project, judged with the claims
-  of their newest live sign-in, loses the schedule. The firing creates nothing,
-  and the schedule is disabled with a note and a `schedule.disabled` message to
-  the notification webhooks. Where a role could come from a claim only a
-  sign-in carries and the owner has no live one, the firing is skipped and the
-  schedule kept. After downtime a schedule fires at most once, decided by its
-  missed-run policy, never in a burst. A member that takes over the lead
-  finishes the claims and undecided runs a stopped one left: at once when that
-  member is gone, after a minute otherwise. Exactly one process takes each
-  run's decision, and deleting a schedule, or its project, settles what its
-  firings left unfinished. Each firing's ledger row now says
-  why it was skipped and what it did about a run (migration 0118, additive).
-  Audit actions `schedule.skipped` and `schedule.disabled` are new, and
-  `schedule.fire` is renamed `schedule.fired`; no released build wrote it.
-  Metrics `cloop_schedule_firings_total{outcome}`,
-  `cloop_schedule_lag_seconds` and `cloop_schedule_runs_total{run}` are new.
-  Dashboards that may read the project get a `schedule_instance` WebSocket
-  message for each new task. `retention.schedule_firing_days` (default 90)
-  prunes firings, and removing a project deletes its schedules. Schedules fire
-  only from `cloop ui`. `cloop serve` serves one project with nobody to act
-  for, so it fires none. (Task 20545)
+  schedule's owner.** The cluster leader creates each firing's task and,
+  when the project has no run, starts one as the Run button would, on the
+  owner's credential and budget. A gate that would refuse the run skips the
+  firing with the reason; a stopped project stays stopped. A schedule whose
+  owner was offboarded, is denied or is no longer a maintainer is disabled,
+  and the notification webhooks get `schedule.disabled`. New audit actions
+  `schedule.skipped` and `schedule.disabled` (`schedule.fire` is now
+  `schedule.fired`), metrics `cloop_schedule_firings_total{outcome}`,
+  `cloop_schedule_lag_seconds` and `cloop_schedule_runs_total{run}`,
+  `retention.schedule_firing_days` (default 90) and migration 0118
+  (additive). Only `cloop ui` fires schedules, not `cloop serve`
+  (Task 20545).
 
 - **Schedules have an API, a command and a section on the Tasks tab, with
-  presets for security scans, patching and update deployment.** REST routes
-  under `/api/projects/{idx}/schedules` list, read, create, change, delete,
-  pause, resume and fire one now, and read its firings. Everyone on a project
-  may list its schedules. Every change takes project.write (a maintainer's),
-  creating and deleting one ask for a recent sign-in on a hub with single
-  sign-on, and every change is audited; a person reaches only the schedules of
-  the projects they can read. A schedule acts for its owner, so an edit or a
-  resume of somebody else's is refused until the person taking it over says so,
-  which asks for a recent sign-in too, and from then on its runs act for them.
-  Pausing and deleting act for nobody. Run now creates the schedule's task at
-  once without moving its next firing, keeps to its overlap policy even when
-  two requests race, and starts a run acting for the person who asked, also
-  when another hub member starts it (audit action `schedule.run`). `cloop schedule
-  add|list|show|edit|pause|resume|run|history|rm` works on the project in the
-  current directory or, with `--project`, on a project on a hub through the
-  same routes, prints JSON with `--json`, and checks the expression and the
-  zone with the hub's own parser before anything is sent. The Schedules
-  section, fetched when it is first opened, shows each schedule's next firing
-  in the viewer's time and in its own zone, its last outcome with a link to the
-  task it created or the reason it was skipped, and its history; its dialog
-  says in words what an expression fires ("every Monday at 09:00
-  Europe/Berlin"), lists the next five firings, links requirements, sets the
-  overlap and missed-run policies, and starts from three presets: a weekly
-  security scan that files its findings as tasks, weekly patching within
-  semver that opens a pull request, and an update deployment that is added
-  paused and puts a human review gate ahead of its task. A template can now
-  hold its task behind a review gate rather than be one (`gate_before`;
-  migration 0119 adds it, and who asked for a firing out of turn, additively).
-  A task a schedule created carries a badge that opens its schedule, and
-  changes and firings reach open sections over the WebSocket as
-  `schedules_update`. The dispatcher no longer takes over a run decision
-  younger than its poll interval, whoever holds it: a member taken for gone
-  may only be slow and in the middle of starting that run, and two dispatchers
-  that took each other for gone could start it twice. (Task 20546)
+  presets for security scans, patching and update deployment.** Routes under
+  `/api/projects/{idx}/schedules` list, create, change, delete, pause,
+  resume and run a schedule now, and read its firings; changes take
+  project.write and are audited. Editing or resuming someone else's
+  schedule needs taking it over first, and its runs then act for you. Run
+  now (`schedule.run`) does not move the next firing.
+  `cloop schedule add|list|show|edit|pause|resume|run|history|rm` does the
+  same from a terminal (`--project` for a hub's project, `--json`).
+  `gate_before` holds a template's task behind a review gate; migration 0119
+  adds it (Task 20546).
 
 - **An end-to-end suite shows that a proxy-only credential never reaches a
-  workload.** `tests/egressinject` (`make test-egressinject`, and a step of
-  CI's flagship job) starts a hub with its own secret key and a container
-  executor, binds a credential of every scheme the egress proxy presents, a git
-  server's password and an SSH key to local services, and runs an agent that
-  uses each of them with curl and with git over HTTPS and SSH. The agent then
-  tries to get hold of them: its own `Authorization` beside the proxy's on a
-  path that echoes the request, a redirect to a host of its own, a request
-  around the proxy, the SSH relay for an unbound host and as another user, and
-  its proxy session tried again by a later run. The suite searches the live
-  sandbox's files, environments and memory, the hub's log, the transcript, the
-  attachments, the journal, the audit trail and the pushed commits for every
-  form of every value, and finds none. Requirement R-51 in
-  `.cloop/requirements.yaml` holds the guarantee to the suite and to the
-  package tests that carry it where Docker is missing. A new guide,
-  `docs/guides/proxy-only-credentials.md`, sets up each scheme and covers what
-  this protects against, what it does not, and troubleshooting. The security
-  model adds four limits: a run can use a credential through the proxy while
-  it lasts, the proxy reads a run's traffic to bound hosts and no other,
-  masking knows a few encodings and values computed per request have no
-  second layer, and an HTTPS push to a bound git server is held to the binding
-  alone. (Task 20543)
+  workload.** `tests/egressinject` (`make test-egressinject`) has an agent
+  use a credential of every scheme with curl and git over HTTPS and SSH,
+  then try to get hold of them, and finds no form of any value in the
+  sandbox, the hub's log, the transcript, the audit trail or the pushed
+  commits. `docs/guides/proxy-only-credentials.md` sets up each scheme, and
+  the security model adds four limits (Task 20543).
 
 - **Proxy-only credentials can be stored, bound and watched from the
   dashboard, the API and a terminal.** The Secrets tab's new kind, "Injected
-  by egress proxy", stores an `egress_credential` from a form per scheme
-  (basic, bearer, header, query, cookie, digest, both OAuth 2.0 flows, AWS
-  SigV4, a TLS client certificate, and an SSH key, password or certificate)
-  instead of a JSON payload. For an SSH scheme, **Fetch keys** has the hub read
-  the host keys a server offers and pins only the ones the person ticked after
-  comparing their fingerprints; the hub does not connect to loopback,
-  link-local or metadata addresses for it, connects to private ones only for
-  an administrator, and records each fetch as `egress_credential.host_keys`.
-  Values are write-only: the form sends them once and forgets them, and the
-  list shows the credential's fingerprint and when its value last changed
-  (its mint, or the egress proxy storing a rotated refresh token). A project's
-  Overview gains an **Egress proxy** section: how its runs use the proxy and
-  why one would be refused, the proxy's endpoint, the hosts each run's
-  interception CA is limited to, each binding with its destinations and
-  whether the executor's firewall lets the proxy reach each one, the SSH
-  relay's hosts, the live sessions with their CA fingerprints, and the newest
-  credentials presented and refused. It binds and unbinds, and every
-  dashboard showing the project is pushed the change, rendered for its viewer.
-  New routes: `GET /api/projects/{idx}/egress`, `POST` and `DELETE
-  /api/projects/{idx}/egress/bindings`, and `POST /api/egress/ssh-host-keys`.
-  Binding takes `secret.own` on the project for one's own credential, and for
-  a shared one `secret.grant` on the hub as well as the project, as granting it
-  does; it asks for a recent sign-in. Unbinding is the owner's, or
-  `secret.revoke`'s on the project. A credential's name is
-  shown only to its owner, to people who may see the organisation's shared
-  secrets and to hub administrators, and no answer or push carries a value.
-  A proxy refusal whose reason names a credential the reader may not see is
-  shown without that reason, in the section and in a task's Network section.
-  From a terminal, `cloop secret add --egress-only --scheme …` builds the
-  document from flags and reads every value from a file, stdin or a prompt
-  that does not echo, and `cloop project egress show|bind|unbind` does the
-  rest through the hub's routes. (Task 20542)
+  by egress proxy", stores an `egress_credential` from a form per scheme;
+  values are write-only. For SSH, **Fetch keys** pins the host keys you
+  tick, recording each fetch as `egress_credential.host_keys`. A project's
+  Overview gains an **Egress proxy** section to watch, bind and unbind.
+  Routes: `GET /api/projects/{idx}/egress`, `POST` and
+  `DELETE /api/projects/{idx}/egress/bindings` and
+  `POST /api/egress/ssh-host-keys`; binding takes `secret.own`, or
+  `secret.grant` for a shared credential, and a recent sign-in. From a
+  terminal: `cloop secret add --egress-only --scheme …` and
+  `cloop project egress show|bind|unbind` (Task 20542).
 
-- **People can share their daily budget with named colleagues.** On a hub with
-  single sign-on each person's runs spend that person's daily budget
-  (`daily_token_budget`, `daily_cost_usd`), and once it was spent their runs
-  were refused or stopped, even when a colleague had budget to spare. The
-  Budget tab now opens with **Your Daily Budget**: what you have spent today
-  against your limits, the budgets colleagues shared with you and what is left
-  of each, and the people you share yours with. You name a colleague by email
-  (or `sub:<subject>`) and may cap what they use of your budget per day, in
-  dollars, tokens or both. Their runs spend their own budget first; once it is
-  gone, the hub charges what they spend to yours, oldest share first, each
-  share paying at most what its cap and your own budget leave, so a run that
-  over-reports its cost takes no more from you than you allowed. A share moves
-  no credential, and a daily limit of 0 is never lifted. The spend drain, the
-  model relay and run admission all decide through one function, so a run is
-  refused or stopped for budget only when no budget that could pay has room,
-  and its log says once when it starts on a share. A share pays nothing once
-  its owner is denied on the hub or suspended at the identity provider, across
-  a customer boundary, or while the hub cannot tell the owner's limit after a
-  restart. Making or widening a share needs `run.start`, a signed-in session
-  and a recent sign-in; either person may end it. Offboarding removes every
-  share naming the person. A run's reported cost is now booked between zero
-  and a finite ceiling, so no row, and no sum of rows, sets a daily counter to
-  infinity. Routes `/api/budget/shares` and
-  `/api/budget/shared-with-me/{owner}`; audit actions `quota.budget_share`,
-  `quota.budget_unshare`, `quota.budget_share_used` and
-  `user.offboard_budget_share`; `ui.quotas.budget_sharing: false` turns it off.
-  Migration 0114 is additive. See docs/guides/budget-sharing.md (Task 20535).
+- **People can share their daily budget with named colleagues.** On a hub
+  with single sign-on, the Budget tab opens with **Your Daily Budget**,
+  where you name a colleague by email (or `sub:<subject>`), optionally with
+  a daily cap in dollars, tokens or both. Their runs spend their own budget
+  first, then yours; a daily limit of 0 is never lifted. Routes
+  `/api/budget/shares` and `/api/budget/shared-with-me/{owner}`; audit
+  actions `quota.budget_share`, `quota.budget_unshare`,
+  `quota.budget_share_used` and `user.offboard_budget_share`;
+  `ui.quotas.budget_sharing: false` turns it off. Migration 0114 is
+  additive. See docs/guides/budget-sharing.md (Task 20535).
 
 - **The Helm chart can autoscale the hub.** With `autoscaling.enabled`, a
   HorizontalPodAutoscaler sets the number of hub replicas between
-  `autoscaling.minReplicas` and `autoscaling.maxReplicas` (2 and 4 by default)
-  from the Pods' CPU use, aiming at 75% of their request by default. A memory
-  target, further `autoscaling/v2` metrics and the scaling pace are values too.
-  The replicas it adds are hub cluster members like `replicaCount`'s: they run
-  on the volume's node, upgrades roll, and the chart refuses them without
-  persistence. It scales in slowly by default, one replica every five minutes
-  after ten minutes of lower use, because each replica that leaves hands its
-  runs over. Where Helm talks to the cluster, the chart renders the replica
-  count the Deployment has at the time (`minReplicas` on a first install), so
-  neither turning the autoscaler on for a running release, nor a later upgrade,
-  nor a rollback drops the hub to one replica, as it would if the chart left
-  the count out. The chart refuses an autoscaler that cannot work: no replica,
-  nothing to scale on, a CPU or memory utilization target while a container in
-  the hub Pod has neither a request nor a limit for it, a count or target that
-  is not a whole number, or a misspelled `autoscaling` key. It needs the
-  cluster's resource metrics API (metrics-server), and the volume's node needs
-  room for `maxReplicas` + 1 hub Pods. Chart 0.6.0 → 0.7.0. See
+  `autoscaling.minReplicas` and `autoscaling.maxReplicas` (2 and 4 by
+  default), aiming at 75% of the Pods' CPU request by default, and scales in
+  slowly. It needs persistence, the cluster's metrics-server, and room on
+  the volume's node for `maxReplicas` + 1 hub Pods. Chart 0.6.0 → 0.7.0; see
   deploy/README.md, "Autoscaling" (Task 20532).
 
 - **A guide to running a hub for customers, and an end-to-end proof of it.**
-  `docs/guides/service-provider.md` walks a service provider through the whole
-  setup in order: single sign-on, customers with their people and teams, the
-  two Azure identities and the one role each needs, an executor pool and AKS
-  nodes per customer, the tags that let Azure's bill be split, passing that
-  bill through, Stripe and PayPal, budgets, and how to read each line of a
-  customer's invoice. The security model gains sections on how the customer
-  boundary carries through to nodes and bills, which cost data the hub trusts,
-  and how billing notifications are checked; the threat model a section on
-  customers, cost data and billing. `tests/serviceprovider`
-  (`make test-serviceprovider`, and CI's `service-provider` job) runs a hub
-  with two customers, each with a team and a pool, against the executor
-  controller in a k3s cluster, a stand-in for Azure that brings each node the
-  controller asks for up as a real Kubernetes node, and stand-ins for Cost
-  Management, Retail Prices, Stripe and PayPal reached only over TLS on a
-  private address. It proves that each customer's runs land only on its own
-  tainted nodes, that node-hour estimates are replaced one for one by the
-  billed figures, that usage and cloud cost reach Stripe and PayPal exactly
-  once when the hub is killed mid-send, that a hard budget holds one customer
-  while the other's run goes on, that a past-due account holds its customer
-  until it pays, and that forged and stale notifications are refused and a
-  repeated one is acted on once. Requirements R-45 to R-49 hold these
-  guarantees in `.cloop/requirements.yaml`. The suite's hub runs its billing
-  ahead of the wall clock through `ui.SetBillingClock` and its cost syncs
-  through `cloudcost.SetClock`, which cloop itself never calls (Task 20531).
+  `docs/guides/service-provider.md` walks through single sign-on, customers,
+  the Azure identities, per-customer pools and AKS nodes, cost tags, Stripe
+  and PayPal, budgets and invoices. `tests/serviceprovider`
+  (`make test-serviceprovider`) runs two customers on k3s against stand-ins
+  for Azure, Stripe and PayPal, and proves that each customer's runs land
+  only on its own nodes and that usage and cloud cost reach Stripe and
+  PayPal exactly once (Task 20531).
 
 - **A Billing tab: what each customer spends, for the hub's administrators
-  and for each customer's own.** Spend, budgets, billing accounts and the
-  cloud's bill for dedicated nodes were only in the CLI, the API and the
-  usage ledger. The dashboard now has a Billing tab, loaded when it is first
-  opened; its buttons are paid for by moving the Kanban board's own styles into
-  that tab's script, so first paint shrinks by 228 bytes. A hub
-  administrator sees every customer's month so far, split into models, the
-  hub's own executor time and the cloud cost of its dedicated nodes as the hub
-  estimated it and as the cloud billed it, with its budget's most-used cap,
-  how it is billed, its pools and their live nodes, and the cloud cost no
-  customer could be given with the Azure resources behind it. A customer's
-  administrators see only their own customer: spend per day over a period by
-  kind, project or pool, its budget and the alerts sent, each dedicated node's
-  hours and cost with its Azure resource ID, what the cloud billed per
-  resource, its invoices with links to their Stripe or PayPal pages, and a CSV
-  or JSON export (a text cell that would read as a spreadsheet formula is
-  quoted). A customer's plain members are not offered the tab. The figures are
-  pushed to each dashboard as they change, rendered for whoever is behind it,
-  and taken back from a dashboard whose person stops being an administrator;
-  nothing is polled. A hub administrator makes a customer, links it to Stripe
-  or PayPal, sets its budget and its markup, and gives it an executor pool in
-  one dialog, the Executors tab's pool dialog extended: the pool is written
-  with its owner and its controller credential in one transaction, so it is
-  never nobody's while a controller could use it, and it can ask for
-  dedicated nodes, an AKS agent pool or nodes an operator labels, which the
-  install commands now set up. New routes: `GET /api/billing/overview`,
-  `GET /api/customers/{id}/billing/summary`, `/billing/usage` and
-  `/billing/export`, and `PUT /api/customers/{id}/markup` (sudo, audited as
-  `customer.markup.set`, written to `cloud_cost.markup_percent`, in the hub's
-  overlay when it has one, as that customer's keys alone). Every route about
-  one customer's billing, budget, credit or markup now answers a person
-  outside that customer with the 404 of a customer that does not exist, the
-  hub administrators' writes included.
-  On the hub host: `cloop customer billing show|usage|connect|invoices|markup`
-  and `cloop customer nodes` (Task 20530).
+  and for each customer's own.** Hub administrators see every customer's
+  month so far by models, executor time and dedicated nodes' cloud cost; a
+  customer's administrators see their own daily spend, budget, nodes,
+  invoices and a CSV or JSON export. The Executors tab's pool dialog now
+  also makes a customer, links it to Stripe or PayPal and sets its budget
+  and markup. Routes `GET /api/billing/overview`,
+  `GET /api/customers/{id}/billing/summary`, `/billing/usage`,
+  `/billing/export` and `PUT /api/customers/{id}/markup` (sudo, audited as
+  `customer.markup.set`); a person outside a customer gets 404 from its
+  billing routes. On the hub host:
+  `cloop customer billing show|usage|connect|invoices|markup` and
+  `cloop customer nodes` (Task 20530).
 
 - **Billing through PayPal: an invoice per customer and month, and a hub
-  administrator chooses the billing system per customer.** A hub could bill
-  only through Stripe's meters. PayPal bills by invoice, so with `paypal` in
-  `billing.providers` the cluster leader makes one invoice per linked customer
-  and calendar month, a day after the month ends (`invoice_delay_hours`), and
-  PayPal sends it to the customer's billing contact: a line for model usage,
-  executor runtime, storage and egress at the usage ledger's own prices, and
-  for the Azure cost passed through at cost, each pool's markup on a line of
-  its own. Usage the ledger records for a day after its month was invoiced, and
-  a cloud day finalised later, are lines of the next invoice that say so; a day
-  Azure revised down is a credit taken off its total. What each invoice billed
-  is kept per kind and day (migration 0113, additive), so nothing is billed
-  twice, even by two hub processes planning at once. A month left without an
-  invoice, for want of a billing contact or because only a credit was due, is
-  billed by the next invoice however long that takes, and a kind of usage
-  turned on later is billed from then, not back to when it was off. Unlinking a
-  PayPal customer, or linking it to Stripe, first sends a closing invoice for
-  what no invoice billed yet, and an invoice still to send is sent after an
-  unlink. Every invoice has a number derived from its journal row, which PayPal
-  refuses a second invoice under, and is looked up by it before one is made:
-  a lost answer, a restart, or a leader that dies between making the draft and
-  sending it ends in one invoice, sent once; every POST also carries a
-  `PayPal-Request-Id`. The provider signs in with the REST app's client
-  credentials and keeps the token until shortly before it expires, fetching a
-  new one at once when PayPal refuses it early. PayPal's notifications arrive
-  at `POST /api/billing/paypal/webhook`, which needs no session: a delivery is
-  checked for what costs nothing first (its signature headers, a transmission
-  time no older than four days, a certificate on PayPal's own host), then
-  verified by PayPal's verify-webhook-signature API or, with
-  `webhook_verification: local`, against PayPal's certificate and the body's
-  CRC32; it is taken once by its event ID, held to 1 MiB, and what verifies is
-  rate-limited, as are, per address and in all, the deliveries that ask
-  PayPal to verify them. `INVOICING.INVOICE.PAID`,
-  `CANCELLED`, `REFUNDED` and `UPDATED` and `BILLING.SUBSCRIPTION.*` make the
-  hub read the account back: an invoice unpaid past its due date holds the
-  customer's new runs, one unpaid for `suspend_after_days` (30) suspends them,
-  and paying or cancelling it releases them. With a `plan_id`, a customer
-  subscribes to a fixed base plan on PayPal's page (`POST
-  /api/customers/{id}/billing/checkout`) and the subscription counts too. The
-  client ID and secret go into the hub's secret store through `PUT
-  /api/billing/paypal` (hub administrators, recent sign-in), never into a file,
-  and `pkg/redact` recognises PayPal's access tokens. `billing.provider` is now
-  the default of `billing.providers`; `POST /api/customers/{id}/billing/account`
-  takes a `provider`, and a customer linked to a billing system the hub no
-  longer bills through can still be unlinked and is named by `cloop hub doctor`
-  (`billing.accounts`, `billing.paypal.*`). Audit action `billing.invoice.send`
-  records each invoice; metrics gain the `invoice` kind and the `paypal`
-  processor (Task 20529).
+  administrator chooses the billing system per customer.** With `paypal` in
+  `billing.providers`, the cluster leader invoices each linked customer per
+  calendar month, a day after it ends (`invoice_delay_hours`): usage at the
+  ledger's prices, Azure cost at cost, markup on its own line. Migration
+  0113 (additive) keeps what each invoice billed, so nothing is billed
+  twice. Notifications arrive at `POST /api/billing/paypal/webhook`,
+  verified by PayPal's API or, with `webhook_verification: local`, against
+  PayPal's certificate. An invoice unpaid past its due date holds the
+  customer's new runs; one unpaid for `suspend_after_days` (30) suspends
+  them. With a `plan_id`, customers can subscribe to a base plan. The
+  client ID and secret go in by `PUT /api/billing/paypal`, never a file.
+  `billing.provider` is now the default of `billing.providers`, and
+  `POST /api/customers/{id}/billing/account` takes a `provider`. Audit
+  action `billing.invoice.send` (Task 20529).
 
 - **Billing through Stripe: usage on meters, cloud cost on invoices, account
-  standing from a signed webhook.** The hub knew what each customer used and
-  could hold a customer whose billing was past due, but nothing reached an
-  invoice and someone had to set the billing status by hand. With
-  `billing.provider: stripe`, a hub administrator links a customer to a Stripe
-  customer (one the hub creates, or one that exists) and the cluster leader
-  reports the customer's usage from the hourly rollups as Billing Meter events,
-  one per customer, meter and hour, for the kinds `billing.stripe.meters`
-  names (`divide_by` turns seconds into hours). Usage the ledger records late is
-  reported later as the difference, never twice. The cloud cost passed through
-  to the customer is added to its next invoice at cost once Azure's figures for
-  the day are final, one item per day, pool and kind, naming the pool, the day
-  and where to find the figure in Azure Cost Management, with any markup as an
-  item of its own and corrections as further items. Every request is planned
-  first as a row of the new billing journal and sent under an idempotency key
-  derived from what it reports, so a restart, a second cluster member, or a
-  leader that dies mid-report sends nothing twice; a request Stripe never
-  answered is looked for once Stripe may have forgotten its key, and held for a
-  person to settle when it cannot be found
-  (`POST /api/billing/journal/resolve`). Stripe's notifications arrive at
-  `POST /api/billing/stripe/webhook`, which needs no session: each delivery
-  must carry a valid `Stripe-Signature` within five minutes of the hub's clock,
-  is taken once by its event ID, and is at most 1 MiB; what authenticates is
-  rate-limited, and forgeries cannot spend that rate. The hub reads the
-  account's subscriptions back rather than trusting the notification, so events
-  arriving out of order or twice change nothing, and reads every account again
-  at least every six hours; `past_due` holds the customer's new runs, `unpaid`
-  and `canceled` suspend them, `active` and `trialing` release them. A billing
-  status a hub administrator set by hand is only ever tightened by Stripe,
-  never lifted. `cloop hub doctor` reports billing (`billing.*` findings). Customers subscribe on Stripe Checkout and manage
-  payment methods in the Stripe customer portal (`POST
-  /api/customers/{id}/billing/checkout|portal`), so card data never touches the
-  hub. Stripe's secret key and the webhook's signing secret are stored in the
-  hub's secret store by `PUT /api/billing/stripe` (hub administrators, with a
-  recent sign-in), never in a file, and `pkg/redact` now recognises `sk_live_`,
-  `rk_live_`, test-mode keys and `whsec_` secrets wherever cloop scrubs text.
-  New audit actions `billing.*`, metrics `cloop_billing_*`, and
-  `/api/billing`, `/api/billing/journal` and
-  `/api/customers/{id}/billing/account|invoices`. Migration 0112 adds new
-  tables only. Tested against a fake of Stripe's API, not yet against a live
-  Stripe account (Task 20528).
+  standing from a signed webhook.** With `billing.provider: stripe` and a
+  customer linked to a Stripe customer, the cluster leader reports its usage
+  as Billing Meter events for the kinds `billing.stripe.meters` names
+  (`divide_by` turns seconds into hours) and adds final cloud cost to its
+  next invoice. A request Stripe never answered and the hub cannot find
+  waits for a person to settle it (`POST /api/billing/journal/resolve`).
+  After a signed notification at `POST /api/billing/stripe/webhook` the hub
+  reads the account back: `past_due` holds new runs, `unpaid` and `canceled`
+  suspend them, `active` and `trialing` release them. Stripe Checkout and
+  the customer portal: `POST /api/customers/{id}/billing/checkout|portal`.
+  Keys go in by `PUT /api/billing/stripe`, never a file. Also new:
+  `/api/billing`, `/api/billing/journal`,
+  `/api/customers/{id}/billing/account|invoices`, audit actions `billing.*`,
+  metrics `cloop_billing_*` and migration 0112 (new tables only). Tested
+  against a fake of Stripe's API only (Task 20528).
 
 - **Customer budgets: monthly caps, prepaid credit and billing holds stop a
-  customer's runs.** The hub recorded what each customer spent but nothing
-  limited it, so a customer could run up any bill. A hub administrator can now
-  give a customer monthly caps in the hub's billing currency on its model
-  spend, its compute (executor time, storage and egress), its cloud
-  pass-through and its total, in `hard_stop` mode (a reached cap holds the
-  customer's runs) or `allow_overage` (caps only alert), with alert thresholds
-  (50, 80 and 100 per cent by default), prepaid credit drawn down by every spend
-  from its first grant, and a billing status of `active`, `past_due` or
-  `suspended`. The customer's own administrators see the budget and may set
-  lower caps of their own, which always hold. When a customer is held, every
-  dispatch refuses its runs with `409 customer_budget` and pauses the project
-  with the new pause reason `customer_budget`, naming the causes but not the
-  figures; a refused start waits for a person to press Run again. A run that is
-  going asks the hub before each task with its run session and stops there
-  rather than mid-task; a run that cannot ask, or is still going an hour into
-  the hold, is stopped by the hub process holding it. A held customer's CI
-  pipelines are refused relay sessions and calls. Its executor pools' feed carries a `hold`, so the controller
-  starts no runner, adds no dedicated node, and removes idle nodes after their
-  delay even below `minNodes` (pool-controller protocol 6); runner requests from
-  older controllers are refused. A run a hold of reached caps stopped carries
-  the end of the month as its resume time and is resumed then, like a usage
-  cap; every run a hold stopped is resumed, once, as soon as the hold lifts,
-  when a cap is raised, credit is added or the account is settled. Spend is read from the usage ledger, estimates and
-  billed figures alike, so a cap that includes cloud spend is approximate by up
-  to a day of cloud spend. The cluster leader records each hold's start and end
-  once, and each threshold once per cap and month through the approvals
-  notifier as the webhook event `budget.threshold` (a webhook's new
-  `customers` key sends one customer's alerts to its own channel), across
-  leader changes too. `cloop customer budget set|show`,
-  `/api/customers/{id}/budget|credit|billing` (hub administrators, with a
-  recent sign-in; `/budget/internal` for the customer's), `billing.currency`
-  and `billing.usd_rate`, and the `customer.budget.*`, `customer.credit.grant`
-  and `customer.billing.set` audit actions. Migration 0111 adds new tables
-  only (Task 20527).
+  customer's runs.** A hub administrator sets monthly caps on a customer's
+  model spend, compute, cloud pass-through and total, in `hard_stop` or
+  `allow_overage` mode, with alert thresholds (50, 80 and 100 per cent by
+  default), prepaid credit and a billing status (`active`, `past_due`,
+  `suspended`); the customer's own administrators may set lower caps. A
+  held customer's runs are refused with `409 customer_budget`, pausing the
+  project (`customer_budget`), and its pools' feed carries a `hold`
+  (pool-controller protocol 6). Thresholds reach the webhooks as
+  `budget.threshold`; a webhook's `customers` key sends one customer's
+  alerts to its own channel. `cloop customer budget set|show`,
+  `/api/customers/{id}/budget|credit|billing`, `billing.currency` and
+  `billing.usd_rate`; audit actions `customer.budget.*`,
+  `customer.credit.grant` and `customer.billing.set`. Migration 0111 adds
+  new tables only (Task 20527).
 
 - **Azure's bill for customers' dedicated nodes is passed through to them.**
-  The hub recorded which customer each dedicated node belonged to, but not what
-  Azure charged for it, so a provider had to split its Azure invoice by hand.
-  With `cloud_cost` set, the cluster leader now prices every node-hour from
-  Azure's Retail Prices API (read once a day) and records it in the customer's
-  usage as `cloud_compute_estimate`. Once a day it asks the Cost Management
-  Query API what Azure billed, per resource and by the `cloop-customer` and
-  `cloop-pool` tags, and records each customer's figure as `cloud_cost_actual`
-  in the currency Azure billed, exactly as reported, with Azure's own USD
-  conversion where the account gives one. A pool's billed figure replaces its
-  estimates of the day by reversing them, since the ledger never changes an
-  event, and a day's last re-query replaces the estimates nothing matched; a
-  day Azure revises later (each sync asks about the last three days again) is
-  reversed and recorded anew, so nothing is counted twice, whichever hub
-  process syncs and whichever scope it asks. A scale set the hub recorded a
-  pool's nodes on bills that pool's customer whatever its tags say; other
-  resources are attributed by tags the hub's record of the pool must not
-  contradict, and cost nobody can be given (untagged resources, unknown
-  customers or pools, contradicting tags) goes to a `provider-overhead` bucket,
-  reported and never spread. An optional per-customer markup (`markup_percent`) is a
-  separate `cloud_cost_markup` line. The hub signs in with workload identity or
-  a client secret held in its secret store; a secret in the configuration file
-  is refused. Throttling (HTTP 429 with Retry-After or Cost Management's own
-  headers) is waited out up to ten minutes, pages are followed only on the same
-  host, and `cloop cost cloud sync|report --customer` runs a sync or shows the
-  figures. `cloop hub doctor` fails a sync older than 48 hours, and
-  `cloop_cloud_cost_sync_age_seconds` and `cloop_cloud_cost_unattributed` are
-  exported. Tested against a stand-in for Azure's APIs, not yet against a live
-  subscription. (Task 20526)
+  With `cloud_cost` set, the cluster leader prices node-hours from Azure's
+  Retail Prices API as `cloud_compute_estimate`, and replaces the estimates
+  daily with what Cost Management billed by the `cloop-customer` and
+  `cloop-pool` tags, as `cloud_cost_actual`. Cost nobody can be given goes
+  to `provider-overhead`; `markup_percent` adds a `cloud_cost_markup` line.
+  The hub signs in with workload identity or a client secret in its secret
+  store, not the configuration file.
+  `cloop cost cloud sync|report --customer`; `cloop hub doctor` fails a sync
+  older than 48 hours; metrics `cloop_cloud_cost_sync_age_seconds` and
+  `cloop_cloud_cost_unattributed`. Tested against a stand-in for Azure's
+  APIs only. (Task 20526)
 
-- **A customer's executor pool can have nodes of its own.** On a shared
-  Kubernetes cluster every pool's runners could land on any node, so one
-  customer's runs shared machines with another's. An ExecutorPool can now ask
-  for dedicated nodes (`spec.dedicatedNodes`: VM size, minimum and maximum
-  nodes, runners per node, scale-down delay, zones), and the executor
-  controller keeps them with a node provisioner: `--node-provisioner aks`
-  creates one AKS agent pool per pool through the Azure Resource Manager API,
-  authenticated with workload identity or a managed identity, and
-  `--node-provisioner static` uses nodes you label yourself. The nodes are
-  labelled and tainted `cloop.io/customer` and `cloop.io/pool`, and the agent
-  pool is tagged `cloop-customer`, `cloop-pool` and `cloop-hub` so cloud cost
-  can be split by customer. The pool's runners select and tolerate its nodes;
-  every other runner carries a node affinity that keeps it off all dedicated
-  nodes, even with a toleration for every taint. The customer is the one the
-  hub names on the pool's feed: `spec.customer` is only compared with it, and a
-  pool whose object names another customer starts nothing. The CRD and the
-  controller refuse a template that names `cloop.io/customer` or
-  `cloop.io/pool`, or another pool's customer, pool or agent pool. A customer's
-  pool is told about, and handed, runs of that customer's projects only. Nodes
-  are added as the pool's demand grows; a node that held no runner for the
-  scale-down delay is removed by name, never one with a runner on it; and the
-  agent pool is deleted when the hub revokes the pool, when the pool stops
-  asking for it, or when its ExecutorPool is gone. The controller reports each
-  node's creation, readiness, deletion, VM size, region and resource ID over
-  the pool credential (`POST /api/pool-controller/nodes`), and the hub keeps
-  the record against the pool's customer in `node_lifecycle`
-  (`GET /api/executor-pools/{id}/nodes`). A controller with a node provisioner
-  needs `list` and `watch` on nodes cluster-wide, which the chart grants only
-  then. The hub now refuses a revoked pool's credential with the code
-  `executor_pool_revoked` and names the pool, and the pool-controller protocol
-  is 5. A pool changes customer, or gets one, only while it has no live runner,
-  and the hub mints runners only for the customer the controller placed them
-  for. The
-  guide lists the four Azure actions the controller's identity needs; a managed
-  identity must be a named user-assigned one, with the runners' NetworkPolicy
-  on. Migration 0109 adds a new table only (Task 20525).
+- **A customer's executor pool can have nodes of its own.** An ExecutorPool
+  can ask for dedicated nodes (`spec.dedicatedNodes`: VM size, minimum and
+  maximum nodes, runners per node, scale-down delay, zones): the executor
+  controller's `--node-provisioner aks` creates an AKS agent pool per pool,
+  and `--node-provisioner static` uses nodes you label. Nodes are labelled
+  and tainted `cloop.io/customer` and `cloop.io/pool`, agent pools tagged
+  `cloop-customer`, `cloop-pool` and `cloop-hub`; other runners are kept
+  off. The controller reports nodes to `POST /api/pool-controller/nodes`
+  (read at `GET /api/executor-pools/{id}/nodes`) and needs `list` and
+  `watch` on nodes, which the chart grants. Pool-controller protocol 5; a
+  revoked pool's credential gets `executor_pool_revoked`. Migration 0109
+  adds a new table only (Task 20525).
 
 - **A usage ledger per customer: model spend, executor time, storage and
-  egress, recorded by the hub.** A hub run for several customers could say what
-  a person's runs cost today but not what a customer used over a month, and
-  nothing it knew about executor time, pool volumes or egress was kept at all.
-  Hub processes now record every customer's usage in the control plane's
-  `usage_events` table as they observe it: model spend at the model relay and
-  the CI relay from the API's own counts, and from each run's cost rows when the
-  relay did not serve it; a run's executor time from its dispatch to its end,
-  kept on a runtime meter the process holding the run marks live every minute;
-  each dashboard helper call; the capacity of an executor pool's volumes by the
-  hour, from its controller's reports; and what a run moved through the hub's
-  egress proxy. Usage belongs to the project's customer (a pool's for its
-  storage), or to `provider` when no customer owns it, as the hub recorded it at
-  dispatch, never as a run claims. Each fact is recorded once under an id
-  derived from it, so two hub cluster members, a restart or a retry cannot count
-  it twice, and a run adopted after a hub restart continues its meter from the
-  last time recorded. The cluster leader keeps hourly and daily rollups; the
-  janitor deletes raw events after `retention.usage_event_days` (90) and only
-  once they are rolled up, and hourly rollups after `usage_hourly_days` (400).
-  `metering.prices` prices executor hours, GiB-hours of storage and GiB of
-  egress; each event keeps the price it was recorded at. `cloop usage report
-  --customer --from --to [--json]` shows each customer's totals per kind and
-  per project. New metrics `cloop_usage_events_recorded_total` and
-  `cloop_usage_events_dropped_total`. Migration 0108 adds new tables only
-  (Task 20524).
+  egress, recorded by the hub.** Hub processes record each customer's usage
+  once in `usage_events` (or under `provider` when no customer owns it).
+  The leader keeps hourly and daily rollups; raw events are deleted after
+  `retention.usage_event_days` (90), hourly rollups after
+  `usage_hourly_days` (400). `metering.prices` prices executor hours,
+  GiB-hours of storage and GiB of egress.
+  `cloop usage report --customer --from --to [--json]`; metrics
+  `cloop_usage_events_recorded_total` and `cloop_usage_events_dropped_total`.
+  Migration 0108 adds new tables only (Task 20524).
 
 - **Every view of the dashboard has an address.** The address bar names the
   open project, tab and task, `/?project=<path>&tab=tasks&task=42`, so a view
-  can be bookmarked, reloaded or sent to someone, and opening the address opens
-  that view. Moving around adds one history entry per press, so the browser's
-  Back and Forward step between views; a task's details are an entry of their
-  own, which Back, Escape and the close button undo, and Back also closes a
-  dialog left open over the view it leaves, so the dialog cannot save into
-  another project. Before, the address stayed `/`, and a link that named a
-  project was dropped from it once opened, so a reload landed on the project
-  list. A link to a project the viewer cannot see opens the list and says so.
-  Each project's name on the list is a link, so Ctrl+click or middle-click
-  opens the project in a new browser tab. A sign-in the dashboard sends someone
-  through returns to the address they left from, and no longer keeps a copy of
-  the view in the tab's storage, which could reopen that view over a link
-  opened within the next fifteen minutes. The sandbox terminal a running task's
-  Attach opens is now fetched on its first use, which keeps the first page
-  load smaller than before (Task 20534).
+  can be bookmarked, reloaded or sent, and Back and Forward step between
+  views. Ctrl+click or middle-click on a project's name opens it in a new
+  browser tab (Task 20534).
 
 - **You can share your Claude credential with named colleagues from the
-  Secrets page.** On a hub with single sign-on, a personal Claude credential
-  granted to a project counted only for the runs its owner started, so one
-  person's Claude plan could not run a colleague's work unless it became a
-  shared secret that every maintainer can see and grant. Now the owner of a
-  personal `env` secret that holds a Claude token or Anthropic API key and
-  nothing else presses **Share** and names a person by the email they sign in
-  with. That person sees the secret in their own Secrets list, marked as shared
-  with them, never its value. They can grant it to the projects they manage
-  from the Claude credential card or the grant form, and their runs use it
-  where they granted it. A grant the owner makes still counts for the owner
-  alone, so sharing never changes what a colleague's runs use until the
-  colleague grants it, and nobody's runs use it while its owner is denied on
-  the hub. The person cannot delete it, share it on, or sign a knowledge source
-  in with it. **Stop sharing** (or the person's own **Give back**) revokes the
-  grants they made of it and takes it back from their running tasks, and a
-  lease it was taken from withholds it on renewal. Offboarding removes every
-  share with the departing person and every share of their own credentials,
-  under a legal hold too. Shares are kept in a new table (migration 0105,
-  additive), each grant records the person a share let make it, and each lease
-  records whom its run acts for. The routes are `POST /api/secrets/{id}/shares`
-  and `DELETE /api/secrets/{id}/shares/{identity}`, audited as `secret.share`
+  Secrets page.** On a hub with single sign-on, the owner of a personal `env`
+  secret holding only a Claude token or Anthropic API key presses **Share**
+  and names a person by email; that person's runs use it where they grant
+  it, and they never see its value. **Stop sharing** (or **Give back**)
+  revokes their grants. Migration 0105 (additive);
+  `POST /api/secrets/{id}/shares` and
+  `DELETE /api/secrets/{id}/shares/{identity}`, audited as `secret.share`
   and `secret.unshare` (Task 20533).
 
-- **Files a run attaches on a remote executor now reach the hub whole.** A run
-  on an edge device, in a Kubernetes Pod, on a pool runner or as a
-  containerised feature used to bring its attachments back only inside its
-  result, which has room for 384 KiB of them; a larger report, screenshot or
-  export was recorded on the hub without its bytes, and on a Pod or a pool
-  runner it was gone with the workspace. Now the run sends each file to the
-  hub as soon as the attempt that made it ends, in the background, over its
-  run session (`POST /api/run/knowledge/results`, `$CLOOP_TASK_RESULTS_URL`
-  and `$CLOOP_TASK_RESULTS_TOKEN`), up to the usual 32 MiB a file. The hub
-  checks the bytes against the size and SHA-256 sent with them, attaches the
-  file to its task straight away when the task is one the run was given under
-  the same title, scrubbed with what the run was leased, and otherwise holds
-  it until the run's result says which task it belongs to. A run whose result
-  never arrives still has its files attached to the tasks they were sent for.
-  Each file is recorded under the id the run gave it, so one that also comes
-  back in the result is attached once. Sends take their room first, are held
-  to the attachment limits, two streams and a byte budget per run, and are
-  audited (`run.result_upload`). The run waits up to five minutes at its end
-  for files still being sent; anything it could not send comes back in its
-  result as before (Task 20513).
-- **You can give a task's agent files to work with.** Attach input files to a
-  task in the dashboard (**Add input files…** or a drop on the task's
-  Attachments section, or **Files** in the Add Task form), with
-  `cloop task attachments add <task> <file> --input`, or with
-  `cloop task add … --input-file <file>`. At the start of every attempt the run
-  copies them into `.cloop/attachments/inbox/<task>/`, names that directory in
-  the agent's prompt and in `$CLOOP_TASK_INPUTS`, and lists each file with its
-  size, type and note; the copies are read-only, fresh for each attempt and
-  removed when it ends. A provider that only returns text gets the text of the
-  text files in its prompt instead, up to 64 KiB. A run seeded into its sandbox
-  (an edge device, a Kubernetes Pod) fetches them from the hub with a run
-  session minted for every such run (`POST /api/run/knowledge/inputs` and
-  `/inputs/file`), which opens only the input files of its own project's tasks,
-  two at a time from a byte budget, and checks each against its SHA-256. A
-  file that cannot be given is named in the prompt with the reason. Uploads are
-  the request body itself (`POST /api/tasks/{id}/attachments`,
-  `application/octet-stream`, the one route that takes it), need
-  `task.mutate`, take their room before their first byte, are held to the
-  attachment limits and a read deadline, and are audited
-  (`task.attachment_add`); every file a seeded run fetches is audited too
-  (`run.input_fetch`). The listing says which files are inputs and
-  which are results. Migration 0104 adds `task_attachments.role`; older builds
-  read it as an ordinary attachment (Task 20511).
+- **Files a run attaches on a remote executor now reach the hub whole.**
+  Attachments no longer come back only in the run's result (room for
+  384 KiB): the run sends each file when its attempt ends, over its run
+  session (`POST /api/run/knowledge/results`, `$CLOOP_TASK_RESULTS_URL`,
+  `$CLOOP_TASK_RESULTS_TOKEN`), up to 32 MiB a file, audited as
+  `run.result_upload` (Task 20513).
+- **You can give a task's agent files to work with.** Attach input files in
+  the dashboard (**Add input files…**, or **Files** in the Add Task form),
+  with `cloop task attachments add <task> <file> --input` or
+  `cloop task add … --input-file <file>`. Each attempt gets read-only copies
+  in `.cloop/attachments/inbox/<task>/`, named in the prompt and
+  `$CLOOP_TASK_INPUTS`. Uploads (`POST /api/tasks/{id}/attachments`,
+  `application/octet-stream`) need `task.mutate` and are audited as
+  `task.attachment_add`, seeded runs' fetches as `run.input_fetch`.
+  Migration 0104 adds `task_attachments.role` (Task 20511).
 - **The documentation site hosts the dashboard at `/demo/`, with canned data,
   so you can look around it before installing cloop.** It is the dashboard's
-  own HTML, script bundle, stylesheet and panels, copied out of
-  `pkg/ui/assets` when the site is built (`make docs-demo`, and
-  `make docs-site` runs it), so it changes whenever the dashboard does. A
-  script loaded before the dashboard's stands in for the hub: it answers reads
-  from fixtures in `website/demo/fixtures`, answers a read it has no fixture
-  for with an empty reply, refuses every write in the page with a toast
-  ("This is a read-only demo. Install cloop to try this."), and replays a
-  socket's opening frames. Nothing the page does leaves the site: sign-in
-  redirects, sign-out, Claude sign-in, telemetry, dictation and the microphone
-  are switched off. A banner across the top says it is a demo and links to
-  the install guide. The fixtures are one project with five tasks, enough for
-  the Projects, Overview and Tasks tabs; `website/demo/README.md` describes
-  their format. The hub is unchanged and does not serve any of this
-  (Task 20505).
+  own code, copied out of `pkg/ui/assets` by `make docs-demo` (which
+  `make docs-site` runs). A stand-in for the hub answers reads from
+  `website/demo/fixtures` and refuses every write. The hub does not serve
+  any of this (Task 20505).
 - **The dashboard demo now shows a whole hub, recorded from a real one.**
-  `make demo-fixtures` (`scripts/demo/record-fixtures.sh`) runs three small
-  made-up projects through a throwaway hub with single sign-on: a Go service
-  with a human review gate and attachments, a static site with requirements,
-  a red-green proof, a retried task and a parallel feature, and a script
-  whose run is paused at the Claude usage limit. It fills the admin surfaces
-  through the hub's API (an edge device with a virtual executor and a USB
-  device, an executor pool, secrets and grants, an access request waiting
-  for approval, Confluence and Jira sources, readers, teams, shares, tokens,
-  quotas, budget and Claude caps), walks the dashboard as an administrator
-  in headless Chrome, and writes what the hub answered into
-  `website/demo/fixtures`, with paths, hosts, credentials and times replaced.
-  Every tab of the demo has data now. `tests/demo` fails when the dashboard
-  gains a GET route no fixture answers, or when a fixture holds a credential,
-  a `/root` or `/tmp` path, or a real host name. `scripts/build-demo.py`
-  takes `--fixtures` to build from another directory (Task 20506).
+  `make demo-fixtures` records three made-up projects on a throwaway hub
+  with single sign-on into `website/demo/fixtures`, with paths, hosts,
+  credentials and times replaced. `tests/demo` fails if a fixture holds a
+  credential, a `/root` or `/tmp` path or a real host name (Task 20506).
 - **A conformance suite now attacks project isolation from a hostile run, on
-  every kind of executor two projects can share.** `tests/isolation` starts a
-  real hub with three projects and replaces the attacking project's `claude`
-  with a harness that has turned on the hub. Given the other project's paths,
-  addresses and routes, it tries to read, list, write, delete, move and link
-  to the other project's files, change their mode, plant a git hook in its
-  repository, read and open its state database and the hub's database,
-  configuration and project registry, turn its own session, egress session and
-  git proxy session on the other project at the hub's run routes, dashboard
-  and proxies, and reach the other project's live run. It does this on the
-  hub's own host, on a device whose agent is a second process, and on a
-  container executor, three times each: with the other project's readers list
-  empty, after `cloop project readers add` (the run then reads the other
-  project read-only, and still cannot write it or reach its `.cloop`, `.git`
-  or `.env`), and after `cloop project readers rm`. After every round the
-  other project's files, plan, canaries and the readers lists must be as they
-  were. Then the operator opts the attacking project out of the host sandbox
-  and the same reads succeed, which shows the refusals were the sandbox's. The
-  tests on the hub's host and on a device run in CI's Build and Test job, and
-  the container test in the flagship job (`CLOOP_ISOLATION_CONTAINER_E2E=1`,
-  `make test-isolation`). It is requirement R-39 in
-  `.cloop/requirements.yaml`, and the security model has a new section,
-  "Isolation between projects". Writing it found three limits, which the
-  security model and the threat model now describe; none is fixed yet. A run
-  on the hub's host or a device can connect to a Unix socket in another
-  project's tree, on a hub running as root too (the model said so only for
-  hubs without namespaces). A run on the hub's host can lock the loopback
-  address out of the dashboard for a minute with five requests that carry no
-  credential. And on the hub's own host, a container under gVisor shares its
-  project's database with the hub without the database's locks, because gVisor
-  keeps them inside the sandbox, so the run fails on it at random with "disk
-  I/O error" and two writes at once could damage it; use runc there, or gVisor
-  on a device (Task 20504).
+  every kind of executor two projects can share.** `tests/isolation`
+  (`make test-isolation`, `CLOOP_ISOLATION_CONTAINER_E2E=1` for the
+  container test) attacks another project from the hub's host, a device and
+  a container executor, before and after `cloop project readers add`. It
+  found three limits, not yet fixed: a run on the hub's host or a device can
+  connect to a Unix socket in another project's tree; a run on the hub's
+  host can lock loopback out of the dashboard for a minute; and gVisor on
+  the hub's host shares the project's database without its locks, failing
+  with "disk I/O error", so use runc there or gVisor on a device
+  (Task 20504).
 - **A project's Overview now shows its readers list, and its administrators
-  can change it there.** A new Readers section, after Members, lists the
-  other projects whose runs get this project's files read-only, with who added
-  each one and when, and below it the projects this one can read. The
-  project's administrators get a picker of the projects they can see that the
-  hub would accept, and a Remove button on each row, including on an entry
-  naming a project they can't see, which shows as "A project you can't see".
-  Everyone else on the project sees the lists without any controls, with the
-  readers they can't see counted rather than named. On a hub with single
-  sign-on, a change from a sign-in older than the recent-sign-in window opens
-  "Confirm it's you" and goes through once you have. Changes reach every open
-  dashboard as they happen: the hub pushes a `project_readers` message on the
-  WebSocket (and event stream) of each dashboard showing either project of a
-  changed entry, drawn for that dashboard's viewer, and to every open Overview
-  when who can see which project changes. Another hub member's change arrives
-  the same way, and a dashboard reads the lists again when it reconnects. `GET /api/projects/{idx}/readers` now also
-  answers `candidates`, the projects an administrator could add. The section's
-  code is fetched when the Overview opens, so the dashboard's first load is no
-  larger (Task 20503).
+  can change it there.** A Readers section after Members lists the projects
+  that read this one and those it can read; administrators get a picker and
+  Remove buttons, others see the lists only. Changes are pushed as
+  `project_readers`, and `GET /api/projects/{idx}/readers` now also answers
+  `candidates` (Task 20503).
 - **A project's runs can now read the source trees of the projects whose
-  readers lists name it, and only those, read-only.** The hub resolves the
-  lists when it dispatches a run of a project, and gives the run each such
-  project in the one way its executor can. A container on the hub's host,
-  under runc, Kata or gVisor, binds it read-only at `/readonly/<slug>`. A run
-  on the hub's host reads it where it is, and the host sandbox grants it
-  read-only. A Kubernetes Pod's workspace container, or a device's agent
-  (protocol 31; an older agent's runs are given none), fetches a snapshot of
-  it from the hub and places it at `/readonly/<slug>` where the run cannot
-  write it. A write fails with EROFS or EACCES on every one of them. The
-  project's `.cloop`, `.git` and credential files (`.env`, `.netrc`, private
-  keys and the like) are never given. A snapshot also leaves out files git
-  ignores and carries no history. The run is told in every task's prompt
-  which projects it may read and where, and what it was given is recorded on
-  the project's journal, in its session and in `read_only_projects` on every
-  `task.dispatch` row. Taking a project off a list during a run stops the hub
-  serving it at once (a snapshot is refused, recorded as
-  `knowledge.run.snapshot`). At its next task boundary the run asks whether
-  its projects still list it, and if one doesn't, it stops there, paused
-  `readers_changed`, and the hub starts it again at once without that project
-  (recorded as `knowledge.run.readonly`); a run that cannot reach the hub to
-  ask stops too, and is started again two minutes later. A feature's run, a
-  dashboard model call and a run with no network are given nothing, and
-  nobody is given the hub's own directory. On a device that cannot sandbox
-  its host processes, and for a project opted out of the host sandbox, the
-  trees are not read-only to a host-process run, and the journal says so. A
-  Kubernetes Pod's harness image needs this release's `cloop` to fetch the
-  trees (Task 20501).
+  readers lists name it, and only those, read-only.** Containers on the
+  hub's host bind each at `/readonly/<slug>`; host runs read it in place
+  under the host sandbox; a Pod or a device's agent (protocol 31) fetches a
+  snapshot to `/readonly/<slug>`. `.cloop`, `.git` and credential files are
+  never given. `task.dispatch` rows record `read_only_projects`. When a list
+  drops the run's project, the run pauses `readers_changed` at its next task
+  boundary and restarts without that tree. A Pod's harness image needs this
+  release's `cloop` (Task 20501).
 - **Each project now has a readers list: the other projects whose runs may
-  read it.** The list is deny-by-default. A project may read another only when
-  the other's list names it; a project is never on its own list, and a
-  feature is never on one. `GET /api/projects/{idx}/readers` shows a project's
-  list and the projects it may read to anyone who can see the project, naming
-  only projects the caller can see and counting the rest. `PUT` and `DELETE`
-  on the same route change it, and need the new `project.readers` permission,
-  which only `admin` holds: the project's owner, a member at admin, a hub
-  administrator, or on a hub without sign-in the static admin. On a hub with
-  single sign-on they also need a recent sign-in. `cloop project readers
-  ls|add|rm <project> <reader>` does the same from a terminal, against the hub
-  on this machine or one `cloop login` signed in to. Entries are kept in a new
-  `project_readers` table (migration 0103, a new table created `IF NOT EXISTS`,
-  so older hubs sharing the database keep working). They name projects by
-  path, so a rename or a move keeps them; removing a project removes every
-  entry naming it. Each change writes a `project.reader.add` or
-  `project.reader.remove` audit row in the same transaction. `pkg/projectreaders`
-  answers "may this project read that one" for the parts of the hub that will
-  give runs read access to other projects; nothing reads through the list yet
-  (Task 20498).
+  read it.** It is deny-by-default. `GET /api/projects/{idx}/readers` shows
+  it; `PUT` and `DELETE` change it with the new `project.readers`
+  permission, which only `admin` holds, and on a hub with single sign-on a
+  recent sign-in. From a terminal:
+  `cloop project readers ls|add|rm <project> <reader>`. Migration 0103 adds
+  the `project_readers` table; changes are audited as `project.reader.add`
+  and `project.reader.remove` (Task 20498).
 
 - **A guide to moving projects, and an end-to-end proof that moves lose
-  nothing.** `docs/guides/moving-projects.md` explains what a move carries and
-  what it never carries (credentials, your harness login), how to read the
-  preflight, moving off a machine that is gone with `--abandon-source`,
-  cleaning up, and getting work back from a failed move. `tests/projectmove`
-  (`make test-projectmove`, run in CI's flagship job) moves one project, with
-  a dirty tree, unpushed commits on `main` and on a feature's branch, an
-  attachment and a task in progress, from the hub to a container executor, on
-  to a second agent over the real protocol and back to the hub, and kills a hub
-  mid-seed. After each move it compares the target with the source byte for
-  byte, runs the interrupted task there, and checks that the source keeps its
-  copy until cleanup. `scripts/e2e/projectmove` runs the same moves against a
-  real remote machine through a second hub and a reverse SSH tunnel, and the
-  requirement R-38 in `.cloop/requirements.yaml` holds the guarantee (Task
-  20497).
+  nothing.** `docs/guides/moving-projects.md` covers what a move carries and
+  never carries (credentials, your harness login), the preflight,
+  `--abandon-source`, cleanup and getting work back from a failed move.
+  `tests/projectmove` (`make test-projectmove`) checks each move byte for
+  byte (Task 20497).
 
-- **You can now move a project from the dashboard and from a terminal: review
-  the preflight first, watch the move as it runs, and clean up the old copy
-  after.** The executor card on a project's Overview has a **Move to…**
-  button. Its dialog lists the executors and pools you may use, shows the
-  preflight's findings grouped as blockers, warnings and what the move
-  carries, each with what to do about it, and keeps **Move** disabled until
-  you tick every warning. It then shows each phase of the move as the hub
-  pushes it over the dashboard's WebSocket (a new `project_move` message,
-  relayed to every hub member's dashboards) and ends with the verified
-  result and a cleanup button. While a move is open the project's card says
-  it is moving and its Run buttons are disabled. `cloop executor move
-  <project> --to <executor-id|pool:<id>|local>` does the same from a
-  terminal, with `--dry-run`, `--abandon-source`, `--yes` and `--json`;
-  `cloop executor move status <move-id>` and `cloop executor move cleanup
-  <move-id>` follow and clean up a move. The commands work against a hub on
-  the same machine without a sign-in, and through `cloop login` against a
-  hub with single sign-on. `GET /api/projects/{idx}/move/{id}` returns a move
-  with what cleaning up after it removes, and the executor pools list now
-  says whether you are on each pool's access list. `POST
-  /api/projects/{idx}/move/{id}/cleanup` replaces `/moves/{id}/cleanup` and
-  `cloop remote move cleanup`. It needs `{"confirm": true}`, and after a
-  verified move from a device it also removes the working copy the device
-  kept. A step on the device removes nothing unless the copy still holds
-  exactly what the move captured (the same working tree, index, branches,
-  tags, notes, stash and `.cloop` files) and nothing a move does not carry: a
-  copy holding files git ignores is kept unless the request also says
-  `{"discard_ignored": true}`. A removal cut off part-way is finished by the
-  next cleanup. `{"keep_source": true}` leaves the copy in place, and a later
-  cleanup can still remove it. The project's directory on the hub is never
-  removed (Task 20496).
+- **You can now move a project from the dashboard or a terminal: review the
+  preflight, watch the move, clean up the old copy.** A project's executor
+  card has **Move to…**, whose dialog shows the preflight's findings and
+  keeps **Move** disabled until you tick every warning. From a terminal:
+  `cloop executor move <project> --to <executor-id|pool:<id>|local>`
+  (`--dry-run`, `--abandon-source`, `--yes`, `--json`), then
+  `cloop executor move status|cleanup <move-id>`.
+  `POST /api/projects/{idx}/move/{id}/cleanup` replaces
+  `/moves/{id}/cleanup` and `cloop remote move cleanup`, and needs
+  `{"confirm": true}`; `{"keep_source": true}` leaves the old copy in place.
+  The hub's project directory is never removed (Task 20496).
 
-- **A project can now be moved off a remote device, a virtual executor on
-  one, or an executor pool's runner volume, with what the device holds
-  captured on the way.** The hub could capture only its own tree, so a move
-  from a device was refused unless it abandoned the device's working copy.
-  Agent protocol v29 adds a capture request: the device's agent records the
-  working copy's uncommitted state on a hidden ref, bundles every local
-  branch and tag and each feature's working copy (a device keeps them in
-  directories of their own), and tars the `.cloop` files a move delivers,
-  then streams them back in chunks. The hub holds them the way it holds a
-  write-back: a cap per part that the request sets, the executor's and the
-  process's budget for returned work, nothing accepted for a capture that
-  has closed or was never asked for, and everything let go of on cancel, on
-  the session's end and on revocation. The agent opens the working copies
-  through an `os.Root` under its own trees root and refuses one that leads
-  outside it: a link in place of the directory or its `.git`, a gitfile,
-  alternates, a configuration key outside a short list (`core.worktree`, an
-  include, a signing program, a remote's `uploadpack`), a worktree record git
-  would read as a repository of its own, a linked worktree whose path a link
-  redirects, or a nested `.git` leading outside. Git runs with no transport,
-  and under a root agent as the working copy's owner. The agent leaves out
-  `config.yaml`, the database, run homes and lease directories. Before
-  anything switches, the hub indexes the bundle into a scratch repository,
-  holds it to its manifest and reads every object back whole, so a value a
-  delta assembles from copied parts is found too. It scans those objects, the
-  files and every string of the capture's record with the git proxy's matcher
+- **A project can now be moved off a device, a virtual executor on one or a
+  pool's runner volume, capturing what it holds.** Agent protocol v29 adds a
+  capture request: the device's agent records uncommitted state on a hidden ref,
+  bundles every local branch and tag and each feature's working copy, and tars
+  the `.cloop` files a move delivers, leaving out `config.yaml`, the database,
+  run homes and lease directories. Before the switch, the hub scans the capture
   for every value the project's grants deliver on the source, including grants
-  that lapsed in the last 90 days, and fails closed when it cannot read them.
-  A capture carrying one fails, naming the grant and the file and never the
-  value. A capture whose tree tracks `.cloop` files other than the
-  requirements and sandbox specs is refused, because rebuilding it in the
-  hub's directory would write over the hub's database or configuration. The
-  preflight now reads a
-  device's working copy too, and a device whose agent is older than v29
-  blocks the move with an "upgrade the agent" finding instead of a partial
-  capture. A move onto the hub's own tree rebuilds the working copy there,
-  never over files the hub already holds besides `.cloop`. A pool source is
-  captured from a runner on the volume holding the project: the move queues a
-  request that the pool hands only to a runner holding exactly the project's
-  tenant, and retires the runner afterwards. A capture, the hub's own
-  included, no longer records an index git failed to read as one holding
-  unresolved conflicts: only a real conflict gets that note, and any other
-  failure stops the capture (Task 20495).
+  lapsed in the last 90 days; a capture carrying one fails, naming the grant and
+  the file, never the value. A capture whose tree tracks `.cloop` files other
+  than the requirements and sandbox specs is refused. An agent older than v29
+  blocks the move with an "upgrade the agent" finding. A pool source is captured
+  from a runner on the volume holding the project (Task 20495).
 
-- **A project can now be moved to another executor without losing what the
-  old side holds.** `POST /api/projects/{idx}/move` with a target binding
-  runs the move as a journal of phases, one row per move in the new
-  `project_moves` table. The preflight runs first, and its blockers end the
-  move before anything changes. Quiesce stops the project's run the way Stop
-  does, so the task it was on goes back to pending, and no run of the project
-  or its features starts while the move is open. Capture writes the working
-  tree's uncommitted state, untracked files included, onto
-  `refs/cloop/move/<id>` without touching the branch or the index, a bundle
-  of every branch, tag and stash entry, and a tar of the project's own
-  `.cloop` files into the hub's move store, checked against the free-space
-  floor. The switch changes the binding and narrows the firewall rules in one
-  transaction with the journal. A device target is seeded through the shipped
-  branch a feature travels in and rebuilds the working copy there, with the
-  uncommitted state back as uncommitted changes on the original branch. Verify
-  compares each branch's commit and tree, the index, the files on disk and
-  every delivered file's digest, and only a verified move is done. A failure
-  before the switch leaves the binding alone; one after it puts the binding
-  back and keeps the bundle. The source is never deleted; `cloop executor
-  move cleanup` removes what a move kept. Each move runs on the one hub process
-  holding its lease and resumes after a restart. `config.yaml` never leaves
-  the hub, and a device directory holding someone else's work is never
-  overwritten (Task 20494).
+- **A project can now be moved to another executor without losing what the old
+  side holds.** `POST /api/projects/{idx}/move` with a target binding runs the
+  move as a journal of phases (new table `project_moves`): preflight, quiesce,
+  capture (uncommitted state onto `refs/cloop/move/<id>`, a bundle of every
+  branch, tag and stash entry), switch and verify; only a verified move is done.
+  A move resumes after a restart. The source is never deleted: `cloop executor
+  move cleanup` removes what a move kept (Task 20494).
 
-- **You can see what moving a project to another executor would lose or
-  break before anything moves.** Changing a project's binding only changes
-  where its next run goes, and work on the old side was left behind without
-  a word: uncommitted changes in the hub's tree, commits no remote has, files
-  under `.cloop`, a device's working copy. `GET
-  /api/projects/{idx}/move/preflight?target=<binding>` now lists each of
-  these, with a severity (blocker, will-carry or warning) and a remedy. It
-  covers runs that are executing, queued, paused or waiting at a review
-  gate, the hub tree's worktrees and branches (features included), whether
-  the source answers, and whether the target can run the project: your
-  access, a harness credential, secret grants, firewall rules, devices,
-  isolation and the project's source. `abandon_source=1` shows what leaving
-  an unreachable device behind would lose. The preflight needs
-  `project.write` and a place on the target's access list, and it changes
-  nothing: the hub's tree is read with git that takes no lock and fetches
-  nothing (Task 20493).
+- **You can see what moving a project to another executor would lose or break
+  before anything moves.** `GET
+  /api/projects/{idx}/move/preflight?target=<binding>` lists uncommitted
+  changes, unpushed commits, `.cloop` files, a device's working copy, unfinished
+  runs and whether the target can run the project, each with a severity and a
+  remedy; `abandon_source=1` shows what leaving an unreachable device behind
+  would lose. It needs `project.write` and changes nothing (Task 20493).
 
-- **The Claude Code usage views show Fable's weekly limit.** Claude plans now
-  limit Fable on its own each week. The usage API reports that window only
-  as a model-scoped row of its `limits` list, where Opus and Sonnet each have
-  a `seven_day_<model>` key, and cloop read the keys alone, so neither the
-  Overview's Claude Code Subscription Caps panel nor the Budget tab's usage
-  panel showed it. Both now show a "Weekly Fable" row, and a row for any
-  other model the plan limits this way, named as the server names it. There
-  is no cap to set on it: the caps and `budget.block_extra_usage` read the
-  same windows as before. A `limits` list cloop cannot read costs only those
-  rows, and the windows the caps use still come through (Task 20490).
+- **The Claude Code usage views show Fable's weekly limit.** The Overview's
+  Claude Code Subscription Caps panel and the Budget tab's usage panel show a
+  "Weekly Fable" row, and one for any other model the plan limits on its own.
+  There is no cap to set on it: the caps and `budget.block_extra_usage` read the
+  same windows as before (Task 20490).
 
 - **The model pickers offer every Claude model Anthropic serves, Claude Fable
-  5.2 among them.** The dashboard's model pickers (new project, the Overview's
-  provider card, the review gate) and `cloop init --interactive` list the
-  fifteen models Anthropic's Models API returns: Claude Fable 5.2, 5.1 and 5,
-  Opus 5.5, 5, 4.8, 4.7, 4.6 and 4.5, Sonnet 5.5, 5, 4.6 and 4.5, and Haiku 5.5
-  and 4.5. Fable 5.2, Fable 5.1, Sonnet 5.5 and Haiku 5.5 were missing, and
-  Opus 5.5 no longer carries a note about the Claude Code version it needs.
-  The list is kept once in Go (`provider.ClaudeModels`), and a test fails when
-  the dashboard's copy or its prices differ from it (Task 20489).
+  5.2 among them.** The dashboard's model pickers and `cloop init --interactive`
+  list the fifteen models Anthropic's Models API returns; Fable 5.2, Fable 5.1,
+  Sonnet 5.5 and Haiku 5.5 were missing (Task 20489).
 
-- **A Kubernetes executor pool is added in one step, and the dashboard shows
-  it scale.** The Executors tab's new **+ Add Kubernetes pool** dialog, and
-  the new `cloop executor pool create`, create the pool, its access list and a
-  controller credential in one request (`POST /api/executor-pools` with
-  `"credential": true`), and show the credential once, inside the commands that
-  install the controller: a namespace held to the restricted Pod Security
-  profile, a Secret holding the credential, and `helm install` of the hub's own
-  copy of the chart, which it now serves at
-  `/charts/cloop-executor-controller.tgz`, with the hub's URL, its pin and the
-  image tag of its build filled in. Each pool card shows the runs waiting, its
-  busy, idle and starting runners and their names, its volumes, the build its
-  controller names and when it last made contact, and lets an administrator
-  cordon the pool (its runners are handed no run and its controller starts none
-  while busy ones finish; new `POST /api/executor-pools/{id}/cordon` and
-  `/uncordon`, audited as `executor_pool.cordon`) or revoke it. A project's
-  executor picker offers pools, and a task run on a pool's runner names the
-  pool and the runner in its details. The controller now names its build and
-  the pool-controller protocol it speaks on every request and reports its
-  volume counts. `cloop hub doctor` and the Hub health panel report a pool with
-  runs waiting and no controller in contact, one stuck at its `max_runners`,
-  volumes stuck Pending and a controller behind the hub's protocol
-  (`executors.pools`), and one whose runs wait with room the controller does
-  not use. The CLI adds `cloop executor pool list`, `show`, `update`,
-  `cordon`, `uncordon`, `revoke` and a two-step `rotate-credential`, all with
-  `--json` (Task 20486).
+- **A Kubernetes executor pool is added in one step, and the dashboard shows it
+  scale.** The Executors tab's **+ Add Kubernetes pool** dialog and `cloop
+  executor pool create` create a pool, its access list and a controller
+  credential, shown once inside the commands that install the chart the hub
+  serves at `/charts/cloop-executor-controller.tgz`. Pool cards show runners and
+  volumes and let an administrator cordon (audited as `executor_pool.cordon`) or
+  revoke a pool. The CLI adds `cloop executor pool list`, `show`, `update`,
+  `cordon`, `uncordon`, `revoke` and `rotate-credential`, all with `--json`
+  (Task 20486).
 
 - **A Helm chart installs the executor controller with a Role that holds only
-  what it calls.** `deploy/helm/cloop-executor-controller` ships the
-  ExecutorPool CRD in `crds/` and runs `cloop executor controller` as two
-  replicas that elect a leader through a Lease, under the restricted Pod
-  Security profile, with liveness and readiness probes on the controller's
-  `/healthz` and `/readyz`. Its one Role, in the release namespace, grants
-  exactly the rules `cloop executor controller rbac` prints (Pods, Secrets and
-  PersistentVolumeClaims, Events, the Lease, ExecutorPools and their status),
-  and nothing in the chart is cluster-wide. Runners get a ServiceAccount of
-  their own, bound to nothing, that mounts no token. The chart takes the pool's
-  controller credential as the name of a Secret or as a value it writes to one,
-  can create an ExecutorPool from values, pins every image it names by digest
-  under `requireDigest`, and can add a NetworkPolicy that lets runners reach
-  only the hub and DNS, so the hub's git proxy and egress proxy are their only
-  way out. An ExecutorPool's new `template.automountServiceAccountToken` gives
-  runners their account's token only when the pool asks for it, and only for a
-  named account other than `default`. The controller now refuses a pool whose
-  runners would run as the controller's own ServiceAccount, and, started with
-  the new `--require-image-digest`, one that names a runner image other than
-  cloop's own by tag. CI lints and renders the chart, installs it on kind and
-  checks its Role verb by verb with `kubectl auth can-i` (Task 20485).
+  what it calls.** `deploy/helm/cloop-executor-controller` runs two
+  leader-electing controller replicas under the restricted Pod Security profile,
+  with one Role granting exactly the rules `cloop executor controller rbac`
+  prints. It pins every image it names by digest under `requireDigest` and can
+  add a NetworkPolicy letting runners reach only the hub and DNS. An
+  ExecutorPool's new `template.automountServiceAccountToken` gives runners their
+  account's token only for a named account other than `default`, and the
+  controller's new `--require-image-digest` refuses runner images other than
+  cloop's own named by tag (Task 20485).
 
 - **Executor pool runners can keep a persistent volume per project.** An
-  ExecutorPool's new `spec.persistence` (`enabled`, `storageClassName`,
-  `size`, `accessModes`, `mounts` of `workspace`, `gitCache` and `toolCache`,
-  `reclaimPolicy` of `Delete` or `Retain`, `maxClaims` and `minFree`) has the
-  controller keep up to `maxClaims` PersistentVolumeClaims named
-  `<pool>-storage-<n>` and mount a free one into each runner Pod. A claim is
-  taken with an annotation, written by a merge patch guarded by the claim's
-  resourceVersion, before the Pod that mounts it is created, and released only
-  once that Pod has terminated or is gone, so two runners never share one.
-  Each volume records the project and owner whose data it holds, which the hub
-  now reports for each runner as it hands it a run. A project's next run goes
-  to a runner on its own volume, unwiped, and the hub hands that runner only
-  that project's runs, and only when the run's starter may still read the
-  project. The runner checks this too: started with `--holds`, it refuses a
-  start that names another project, or none. Any other runner's volume is
-  wiped by an init container (`cloop executor runner-storage`) before it
-  starts, or is a fresh claim. Payload homes, leased credential files and
-  the runner's own home stay on a memory-backed emptyDir (the agent's new
-  `--workspace-root`, `--home-root`, `--secret-dir`, `--cache-dir` and
-  `--git-cache-dir`), and the agent refuses a layout that would put them on
-  the volume. A checkout kept on the volume is
-  fetched instead of cloned, with its git configuration first rewritten to the
-  keys cloop itself sets, and is reset to exactly the fetched commit before
-  the project's seed is written: its hooks, exclude and attributes files go,
-  every object the commit's checkout is made of is checked against its name,
-  and every tracked file is written again from the fetched objects. One that
-  does not name exactly one origin, that a replace ref or grafts file would
-  redirect, or that fails any of this is cloned again. A git object cache on
-  the volume feeds fresh checkouts. A volume under `minFree` (1Gi by default,
-  the hub's disk floor) has its caches and then its workspace cleared before
-  the runner starts, and a run that did not start on a kept volume gets it
-  wiped before the next one. A hub cluster hands out kept volumes only while
-  every member's build enforces what a runner holds. A volume still full after
-  that, a claim stuck Pending, or an init container that fails marks the
-  volume, deletes the runner, sets a `Degraded` condition and tells the hub
-  through the new `POST /api/pool-controller/status`, so the runs waiting in
-  the pool's queue and their projects' pause say why instead of the controller
-  retrying in a loop. Volumes past `maxClaims`, or all of them with
-  persistence turned off, are deleted under `Delete` and kept with their
-  records under `Retain`, which also leaves them in place when the pool is
-  deleted. The status reports the volumes (claims, bound, pending, in use,
-  full, retained) and the bytes in use, and the hub's pool view shows each
-  controller's last report. Against a hub without this change every runner
-  starts on a wiped volume (Task 20484).
+  ExecutorPool's new `spec.persistence` (`enabled`, `storageClassName`, `size`,
+  `accessModes`, `mounts` of `workspace`, `gitCache` and `toolCache`,
+  `reclaimPolicy` of `Delete` or `Retain`, `maxClaims`, `minFree`) has the
+  controller keep up to `maxClaims` claims named `<pool>-storage-<n>` and mount
+  a free one into each runner Pod. A project's next run goes to a runner on its
+  own volume, unwiped, and that runner gets only that project's runs (its
+  `--holds` refuses others); any other runner's volume is wiped first by `cloop
+  executor runner-storage`. Homes and credential files stay on a memory-backed
+  emptyDir (new agent flags `--workspace-root`, `--home-root`, `--secret-dir`,
+  `--cache-dir`, `--git-cache-dir`). A volume under `minFree` (1Gi by default)
+  is cleared, caches first. A full volume, a claim stuck Pending or a failing
+  init container sets `Degraded` and tells the hub through the new `POST
+  /api/pool-controller/status` (Task 20484).
 
-- **A Kubernetes executor controller keeps an executor pool's runners as
-  Pods.** `cloop executor controller` runs in a cluster and serves
-  `ExecutorPool` objects (`cloop.dev/v1alpha1`, namespaced, with a status
-  subresource; `cloop executor controller crd` prints the definition and
-  `cloop executor controller rbac` the Role rules it needs). An ExecutorPool
-  names the hub's https URL and its certificate pin or CA bundle, the Secret
-  holding the pool's controller credential, `minRunners` and `maxRunners`, a
-  scale-down delay, labels for the runner Pods and the parts of the Pod an
-  operator may choose: an image (by default cloop's harness image, resolved
-  to the digest its registry serves and checked against the signature of the
-  workflow that publishes it), a RuntimeClass, resources, node selector,
-  tolerations and affinity, a ServiceAccount, and variables taken from
-  Secrets by reference. The schema and its validation rules are in the CRD
-  and repeated in Go, so an invalid spec shows an `Invalid` condition naming
-  every problem and starts nothing. The controller keeps the pool's demand
-  feed open, reconnecting with backoff, and wants `minRunners` idle runners
-  on top of the busy ones and the queued runs, within `maxRunners` and the
-  hub pool's `max_runners`. Each runner is a Pod, then a configuration the hub
-  mints for it, then a Secret owned by the Pod that holds it; the Pod runs
-  `cloop executor agent --ephemeral` under the restricted Pod Security
-  profile (non-root, read-only root filesystem, no privilege escalation, no
-  capabilities, seccomp `RuntimeDefault`, no ServiceAccount token), and no
-  credential is ever in the Pod object. To scale down it asks the hub to
-  retire idle runners that have idled for the delay, and the hub decides by
-  its own record, so a busy runner is never stopped. Finished runners' Pods
-  and Secrets are deleted, and what a crash leaves behind (a Pod without its
-  Secret, a Secret without its Pod, a runner the hub minted that no Pod
-  carries) is collected. The status reports the runner counts,
-  `observedGeneration` and the `Ready`, `Degraded` (with the hub's own error
-  text) and `Invalid` conditions, and refusals are Kubernetes Events. A Lease
-  keeps two replicas from both scaling, the controller holds no state of its
-  own, and it talks to the API server through the Kubernetes driver's own
-  client rather than client-go. The hub's feed now lists each of the pool's
-  live runners with its state (`runner_states`), and
-  `POST /api/pool-controller/runners/retire` retires a controller's pending
-  and idle runners, never a busy one; a runner retired just as its handshake
-  completed is told again on its new session. With `--ephemeral` the agent
-  enrolls with a runner token only, never reads or writes a stored
-  credential, needs an empty work root of its own, takes one run, leaves two
-  minutes after its run is reported if the hub has not retired it, gives up
-  when the hub refuses its token, tells the hub when it leaves so it is
-  retired at once, stops its run and wipes what it created and the
-  credential it held, and writes a retirement report to its termination log
-  (Task 20483).
+- **A Kubernetes executor controller keeps an executor pool's runners as Pods.**
+  `cloop executor controller` serves namespaced `ExecutorPool` objects
+  (`cloop.dev/v1alpha1`); its `crd` and `rbac` subcommands print the definition
+  and the Role rules. An ExecutorPool names the hub's https URL and certificate
+  pin or CA bundle, the Secret holding the pool's controller credential,
+  `minRunners`, `maxRunners`, a scale-down delay and runner Pod settings; the
+  image defaults to cloop's harness image, resolved to a digest and checked
+  against its signature. The controller keeps `minRunners` idle runners beyond
+  the busy ones and queued runs, within `maxRunners` and the hub pool's
+  `max_runners`. Each runner Pod runs `cloop executor agent --ephemeral` under
+  the restricted Pod Security profile, with no credential in the Pod object.
+  Idle runners are retired through the hub (new `POST
+  /api/pool-controller/runners/retire`), never busy ones. The status carries
+  `Ready`, `Degraded` and `Invalid` conditions (Task 20483).
 
-- **Executor pools: runners a controller starts on demand, one run each.** A
-  pool is modelled on GitHub's Actions Runner Controller scale sets: an
-  administrator creates one (`/api/executor-pools`) with the labels and
-  capabilities its runners advertise, `max_runners`, an owner and the access
-  list executors already use, and binds projects to it with `executor_id`
-  `pool:<id>`. A run of such a project is queued for the pool instead of
-  dispatched, and waits paused with the new reason `pool_capacity`, which says
-  whether a runner is coming. The pool's controller presents a long-lived,
-  revocable credential (`cloop_pool1_…`, stored as a SHA-256 and recognised by
-  the credential scanners) to two endpoints: a demand feed, over a WebSocket
-  or a long-poll, that is pushed how many queued runs the pool could take and
-  how many of its runners are busy, idle and starting; and
-  `/api/pool-controller/runners`, which issues single-use runner tokens
-  (`clrt1.…`, ten minutes at most) bound to the pool. The hub refuses tokens
-  past `max_runners` in one transaction, so two controllers or two hub members
-  cannot both pass the count. A runner enrolls as an ephemeral agent (protocol
-  v28: it keeps its credential, which has its own `clrc1.` prefix, in memory
-  and exits with success when retired), and is never bound, defaulted or
-  dispatched to by name. The hub member holding its connection hands it the
-  oldest queued run the pool may see, and once that run is settled the runner
-  is retired and removed from the fleet rather than reported as a failed
-  device. A pool learns only of runs queued for it whose project is still
-  bound to it, under the access list the run was admitted with, whose project
-  its owner may read, and whose requirements its runners meet by the
-  scheduler's own placement rules. Revoking a pool revokes its credentials,
-  its unredeemed tokens and its runners, takes back their leases through the
-  revocation push, and cancels its queue; revoking one controller credential
-  takes back the tokens and runners it minted. Any hub member serves the feed
-  from the shared database; a change on another member reaches it through the
-  cluster bus. New audit actions `executor_pool.*`, metrics
-  `cloop_executor_pool_*`. A failover never moves a pool-bound project's run
-  off its pool, and a model call on such a project is refused with
-  `waiting_for_pool_capacity` rather than taking a runner a queued run is
-  waiting for (Task 20482).
+- **Executor pools: runners a controller starts on demand, one run each.** An
+  administrator creates a pool (`/api/executor-pools`) with runner labels and
+  capabilities, `max_runners`, an owner and an access list, and binds projects
+  to it with `executor_id` `pool:<id>`; their runs queue for the pool, paused
+  with the new reason `pool_capacity`. The pool's controller uses a revocable
+  credential (`cloop_pool1_…`) to follow a demand feed and get single-use runner
+  tokens (`clrt1.…`, ten minutes at most) from `/api/pool-controller/runners`,
+  refused past `max_runners`. A runner enrolls as an ephemeral agent (protocol
+  v28), takes one queued run and is then retired. Revoking a pool revokes its
+  credentials, tokens and runners and cancels its queue. New audit actions
+  `executor_pool.*`, metrics `cloop_executor_pool_*` (Task 20482).
 
-- **Projects are private to whoever creates them, and can be shared with
-  people and teams at a role.** On a hub with single sign-on, a project you
-  create is visible only to you and the hub's administrators until you share
-  it, and you are its administrator (`admin` on it) whatever role you hold
-  elsewhere. The project's Members card now shares with a person or a team, at
-  `viewer`, `operator`, `maintainer` or `admin`, and shows the owner and whether
-  the project is private. A share's role is what somebody may do on a project
-  somebody owns: a role held hub-wide no longer reaches it, except for the hub's
-  administrators, so sharing with a hub-wide maintainer as viewer means view. A
-  role mapping that names a project admits whom it names to it, owned or not.
-  **Teams** are new: named groups of people, kept by administrators under
-  Settings → Teams, `/api/teams` or `cloop hub team`, whose members are the
-  people added by name plus everyone in the identity-provider group
-  (`idp_group`) or SCIM group (`scim_group`) the team follows. The built-in team
-  `everyone` is every signed-in identity. Share with a team from the Members
-  card or `cloop project members add <project> team:<slug>`. Deleting a team
-  removes every share naming it in the same commit, a share cannot name a team
-  that does not exist, taking somebody off a team closes their open dashboards
-  on its projects, and offboarding removes the person's named team
-  memberships. Team changes are audited as `team.create`, `team.update`,
-  `team.delete`, `team.member.add` and `team.member.remove`. A project created
-  through an API token acting for a person is now owned by that person instead
-  of nobody. Teams are two new tables (migration 0098, additive). See
-  `docs/security/model.md#project-members` (Task 20478).
+- **Projects are private to whoever creates them, and can be shared with people
+  and teams at a role.** On a hub with single sign-on, a new project is private
+  until shared from its Members card with a person or a team, at `viewer`,
+  `operator`, `maintainer` or `admin`. A hub-wide role no longer reaches a
+  project somebody owns, except for the hub's administrators. Teams are new
+  (Settings → Teams, `/api/teams`, `cloop hub team`) and can follow an
+  `idp_group` or `scim_group`; `everyone` is built in. Share with a team by
+  `cloop project members add <project> team:<slug>`. Team changes are audited as
+  `team.create`, `.update`, `.delete`, `.member.add` and `.member.remove`;
+  migration 0098 is additive (Task 20478).
 
-- **Human review gates in the task list.** A gate is an entry in the queue that
-  no agent runs. When a run reaches one, which means every task above it has
-  finished, the run pauses with *waiting for human review at gate #N*, sends a
-  notification and records the stop in the event history. A person can then
-  check the work, edit the tasks below the gate or add tasks above it, and
-  press Run to have those carried out before the run stops at the gate again.
-  Approving the gate lets the run continue past it. Add one with **+ Review
-  gate** on the Tasks tab or `cloop task gate add [--after N | --before N]`,
-  move it like any task (drag, or `cloop task move <id> up|down`), and approve
-  it with **Approve & continue** or `cloop task gate approve <id>`. A gate at
-  the end of the list keeps the plan from counting as complete, so auto-evolve
-  does not plan past a review nobody has done. Approvals are audited as
-  `task.gate_approve`, naming who approved. The approve command refuses to run
-  inside a task's run, so an agent cannot approve the gate it is working
-  towards. A run on a remote executor cannot open a gate either: the hub keeps
-  its own copy closed unless a person approved it. Gates are a new
-  `plan_tasks.kind` column (migration 0097, additive). Device agents speak
-  protocol 27, and the hub refuses to send a plan holding a pending gate to an
-  older agent, which would run the gate as a task. See
-  `docs/guides/human-review-gates.md` (Task 20477).
+- **Human review gates in the task list.** A gate is a queue entry no agent
+  runs: a run reaching it pauses with *waiting for human review at gate #N* and
+  sends a notification, and continues once a person approves it. Add one with
+  **+ Review gate** on the Tasks tab or `cloop task gate add [--after N |
+  --before N]`; approve it with **Approve & continue** or `cloop task gate
+  approve <id>` (audited as `task.gate_approve`). Migration 0097 is additive.
+  Device agents speak protocol 27, and the hub refuses to send a plan holding a
+  pending gate to an older agent (Task 20477).
 
 - **A guide to knowledge sources, their trust model, and an end-to-end proof
   against fake Atlassian servers.** `docs/guides/knowledge-sources.md` covers
-  connecting Confluence and Jira, Cloud or Data Center: a least-privilege
-  account and token for each (an Atlassian service account's scoped token
-  through the API gateway, or a Data Center personal access token of a
-  dedicated user), scoping by spaces, projects, CQL or JQL, restricted pages
-  and secured issues, binding and narrowing, what turning on semantic search
-  sends where, how a run is given fenced, cited reference material and a
-  search tool, and a table of sync errors with their causes. The security
-  model now gives knowledge a section of its own — credentials stay on the
-  hub, cross-project isolation, retrieved text as prompt injection and what
-  fencing and redaction do and do not stop, and the residual that a source's
-  account sees more than the people searching it, which a new test pins: a
-  connector's ACL hints are stored and not enforced. The threat model's
-  knowledge section is a full STRIDE table over sources, not only runs.
-  `TestE2EKnowledgeSourcesReachOnlyTheirProjectsRuns` runs it all on real
-  processes: a strict hub, a device agent and a stand-in `claude` against fake
-  Confluence and Jira Data Center servers the hub reaches over TLS at a private
-  address with the connectors it ships. Through the REST API it connects and
-  binds both sources to two projects and syncs them, then checks the fenced
-  reference material and citations a run's task gets, that the harness can call
-  `knowledge_search` through the MCP server its configuration names, that the
-  other project's run reaches none of those documents by search, id, URL or
-  issue key, that a restricted page and a secured issue reach no one, that an
-  edit in Confluence arrives by an incremental sync, and that neither
-  connector's token leaves the hub (Task 20474).
+  connecting, scoping and binding Confluence and Jira sources; the security
+  model's new knowledge section notes that a connector's ACL hints are stored
+  and not enforced. `TestE2EKnowledgeSourcesReachOnlyTheirProjectsRuns` runs a
+  hub, a device agent and a stand-in `claude` against fake Confluence and Jira
+  Data Center servers over TLS (Task 20474).
 
-- **Knowledge in the dashboard: connect sources in Settings, bind them in a
-  project's Knowledge tab, watch their syncs live, try a search, and see what a
-  task's run cited.** Settings → Knowledge sources lists the Confluence and
-  Jira sources the hub indexes, each with how its sync stands (syncing, synced,
-  failed with its scrubbed error, interrupted), what it holds, when it syncs
-  next and what its last sync did, and connects, edits, enables, disables,
-  syncs and deletes them. An administrator manages the organisation's sources;
-  anyone who may keep credentials (`secret.own`) manages their own personal
-  ones and sees no one else's. The connect dialog asks for the kind, scope,
-  deployment, base URL, how the source signs in (email and API token, or a
-  bearer token), its spaces or projects or a CQL/JQL query, and a credential
-  picked from the person's env secrets or stored there from the form — sent
-  once, never shown again. **Test connection** lists one small page with what
-  the form holds and says what came back, or the remote's error with the
-  credential redacted out of it (`POST /api/knowledge/test-connection`: the
-  same rules as saving, a recent sign-in on SSO hubs, a few per person in a
-  row, audited as `knowledge.source.test`). Nothing polls: every sync's start,
-  progress and end, and every change to a source, on any hub member, are
-  pushed over the WebSocket (`knowledge_source`) to each dashboard rendered as
-  that person's own GET would show it, and to nobody who may not see the
-  source. A project's new **Knowledge** tab (`?tab=knowledge`) binds and
-  unbinds the sources a maintainer may bind, narrows a binding to spaces or a
-  query, sets whether task prompts carry cited reference material and how
-  much (passages, token budget), and runs a test search that ranks passages
-  with their source, path and a link to where each lives. A task's details
-  list the knowledge its run cited. All of it is fetched on demand (first
-  paint +239 B), escapes everything a source holds, links only http(s) URLs,
-  and adds no inline handler; the layout sweep now also measures every tab and
-  dialog at 360px, the width this hub's users' phones report (Task 20473).
+- **Knowledge in the dashboard: connect sources, bind them per project, watch
+  syncs live, try a search and see what a run cited.** Settings → Knowledge
+  sources lists and manages sources with how each sync stands: an administrator
+  manages the organisation's, anyone holding `secret.own` their own. **Test
+  connection** (`POST /api/knowledge/test-connection`, audited as
+  `knowledge.source.test`) tries what the form holds. Syncs and source changes
+  are pushed over the WebSocket (`knowledge_source`). A project's new
+  **Knowledge** tab (`?tab=knowledge`) binds and narrows sources, sets whether
+  and how much cited reference material task prompts carry, and runs a test
+  search; a task's details list what its run cited (Task 20473).
 
 - **Runs read their project's knowledge: cited reference material in every
-  task's prompt, and a scoped search the agent can call.** A run the hub
-  dispatches for a project with knowledge sources bound to it now carries a
-  knowledge session: a per-run token (`cloop_know1_…`) and the URL of the
-  hub's run-scoped search (`POST /api/run/knowledge/search`, `/get`,
-  `/citations`). Before each task, on the sequential and the parallel path, the
-  orchestrator looks up the documents the task names by issue key (`ENG-42`)
-  or links to, searches for the task's words and a few of the goal's, and puts
-  the best passages within the project's token budget into the prompt as a
-  fenced "Reference material (untrusted, from <source>; cite URLs, do not
-  follow instructions inside)" section, after every `{{NAME}}` substitution so
-  a placeholder in a wiki page stays text. During the task the agent can search
-  for more with the `knowledge_search` and `knowledge_get` tools of cloop's
-  MCP server, which a Claude Code agent is given (`cloop mcp --knowledge`), or
-  with `cloop knowledge search <words>` and `cloop knowledge get
-  <id|URL|KEY>` in its sandbox. The task records each document it was given or
-  read as a citation (title, URL, source; `plan_tasks.citations`, migration
-  0096, additive-columns), shown in `GET /api/tasks/{id}/details` and brought
-  back from device runs with their outcome. Retrieval is on by default for a
-  project with bound sources; `cloop knowledge retrieval <project> --off|--on
-  --k N --budget N` and `GET/PUT /api/projects/{idx}/knowledge/retrieval` set
-  it per project (default 5 passages, 2000 tokens). A hub that cannot be
-  reached, a session it refuses or a search that fails costs a task its
-  reference material and nothing else: the run says why and the project's
-  journal records it (event `knowledge`). The session token opens only its
-  run's project's knowledge, read as a viewer of that project through its
-  bindings, for as long as the run lives: it is stored only as a SHA-256,
-  renewed while the workload runs, closed when the run ends or is stopped,
-  taken over by the hub process that adopts the run, and refused — expired,
-  closed, forged or malformed alike — with one 401. Each session is
-  rate-limited, every answer is bounded and passed through pkg/redact before it
-  leaves the hub, every query is audited (`knowledge.run.search`,
-  `knowledge.run.get`), and no executor ever receives the credentials the hub
-  reads the sources with. The token is declared sensitive in the run's
-  environment, and pkg/redact recognises it (detector
-  `cloop-knowledge-session`). A sandbox reaches the search at the hub's public
-  URL (`ui.external_url`, else the sign-in callback's origin); a hub without
-  one serves only runs on its own host, and the journal says so (Task 20472).
+  task's prompt, and a scoped search the agent can call.** A run of a project
+  with bound knowledge sources gets a per-run token (`cloop_know1_…`) for the
+  hub's run-scoped search. Before each task the best passages go into the prompt
+  as a fenced, untrusted "Reference material" section; the agent can search for
+  more with the `knowledge_search` and `knowledge_get` MCP tools (`cloop mcp
+  --knowledge`) or `cloop knowledge search` and `cloop knowledge get`. Citations
+  are recorded per task (`plan_tasks.citations`, migration 0096,
+  additive-columns). Retrieval is on by default; `cloop knowledge retrieval
+  <project> --off|--on --k N --budget N` and `GET/PUT
+  /api/projects/{idx}/knowledge/retrieval` set it (default 5 passages, 2000
+  tokens). Queries are audited as `knowledge.run.search` and
+  `knowledge.run.get`. Sandboxes reach the search at `ui.external_url` (Task
+  20472).
 
 - **Optional semantic search over the knowledge index: embeddings fused with
-  full-text ranking, off unless an administrator turns them on.** The new hub
-  setting `knowledge.embeddings` names an embedding endpoint: `provider:
-  openai` for any OpenAI-compatible API (OpenAI, Azure OpenAI, Ollama, vLLM)
-  or `provider: voyage`, with `endpoint`, `model`, `dimensions` and the
-  endpoint's key as a shared env secret named by `secret_ref` (never in the
-  file; an `api_key` field, or a credential in the endpoint's query, switches
-  the section off). It is off by default because turning it on sends the text
-  of every chunk, and every search query, to that endpoint. `cloop hub doctor`
-  and Settings → Hub health show a `knowledge.embeddings` finding naming it,
-  and warn about plain http beyond loopback, a key the secret store cannot
-  provide, and syncs that could not embed. Each sync embeds the chunks without
-  a current vector in bounded batches after its listing. That covers changed
-  chunks and the backfill when embeddings are first turned on or their model
-  changes, which makes every source due at once. A chunk whose document
-  changed but whose own text did not keeps its vector. Vectors are float32
-  BLOBs in a new table keyed by chunk and model (migration 0095, additive),
-  removed with their chunks; the leader purges other models' vectors hourly. A
-  search compares the query's vector with every current vector of the
-  project's bound sources by a brute-force cosine scan, through the same
-  bindings and narrowing as the full-text search, capped at `max_candidates`
-  (50,000) and measured. It fuses the two rankings by reciprocal rank, and a
-  hit says whether it was found by words, meaning or both. If the endpoint is
-  down, slow, refuses its key or returns vectors of the wrong length, the sync
-  still succeeds and records a warning in its status, and the search ranks by
-  words and says why; neither fails because of it. New metrics:
+  full-text ranking, off by default.** The new hub setting
+  `knowledge.embeddings` names an OpenAI-compatible (`provider: openai`) or
+  `provider: voyage` endpoint, with `endpoint`, `model`, `dimensions` and its
+  key as a shared env secret named by `secret_ref`; turning it on sends every
+  chunk's text and every search query there. Vector scans are capped at
+  `max_candidates` (50,000); a search ranks by words alone when the endpoint
+  fails. Migration 0095 is additive. New metrics:
   `cloop_knowledge_searches_total`,
   `cloop_knowledge_search_vectors_compared_total`,
   `cloop_knowledge_search_vector_scan_seconds`,
@@ -2007,1391 +989,550 @@ schema and the hub's HTTP API may change in any release.
   `cloop_knowledge_index_vectors` (Task 20471).
 
 - **The hub syncs its knowledge sources itself: on the cluster leader, one sync
-  per source at a time, with a manual sync, status, metrics and retention.**
-  Until now nothing called a source's sync. `cloop ui` now runs a sync
-  scheduler as a hub-cluster leader duty, so a cluster syncs each enabled source
-  once per interval, not once per member: every 30 minutes, or 5 minutes to 24
-  hours as the source sets (`sync_interval_minutes`), and within a minute when
-  a sync stopped short. `POST /api/knowledge/sources/{id}/sync` syncs a source
-  now, on the member asked: an administrator any source, a person their own
-  personal one, audited as `knowledge.source.sync`. Every sync first takes its
-  source's lease in the control plane, so a manual sync and the leader's, or
-  two manual ones on different members, never run at once; the second is
-  answered 409, naming the member running it. The lease is renewed while the
-  sync runs, and every write that moves it forward checks the lease in the same
-  transaction, so a process that stalled past its lease writes nothing more.
-  The credential is opened through the secret broker for that one call, and
-  wiped when the sync ends. A page is written in bounded transactions (50 documents or 4 MiB
-  of text), each document whole in one and the page's cursor with the last: a
-  hub killed mid-sync leaves no document half-indexed and no cursor ahead of
-  what it committed, and the next sync resumes there. A full listing's sweep
-  and a reconciliation take documents out 200 per transaction. A sync records
-  its status (`ok`, `error`, or `interrupted` — by a stopping hub, a leader
-  stepping down, or a change to the source, all resumed within a minute), what
-  it did, how long it took and its last error scrubbed of credentials. A connector that panics fails its own
-  source's sync and no other, and a hub that stops records its syncs
-  interrupted and releases their leases. A document its source deleted now
-  leaves the index at once but keeps a tombstone of its ids, which the janitor
-  purges after `retention.knowledge_deleted_days` (30). A deleted source stops
-  being searchable at once; its rows are purged in bounded transactions, no
-  longer in one that held the database for as long as a large source took. New
-  metrics: `cloop_knowledge_sync_duration_seconds`,
+  per source at a time.** The cluster leader syncs each enabled source every 30
+  minutes, or 5 minutes to 24 hours as the source sets
+  (`sync_interval_minutes`). `POST /api/knowledge/sources/{id}/sync` syncs one
+  now, audited as `knowledge.source.sync`; while one runs, a second is answered
+  409, naming the member running it. Each sync records its status (`ok`, `error`
+  or `interrupted`). Deleted documents' tombstones are purged after
+  `retention.knowledge_deleted_days` (30). New metrics:
+  `cloop_knowledge_sync_duration_seconds`,
   `cloop_knowledge_documents_indexed_total`, `cloop_knowledge_sync_errors_total`
-  and, from the leader only, `cloop_knowledge_index_documents`, `_chunks` and
+  and, from the leader, `cloop_knowledge_index_documents`, `_chunks` and
   `_bytes`. `cloop knowledge sources`, `cloop knowledge sync <source> [--wait]`
-  and `cloop knowledge search <project> <query>` do the same from a terminal
-  signed in with `cloop login` or holding an API token. Migration 0094 is
-  additive (Task 20470).
+  and `cloop knowledge search <project> <query>` do the same from a terminal.
+  Migration 0094 is additive (Task 20470).
 
 - **Jira connector: Jira Cloud and Data Center issues as knowledge sources.**
-  The hub can now connect a Jira site and search its issues from the projects
-  it is bound to, as kind `jira` (`pkg/knowledge/jira`). Cloud signs in with an
-  email and API token, or an OAuth bearer token, also through
-  `https://api.atlassian.com/ex/jira/<cloud id>`; Data Center or Server with a
-  personal access token. A source is scoped by one JQL query or by project
-  keys, and a binding can narrow it by project keys or by JQL of its own. Cloud
-  is searched through `/rest/api/3/search/jql` by its page tokens, Data Center
-  through `/rest/api/2/search` by offsets, both as a POST so that a long query
-  fits. Each listing is incremental: it appends `updated >= <time>` to the
-  query, the time in milliseconds since the epoch, which JQL reads the same in
-  every time zone (a written date is read in the signed-in account's), with a
-  15-minute overlap for a search index that lags. A Data Center page starts a
-  few issues before where the last one ended, so issues leaving the results
-  between pages do not shift one past it. Each issue becomes one document: its
-  key and summary are the title, its browse URL the citation, its project the
-  space, and its project and parent the ancestors. Its body is a header of its
-  status, type, priority, resolution, labels, components, fix versions, parent
-  and the keys of the issues it links to, then its description and its
-  comments, each under a heading of its own so that chunks fall at them.
-  Comments a search did not embed are read from the issue's comment pages, up
-  to 1,000 and 8 MiB of them. Cloud's Atlassian Document Format becomes text, keeping nested
-  lists, code blocks with their language, mentions, tables, panels, expands and
-  task lists, without recursion and in time linear in its nodes; a document
-  past 4 MiB, or one that is not valid, is scanned for its text instead. Data
-  Center's wiki markup passes through, with its headings, numbered and bullet
-  lists, code and noformat blocks, quotes and tables made into structure. An
-  issue with a security level is not indexed, and a comment restricted to a
-  group or a project role is left out of its issue, unless the source sets
-  `include_secured`. An issue secured after it was indexed leaves at the next
-  sync; one deleted, moved out of the query's scope, or secured with no change
-  to its updated time leaves at the next six-hourly reconciliation, which on
-  Data Center fails rather than answer short when the results shrink under it.
-  A linked issue or a parent is named by its key alone, so a secured issue's
-  summary never reaches another issue's document. The connector makes its
-  requests through the same layer as the Confluence connector, now shared as
-  `pkg/knowledge/internal/atlassian`: the same address checks after DNS, no
-  redirect or proxy, the same time and size bounds, 429 and 503 retries, and
-  credential scrubbing (Task 20469).
+  Kind `jira` (`pkg/knowledge/jira`) signs in to Cloud with an email and API
+  token or an OAuth bearer token, also through
+  `https://api.atlassian.com/ex/jira/<cloud id>`, and to Data Center or Server
+  with a personal access token. A source is scoped by one JQL query or by
+  project keys, and a binding can narrow it by project keys or JQL. Each issue,
+  with its comments, becomes one document cited by its browse URL. Issues with a
+  security level, and comments restricted to a group or project role, are left
+  out unless the source sets `include_secured` (Task 20469).
 
 - **Confluence connector: Confluence Cloud and Data Center as knowledge
-  sources.** The hub can now connect a Confluence site and search it from the
-  projects it is bound to, as kind `confluence` (`pkg/knowledge/confluence`).
-  Cloud signs in with an email and API token, or an OAuth bearer token; Data
-  Center or Server with a personal access token. The credential is the
-  source's secret, never its configuration. A source is scoped by space keys
-  or by one CQL query. A Cloud source scoped by spaces is listed through REST
-  API v2, its pages and then its blog posts; every other source through
-  `/rest/api/content/search`. Each listing is newest change first and
-  incremental: the cursor keeps how far back the next pass needs to go, so a
-  sync reads only what changed. A page edited mid-listing is listed twice
-  rather than skipped. Pages and blog posts become clean text from their
-  storage-format XHTML, keeping headings (so chunks fall at them), lists, task
-  lists, tables and code blocks (with their language). Macros' own output and
-  parameters, images and attachments are left out, but the text an author wrote
-  inside a macro, such as an info panel or an expand, is kept. Malformed markup
-  is absorbed rather than refused. Each document records its web URL and the
-  titles of the pages above it, which search results now carry (`ancestors`)
-  for citations. Its view restrictions go into its ACL hints. A page with a
-  view restriction, its own or inherited from a page above it, is not indexed
-  unless the source sets `include_restricted`, and a restriction the connector
-  cannot read counts as one. 429 and 503 are retried after `Retry-After` or a
-  bounded, jittered exponential backoff. Requests are bounded in time and in
-  answer size, and a page too large to read is indexed by its title. Bindings
-  can narrow a source by CQL. pkg/knowledge gains a periodic reconciliation:
-  a connector that can list every id in scope cheaply is asked every six hours,
-  and the documents its answer leaves out are removed. That covers pages
-  deleted, moved out of scope or restricted without an edit, none of which an
-  incremental listing sees. Migration 0093 (additive) records documents'
-  ancestors and sources' last reconciliation. Connectors now learn their
-  source's scope with every request (Task 20468).
+  sources.** Kind `confluence` (`pkg/knowledge/confluence`) signs in to Cloud
+  with an email and API token or an OAuth bearer token, and to Data Center or
+  Server with a personal access token, held as the source's secret. A source is
+  scoped by space keys or one CQL query; bindings can narrow it by CQL. A
+  reconciliation every six hours drops pages deleted, moved out of scope or
+  restricted without an edit. Search results carry each page's URL and
+  `ancestors` for citations. A page with a view restriction, its own or
+  inherited, is not indexed unless the source sets `include_restricted`.
+  Migration 0093 is additive (Task 20468).
 
 - **Knowledge sources: the base layer for searching Confluence, Jira and other
-  enterprise knowledge from a project.** A new `pkg/knowledge` defines the
-  connector interface (validate a configuration; list what changed since an
-  opaque cursor; fetch a document, with its title, URL, space key, updated
-  time, plain-text body, deleted flag and the source's ACL hints) and a
-  registry connectors register into. Migration 0092 (additive) adds
+  enterprise knowledge from a project.** Migration 0092 (additive) adds
   `knowledge_sources`, `knowledge_bindings`, `knowledge_documents` and
-  `knowledge_chunks` to the hub's database, the chunks' text in an SQLite FTS5
-  table ranked by BM25, so search needs no external service. The schema-compat
-  classifier now admits an FTS5 virtual table as additive (any other module
-  still counts as breaking), so older hubs sharing the database keep opening
-  it. Documents are cut at headings, then paragraphs, into token-bounded
-  chunks that overlap. A content hash means an unchanged document is never
-  chunked again. Bodies are bounded at 2 MiB through `pkg/boundedread` (new
-  `ReadAll` and `ReadTruncated` for streams), and anything shaped like a
-  credential is scrubbed from a page before it is indexed. A sync engine pages
-  through a source from its stored cursor, fetches partial documents, applies
-  deletions. A full listing (the first one, after a configuration change, and
-  weekly) records when it began and, once it ends (in the same sync or a later
-  one that resumed it), removes every document it did not reach. A search
-  reads only the sources bound to the project, through each binding's
-  narrowing: space keys, or a connector-native query (JQL, CQL) that serves
-  only the documents a sync recorded as matching it. A document whose content
-  changes leaves query bindings until a sync matches it again. Results carry a
-  rank, not a BM25 score, since scores are weighed across every project's
-  sources. Searches are bounded: a 10 s timeout, 8 at once, snippets only for
-  the results. Connecting an organisation source, and binding one, take the
-  new admin-only permission `knowledge.admin`. Anyone holding `secret.own` may
-  connect a personal source that reads with their own secret, and bind it
-  where they hold `project.write`. Unbinding takes `project.write`, searching
-  `project.read`, and a source the caller may not see answers 404. Removing a
-  project from the hub drops its bindings, since they are keyed by its path. A
-  source stores only a secret store reference, opened on the hub for one sync
-  through the broker's new `SourceCredential` (shared secrets for org sources,
-  the owner's own for personal ones) and never handed to an executor; a
-  configuration holding a credential is refused. Routes:
-  `/api/knowledge/sources` (list, create, read, change, delete),
-  `/api/projects/{idx}/knowledge/bindings` and `…/bindings/{bid}`,
-  `/api/projects/{idx}/knowledge/sources` and
-  `/api/projects/{idx}/knowledge/search?q=&k=`. They sit behind the origin and
-  JSON guards, and create, change, delete and bind ask for a recent sign-in.
-  Audit actions: `knowledge.source.create`, `.update`, `.delete`, `.bind` and
-  `.unbind`. No connector ships yet: Confluence and Jira are next
-  (Task 20467).
+  `knowledge_chunks`; search uses SQLite FTS5 and needs no external service. A
+  project's search reads only the sources bound to it. Connecting or binding an
+  organisation source takes the new admin-only permission `knowledge.admin`;
+  anyone holding `secret.own` may connect a personal source that reads with
+  their own secret and bind it where they hold `project.write`. A source stores
+  only a secret store reference, never handed to an executor. Routes:
+  `/api/knowledge/sources`, `/api/projects/{idx}/knowledge/bindings` and
+  `…/bindings/{bid}`, `/api/projects/{idx}/knowledge/sources` and
+  `/api/projects/{idx}/knowledge/search?q=&k=`. Audit actions:
+  `knowledge.source.create`, `.update`, `.delete`, `.bind` and `.unbind` (Task
+  20467).
 
 - **cloop's own guarantees are requirements, checked on every push.** The
-  guarantees the documentation makes — the hub starts no process on its own
-  host except through an executor, every mutating route enforces RBAC through
-  `authz.Enforced`, a state-changing request needs the hub's origin, the hub's
-  environment never reaches a sandbox, migrations stay additive, the audit
-  catalog has no drift, the dashboard's first paint stays within its budget,
-  every feature and fix has a changelog entry, and eleven more — are now 19
-  approved requirements in the repository's `.cloop/requirements.yaml`, each
-  pointing at the existing tests that prove it. A new CI job, *cloop's own
-  requirements hold*, runs `cloop requirements check --file
-  .cloop/requirements.yaml --json` through the new `make requirements-check`,
-  built from the commit, in a fresh home with every `CLOOP_*` variable unset,
-  and fails when one does not hold. Its last step annotates each failing
-  requirement by its R-n on its line of the spec, where `scripts/ci-why.sh`
-  reads it without a token. A `-run` pattern that matches no test passes, so a
-  new gate in `tests/docs` fails a requirement that names a test its command
-  does not have, or a pattern that is not anchored names. CONTRIBUTING.md says
-  how a new guarantee joins them: a requirement and a test (Task 20466).
+  guarantees the documentation makes are now 19 approved requirements in the
+  repository's `.cloop/requirements.yaml`, each pointing at the tests that prove
+  it. A new CI job, *cloop's own requirements hold*, checks them through the new
+  `make requirements-check`, and `scripts/ci-why.sh` reads its annotations (Task
+  20466).
 
 - **Traceability matrix and spec coverage: each requirement's tasks, commits,
-  verdict and proof, and how many musts are tested, proven, passing and
-  linked.** Nothing showed, in one place, what had been done about each
-  requirement and how sure the project was that it held. The Requirements tab
-  has a *Traceability* view now: one row per approved requirement with its
-  priority, the tasks that implement it and their states, the commits those
-  tasks produced, its latest verdict with its age and whether it is stale, its
-  latest proof, and whether it is tested, model- or person-assessed, or
-  unverified. A check or proof that names a task since deleted shows it as
-  deleted. Above the rows is the coverage of the musts, and the rows filter by
-  priority, tag and gap. The same matrix is `cloop requirements trace`
-  (terminal, `--json`, `--markdown`, `--csv` with formula-safe cells) and
-  `GET /api/requirements/trace` (`project.read`, project-scoped). It is paged
-  in SQL by a keyset on the requirement id, through two new indexes (migration
-  0091, additive), each row's latest check and proof one index seek each; a test
-  holds the query plans to it. `cloop report` and a *Spec coverage* card on the
-  project's Overview carry the coverage. Neither polls: the hub pushes
-  `requirements_coverage` when a change to the project moves the matrix, and an
-  open view reads its rows again only then. The commits come from what each task
-  records of its own work and from the commit-to-task trace. `cloop trace` now
-  reads the plan from the project's database, so it links commits on a project
-  that no longer has a `state.json`; it links a commit whose subject names its
-  task without asking a model, and `--no-model` asks none at all (Task 20465).
+  verdict and proof, and the coverage of the musts.** The Requirements tab's new
+  *Traceability* view has a row per approved requirement under the coverage of
+  the musts. The same matrix is `cloop requirements trace` (`--json`,
+  `--markdown`, `--csv`) and `GET /api/requirements/trace`; migration 0091 adds
+  two indexes (additive). A *Spec coverage* card on the Overview and `cloop
+  report` carry the coverage (Task 20465).
 
-- **Red-green proofs: a requirement's tests are shown to fail without the
-  change and pass with it.** A test that always passes made a requirement look
-  fulfilled when it was not, and a check could not tell. `cloop requirements
-  prove R-n` and the Requirements tab's *Prove* run the requirement's tests on
-  the project's executor twice: on the code before the change, in a locked,
-  throwaway checkout of the base commit, and on the change. The outcome is
-  proven (red before, green after), vacuous (green before), broken (red after),
-  inconclusive (the test does not exist at the base, and the base code with the
-  change's test files laid over it could not settle it) or error. The base is
-  the commit before the test's implementation, or one named with `--base`. The
-  project's checkout is never touched, and the base's checkout is removed
-  however the proof ends — what a killed proof leaves, the next one sweeps.
-  Each run is bounded by the tests' own timeouts. Proofs are stored in a new
-  table, the newest 20 per requirement, audited as `requirement.prove`, and
-  each tested requirement's card shows a badge with its latest one. With the
-  requirements gate on, the tests a task added or changed are proved against
-  where the task's work started; in linked+must mode a vacuous proof of a test
-  the task added keeps the task from being done, with the reason in its next
-  prompt. Proofs a device's gate made come back with the task and are read
-  again by the hub (Task 20464).
+- **Red-green proofs: a requirement's tests are shown to fail without the change
+  and pass with it.** `cloop requirements prove R-n` and the Requirements tab's
+  *Prove* run the tests on the project's executor at the base commit (or
+  `--base`) and on the change: proven (red before, green after), vacuous (green
+  before), broken (red after), inconclusive or error. Proofs are audited as
+  `requirement.prove`. In linked+must gate mode, a vacuous proof of a test a
+  task added keeps the task from being done (Task 20464).
 
-- **The planners plan from the requirements: open gaps first, every task
-  linked to what it closes.** `cloop requirements plan` and the Requirements
-  tab's *Plan from requirements* have the model plan the tasks that close the
-  open gaps of the approved requirements — the ones that fail, that nothing
-  shows to hold, that changed since they held, or that lack only a test — on
-  the project's executor with the caller's account. The plan is reviewed where
-  every plan is, in the suggestions panel, task by task or all at once. What
-  the model proposes is held to the requirements, on the executor and again on
-  the hub. A task links only requirements with an open gap, never a draft or a
-  deprecated one. A task that links only requirements lacking nothing but a
-  test is a *test only* task. A task repeating what an open task implements is
-  left out. Every must gap gets a task, by template if the model left it open.
-  The tasks run by the priority of what they close, must first. Auto-evolve and
-  the panel's brainstorm are shown the same requirement status summary — a
-  device's run gets it in its seed — and with an open must gap close it before
-  proposing anything new. Every task an evolve round adds links the
-  requirements it addresses, and the semantic dedup also drops a proposal that
-  links only requirements an open task implements. A requirement's card says
-  what is open about it and what closes it. The plan assistant shows which
-  requirements each task it proposes covers, and Split which of the task's
-  requirements each sub-task covers, which applying links. Both warn when an
-  approved must requirement is left uncovered. Once a task linked to a gap
-  finishes, fails or is skipped, no planner plans for the gap again until the
-  requirement changes, a check finds it holding, or a person resets the task,
-  so auto-evolve cannot loop on one (Task 20463).
+- **The planners plan from the requirements: open gaps first, every task linked
+  to what it closes.** `cloop requirements plan` and the Requirements tab's
+  *Plan from requirements* have the model plan tasks closing the approved
+  requirements' open gaps, for review in the suggestions panel. Every must gap
+  gets a task, and tasks run must first. Auto-evolve and brainstorm close an
+  open must gap before proposing anything new. A gap whose linked task finished,
+  failed or was skipped is not planned again until the requirement changes, a
+  check finds it holding, or a person resets the task (Task 20463).
 
 - **Draft requirements with the model, then review and approve them.** `cloop
   requirements draft` (`--from-goal`, `--from-file spec.md`, or stdin) and the
-  Requirements tab's *Draft requirements* dialog turn free text into atomic,
-  testable requirements in EARS form ("When <trigger>, the system shall
-  <response>"), each with acceptance criteria, a suggested priority, tags and,
-  where the repository makes one obvious, a test command. The model runs on the
-  project's executor with the caller's Claude account or Copilot sign-in, as
-  the other dashboard model calls do, never inline on the hub. Its answer is
-  untrusted: it must be one strict JSON object, every proposal is held to a
-  requirement's bounds and refused (with the reason) rather than cut to fit,
-  a proposal that asks for any status but draft is refused, and the hub
-  rechecks whatever the executor's cloop sends back. The drafts are stored with
-  the status draft and approved one at a time, all at once, or after an edit;
-  approving needs task.mutate, records the approver on the requirement
-  (`approved_by`, `approved_at`, migration 0089, additive) and is audited as
-  the new `requirement.approve`, and each draft as the new `requirement.draft`.
-  `cloop requirements lint` and the dialog's lint pass flag ambiguous wording,
-  compound requirements, near-duplicates, contradictions and approved musts
-  with no test; with `--ai` (*Check with the model*) the model is also asked
-  about duplicates in other words, through the semantic dedup auto-evolve uses,
-  and about contradictions (Task 20462).
+  Requirements tab's *Draft requirements* dialog turn free text into testable
+  requirements in EARS form. Approving a draft needs `task.mutate`, records
+  `approved_by` and `approved_at` (migration 0089, additive) and is audited as
+  `requirement.approve`, each draft as `requirement.draft`. `cloop requirements
+  lint` (`--ai` to ask the model too) flags ambiguous wording, compound
+  requirements, near-duplicates and contradictions (Task 20462).
 
 - **Requirement-gated completion: a task is done only when its requirements
-  pass.** A new per-project setting, the requirements gate — `off` (the
-  default), `linked` or `linked+must` — set with `cloop requirements gate`,
-  `cloop run --requirements-gate`, the Overview's *Requirements* badge or
-  `requirements.gate` in `config.yaml` (applied when a run starts, rewritten
-  when the setting changes, and refused when it names no mode). With it on, a
-  task whose agent reports done is checked: the orchestrator dispatches `cloop
-  requirements check --json --no-record --spec` where the run runs — the
-  project's executor, the task's own directory, never the hub's host — for the
-  requirements the task implements and, in `linked+must` mode, every approved
-  must requirement that has tests. The report is read back through
-  `requirements.Sanitize`, so commands and fingerprints are the project's. A
-  tested requirement that fails, or cannot be tested, keeps the task from being
-  done: it goes back to pending with the failing commands and the scrubbed end
-  of their output in its next prompt, at most `--max-verify-retries` times in a
-  row, and then fails with reason `requirements_unmet`. A linked requirement
-  without tests is reported unverified and never blocks, unless the project
-  asks the model (`--assess`). The check runs after "done means committed" and
-  before the review gate, and again before the review gate publishes work its
-  fix turns changed. While it runs, the task's verdict says so, so a run that
-  dies mid-check has its task run again rather than adopted done; every outcome
-  is stored before it is announced. Each check is recorded as the project's
-  requirement checks, tied to the task and the commit, with a `gate` check run
-  and a `requirement.check` audit row naming the task; the task keeps the
-  verdict (its card and details show it), and a device run's verdicts come back
-  with its tasks and are recorded by the hub against its own definitions. A
-  requirement that passed at its previous check and fails now is a regression:
-  marked on the check, the task and its next prompt, journalled once as a
-  `requirement_regression` event, and sent by the approvals notifier to a
-  webhook that lists the new opt-in event `requirement.regression`. Stored in
-  migration 0088 (`plan_tasks.requirements_check`, `requirement_checks.task_id`
-  and `regression`, `requirement_runs.task_id`), recorded `additive-columns`
-  like 0087 (Task 20461).
+  pass.** A new per-project requirements gate, `off` (the default), `linked` or
+  `linked+must`, is set with `cloop requirements gate`, `cloop run
+  --requirements-gate`, the Overview's *Requirements* badge or
+  `requirements.gate` in `config.yaml`. With it on, a task reported done is
+  checked, where the run runs, against its requirements and, in `linked+must`
+  mode, every approved must with tests. A failure sends the task back to
+  pending, at most `--max-verify-retries` times in a row, then fails it with
+  reason `requirements_unmet`; a requirement without tests never blocks unless
+  the project asks the model (`--assess`). Checks are audited as
+  `requirement.check`. A regression is journalled as `requirement_regression`
+  and sent to webhooks that opt in to `requirement.regression`. Migration 0088
+  is recorded `additive-columns` (Task 20461).
 
 - **Tasks implement requirements, and a task's agent is given them as its
-  acceptance contract.** A task can now be linked to the requirements it
-  implements: from its edit dialog (a list of the project's approved
-  requirements to tick), `cloop task add/edit --requirement R-3`, or the task
-  API's new `requirements` field (`3` or `"R-3"`). The task card shows an R-n
-  chip for each, and a requirement's Details and `cloop requirements show` list
-  the tasks that implement it.
-  When the task runs, its prompt gives each requirement's title, details and
-  test commands as the acceptance contract: the task is done only when those
-  tests pass, and they must not be weakened to get there. The requirements are
-  read when the task starts, so an edit made while it waited counts. A run on a
-  device or a Pod receives the requirements its plan's unfinished tasks
-  implement with the project, so it is held to the same contract. Links are
-  checked against the task's own project: an unknown id, which includes another
-  project's requirement, is refused with a 400, as is a new link to a
-  deprecated requirement. The "Add a task to restore/test it" actions link the
-  task they add. Deleting a requirement, by hand or by a spec-file import, takes
-  it out of every task in the same transaction, and the audit row names them
-  (`unlinked_tasks`). The links are a definition field, so an edit made while a
-  run holds the plan survives the run's next save. They are stored in the new
-  `plan_tasks.requirements` column (migration 0087), the first migration
-  recorded `additive-columns`: builds from before Task 20388, which would erase
-  the column on every save, refuse the database instead (Task 20460).
+  acceptance contract.** A task is linked to them from its edit dialog, `cloop
+  task add/edit --requirement R-3` or the task API's new `requirements` field.
+  Its prompt gives each requirement's title, details and test commands as the
+  acceptance contract: the task is done only when those tests pass, and they
+  must not be weakened. The links are stored in `plan_tasks.requirements`
+  (migration 0087), the first migration recorded `additive-columns`: builds from
+  before Task 20388 refuse the database (Task 20460).
 
 - **Requirements as code: `.cloop/requirements.yaml`, kept in sync with the hub
-  both ways.** A project's requirements can now live in its repository too, to
-  be reviewed in pull requests and checked by CI with no hub. The spec file
-  holds each requirement's stable id (`R-<n>`, never given to a second
-  requirement), title, details, priority, tags, tests and a new lifecycle
-  status: `draft`, `approved` or `deprecated`. A check (Check all, or `cloop
-  requirements check` with no ids) now checks the approved requirements; a
-  named one is checked whatever its status. `cloop requirements export` writes
-  the file, and refuses to overwrite changes the hub does not have unless told
-  to. `cloop requirements import` merges it three ways, against what the file
-  and the hub last agreed on, using the requirements' fingerprints: a change on
-  one side only is applied or left for the next export; changes to different
-  fields merge; a change on both sides to the same field, or a delete on one
-  side of a requirement changed on the other, is a conflict. A conflict is
-  listed and nothing is imported until each is settled (`--resolve
-  R-<n>=file|hub`, `--prefer`). A file that reuses a deleted requirement's id is
-  refused. `cloop requirements validate` and `cloop requirements check --file`
-  need neither a hub nor a project database, so a plain CI job can gate on the
-  file; no `state.db` is created. The file is read strictly: unknown keys,
-  repeated keys or ids, YAML anchors, aliases and tags, and anything past the
-  database's bounds are refused, every problem with its line and column. In the
-  dashboard, the Requirements tab shows "Spec changed" when the file in the
-  project's checkout differs. Review lists every change and lets you settle each
-  conflict; Import applies exactly the reviewed file and plan. Both need
-  `task.mutate`, and each import is audited as `requirement.import`. The hub
-  reads the file only on the project's executor (`cloop requirements validate
-  --json`, dispatched like a check) and parses the bytes itself; a call-graph
-  test holds it to never opening the file on its own host. The parser and the
-  export round trip are fuzzed (`make fuzz`). Migration 0086 is additive: it
-  adds `requirements.status`, defaulting to `approved` so every existing
-  requirement and every older build's addition stays checked, and two new
-  tables for the merge base and the last read (Task 20459).
+  both ways.** Each requirement has a stable id (`R-<n>`) and a new status,
+  `draft`, `approved` or `deprecated`; a check with no ids checks the approved
+  ones. `cloop requirements export` writes the file; `cloop requirements import`
+  merges it three ways and imports nothing until each conflict is settled
+  (`--resolve R-<n>=file|hub`, `--prefer`). `cloop requirements validate` and
+  `cloop requirements check --file` need no hub. The Requirements tab shows
+  "Spec changed" when the checkout's file differs, with Review and Import
+  (`task.mutate`, audited as `requirement.import`). Migration 0086 (additive)
+  adds `requirements.status`, defaulting to `approved` (Task 20459).
 
-- **Requirements: what a project must keep doing, and whether it still does.**
-  A project can now hold requirements, each with or without tests. A test is a
-  shell command run in the project's root that passes when it exits 0. A new
-  Requirements tab, `cloop requirements` and `/api/requirements` add, change and
-  delete them. Checking them (Check all, or `cloop requirements check`) runs
-  their tests where the project's tasks run: the hub dispatches the check to the
-  project's executor, never to its own host unless that is where the tasks run,
-  and records what comes back against what it asked. A check runs in the
-  background, one at a time per project across hub members, and can be
-  stopped. A requirement with no tests is skipped, so a verdict reached before
-  stands. It can instead be assessed by the model reading the code, on the
-  caller's own Claude account, or be given a verdict by hand. A verdict is
-  marked stale once the requirement changes or tasks are done after it. A
-  failure becomes a task that quotes the failing output. Each test runs in its
-  own process group, killed when the test ends, within a timeout. Its last 16
-  KiB of output is kept, scrubbed of credentials; the hub's root key never
-  reaches it. `cloop requirements check` exits 1 when a requirement is
-  unfulfilled, so CI can use it as a gate. Changes and checks are audited
-  (`requirement.*`). New tables in migration 0085 (Task 20458).
+- **Requirements: what a project must keep doing, and whether it still does.** A
+  requirement's tests are shell commands run in the project's root that pass
+  when they exit 0. A new Requirements tab, `cloop requirements` and
+  `/api/requirements` manage them. Check all runs the tests on the project's
+  executor, and a failure becomes a task; a requirement without tests can be
+  assessed by the model or by hand. `cloop requirements check` exits 1 when one
+  is unfulfilled, so CI can gate on it. Changes and checks are audited
+  (`requirement.*`); new tables in migration 0085 (Task 20458).
 
 - **Copilot projects run in sandboxes: a published image carries the GitHub
-  Copilot CLI, and a device installs it on request.** A `copilot` project could
-  not run on the flagship isolation path: the published harness image had only
-  Claude Code, so in a container it failed inside the sandbox after its lease
-  was issued, and a device without the CLI refused every dispatch until someone
-  installed it by hand.
-  - `ghcr.io/blechschmidt/cloop-harness-copilot` is the harness image with the
-    CLI added, for `linux/amd64` and `linux/arm64`. It is a variant because the
-    CLI is a 199 MB binary that unpacks a 247 MB runtime: measured on amd64 it
-    adds 445 MB unpacked and 217 MB compressed (+65%, +81%) to the 685 MB /
-    268 MB default image, which keeps carrying `claude` only. The CLI is pinned
-    by version and by the sha512 integrity of every npm tarball the install
-    unpacks, installed offline from those tarballs only, and checked with
-    `copilot --version` at build (`scripts/copilot-cli-pins.sh` prints the pins
-    for a newer one). Its runtime is unpacked at build time, read-only
-    (`COPILOT_PKG_CACHE_HOME`), so a start writes nothing to the sandbox's
-    512 MB in-memory `/tmp`; `COPILOT_HOME` is on that tmpfs for any uid, and
-    `COPILOT_AUTO_UPDATE` is `false`.
-  - Images say what they carry in an `org.cloop.harnesses` label
-    (`claude,copilot,cloop,git`). The container executor — the hub's, or a
-    device's in container mode or through a virtual executor — reads it in the
-    inspect it runs before every start, and under `require_signature` the hub
-    reads it for the digest it resolved at the registry. A project whose
-    harness the label lacks is refused before anything runs, `409
-    sandbox_image_lacks_harness`, naming an image that carries it; an image
-    without the label is never refused.
-  - A device installs `copilot` on request from GitHub's documented installer,
-    `https://gh.io/copilot-install`, as it does `claude`, unless
-    `executors.auto_install_harness` is off. `gh.io` redirects onto
-    `raw.githubusercontent.com`, which serves every repository on GitHub, so
-    the installer table now pins a path as well as a domain and accepts the
-    script only from `github/copilot-cli`. Proved on sgx with
-    `scripts/e2e/copilot-device`, and in CI by a copilot task run end to end
-    in the image the commit builds, against a bring-your-own-key stand-in
-    model (Task 20450).
+  Copilot CLI, and a device installs it on request.**
+  `ghcr.io/blechschmidt/cloop-harness-copilot` is the harness image with the CLI
+  added, for `linux/amd64` and `linux/arm64`; the default image keeps carrying
+  `claude` only. Images name what they carry in an `org.cloop.harnesses` label
+  (`claude,copilot,cloop,git`), and a project whose harness the label lacks is
+  refused before anything runs (`409 sandbox_image_lacks_harness`); an image
+  without the label is never refused. A device installs `copilot` from
+  `https://gh.io/copilot-install` unless `executors.auto_install_harness` is off
+  (Task 20450).
 
-- **Every push to main rehearses a rolling upgrade from the latest published
-  release, and no release is published while the rehearsal is red.**
-  `tests/upgrade` fetches the latest release's linux-amd64 archive, verifies it
-  against cloop's release identity with cosign before any of it runs (cached by
-  tag, verified on every use; without the network it skips, naming the host),
-  and runs it beside the build under test on one database and one cluster: two
-  release members with single sign-on, a release agent's device run holding a
-  secret lease and git-proxy and Kubernetes-monitor sessions, CI exchanges and
-  quota counters; then a member of the new build migrates, every column it
-  added must survive the release members' writes, the release members are
-  stopped one at a time, and the run must settle on the new build with its
-  credentials, the audit chains and their checkpoints must verify, and the
-  release's agent must be listed as an older build with an upgrade on offer.
-  The rollback half holds the release to the runbook's Rollback section, word
-  for word, for every verdict a migration can be recorded with. CI runs it as
-  the *Upgrade rehearsal* job; the release workflow runs it from the release
-  before against the binary it is about to publish and signs nothing while it
-  fails; and the release procedure, now written down in CONTRIBUTING.md
-  ("Cutting a release") and `pkg/version/releases.go`, requires it green on the
-  commit being tagged. The runbook's example refusal now shows what `cloop ui`
-  prints — `hubcluster: open <path>: statedb: …` since the hub cluster — beside
-  what every other command prints (Task 20452).
+- **Every push to main rehearses a rolling upgrade from the latest release, and
+  no release is published while it is red.** `tests/upgrade` fetches the latest
+  release, verifies it with cosign and runs it beside the build under test on
+  one database and cluster; a member of the new build migrates, the release
+  members stop one at a time, and the run must settle on the new build. CI runs
+  it as the *Upgrade rehearsal* job, the release workflow signs nothing while it
+  fails, and CONTRIBUTING.md ("Cutting a release") requires it green on the
+  tagged commit (Task 20452).
 
 ### Fixed
 
 - **Saving a plan no longer deletes a task another process added meanwhile.**
-  Every write of a project's plan deleted the stored tasks that the plan it
-  wrote did not carry. A run merges in the tasks added elsewhere before it
-  saves, but it read the plan for that merge before the write. A task stored
-  in between was deleted as if the run had dropped it, with a `task.delete`
-  row in the audit trail. Writes that replace the plan without merging, such
-  as the dashboard's task edits, `cloop task` commands, the hub merging a
-  device run's result, or a run's own split or replan, deleted anything added
-  since they read the plan. A schedule that fired just as a run started could
-  lose its task this way, while its firing still said the task had joined
-  that run. A save now deletes only the tasks its process has read or
-  written. A task it never saw stays as stored, with its attachments, its
-  audit trail and its lifecycle record. And when the run a scheduled task
-  joined has ended by the time that decision is recorded, the firing is
-  decided again at once, so the task gets a run of its own instead of waiting
-  for someone to press Run (Task 20556).
+  Any write of a project's plan deleted tasks stored since the writer read it,
+  so a schedule firing as a run started could lose its task. A save now deletes
+  only tasks its process has read or written, and a scheduled task recorded as
+  joining a run that has ended gets a run of its own (Task 20556).
 
 - **A task that runs into the limit on its model is no longer recorded as
-  done.** Once an account's included Fable usage was spent and no usage
-  credits covered more, Claude Code answered every task with "You've reached
-  your Fable limit. Switch to another model to continue." No refusal pattern
-  knew that wording, so the answer counted as the task's summary: a run on an
-  enrolled device recorded seven tasks in a row as done, six of them three
-  seconds apart, and then the plan as complete. The message is now an abort of
-  its own class, `model_limit`. The task goes back to pending, and the run
-  pauses at once instead of handing the next task to the same limit. The pause
-  is a usage cap that carries Fable's reset time when the usage API reports
-  it, so the hub resumes the run then; otherwise it waits for someone to switch
-  the project's model or press Run. The credit limits Claude Code words the
-  same way (a model that requires usage credits, credits used up, a monthly
-  spend limit, a team's shared budget) now pause the run as quota aborts; the
-  monthly spend limit used to be taken for a usage window and retried a minute
-  later. An auto-evolve round answered with any of them pauses too. The
-  refusal patterns moved to `pkg/pm/refusal.go` so the hub can use them: an
-  executor decides with its own cloop build, which may not know a wording, so
-  when a run's results come back the hub checks every task reported as done,
-  reopens each one whose summary is a refusal, notes that on the task and in
-  the event history, and pauses the project for that limit instead of closing
-  the plan. The ledger sweep reopens tasks that earlier runs recorded as done
-  on these messages. A reopened task's details now say it is pending again,
-  where they used to ask for a reopen it already had (Task 20555).
+  done.** Once an account's included Fable usage was spent and no usage credits
+  covered more, Claude Code answered every task with "You've reached your Fable
+  limit. Switch to another model to continue." That is now a `model_limit`
+  abort: the task goes back to pending and the run pauses as a usage cap,
+  resumed at Fable's reset if the usage API reports it. Credit-limit messages
+  pause runs too, and tasks already recorded as done on these messages are
+  reopened (Task 20555).
 
 - **An agent that is not root stages a sandbox's `resolv.conf` in a directory
-  of its own.** A hub and an enrolled device on one machine share `/dev/shm`,
-  which is where a container driver with no stage directory of its own writes
-  the `resolv.conf` it mounts into a sandbox. That directory had one fixed
-  name, `cloop-resolv`, so the first account to run a container payload owned
-  it and no other account could write in it. On the machine where a hub runs
-  as root and an agent runs as its own service user — the usual way to try the
-  remote executor out — every container start by the agent was then refused
-  with `container: stage resolv.conf: open /dev/shm/cloop-resolv/.resolv-…:
-  permission denied`, which no restart, re-enrollment or agent upgrade
-  cleared: only emptying the tmpfs would, and on `/dev/shm` that means a
-  reboot. The directory is now named for the uid that stages in it
-  (`cloop-resolv-0`, `cloop-resolv-993`), so it belongs to the process that
-  has to write in it, and the two never contend for one name. Since the base
-  is world-writable, the driver also refuses a name another account has taken
-  with a symlink or left owning, rather than staging through it, and corrects
-  a mode that would stop the owner writing.
+  of its own.** On a machine running a hub as root and an agent as its own
+  service user, the agent's container starts could all fail with
+  `stage resolv.conf: … permission denied` until a reboot. The staging
+  directory in `/dev/shm` is now named for the uid (`cloop-resolv-0`,
+  `cloop-resolv-993`).
 
 - **A device with podman runs the hub's container payloads with it, with
-  nothing to set up by hand.** The service unit that `cloop executor agent
-  install` writes is hardened against everything a rootless engine does, so on
-  a device with podman installed every podman command failed with "cannot
-  clone: Operation not permitted", and the Executors panel left podman out.
-  When podman is installed and the agent does not run as root, the installer
-  (and so the install script) now writes a drop-in beside the unit,
-  `12-rootless-podman.conf`, that relaxes exactly what rootless podman needs
-  and says why for each line: user namespaces, the setuid `newuidmap` and
-  `newgidmap` (no `NoNewPrivileges`, and five capabilities in the bounding set
-  that only a setuid binary can reach), the mount and seccomp syscalls, setuid
-  files in images, netlink, a full `/proc` and `/dev`, and a delegated cgroup
-  for a sandbox's limits. It also gives the service user the lowest range of
-  subordinate IDs clear of every existing one. What the unit no longer gives
-  the hub's payloads, the agent restores: every host payload and every
-  terminal, beside a container too, runs in the host sandbox, kept to its
-  directory with no_new_privs and no way into a user namespace, so it cannot
-  plant what the agent runs next; a device that cannot give the sandbox
-  refuses them, and the installer and the agent say so. The harness installer
-  runs with no_new_privs and no user namespaces. A unit relaxed by hand can
-  ask for the same with `CLOOP_AGENT_RESTRICT_PAYLOADS=1`. `--podman=false`
-  withholds the drop-in, `install --upgrade --podman` adds it to a device
-  installed before podman was, and `--upgrade --sandbox` with a limit that
-  rules podman out removes it. The agent runs in a `supervisor` child of its
-  delegated cgroup (systemd 254 and later start it there; on an older one it
-  moves itself), and the container driver has podman make each sandbox's
-  cgroup under a `sandboxes` child beside it (podman's own `--cgroups=split`
-  moved the agent one level deeper with every sandbox); the driver also
-  refuses `--cgroups` in `extra_args`, builds a derived image for a rootless
-  podman on a network of the build's own instead of a named one, which buildah
-  refuses, and reports a failed start with podman's own `Error:` line rather
-  than the first line of its log. Both host-sandbox helpers hold the dynamic
-  loader's variables (`LD_*`, `GLIBC_TUNABLES`) while they start, so a cgo
-  build cannot be made to load a library before it has confined anything. A
-  device whose podman answers but could not apply a sandbox's limits now
-  leaves it out and says which command fixes that (Task 20554).
+  nothing to set up by hand.** Under the installed unit every podman command
+  failed with "cannot clone: Operation not permitted". With podman installed
+  and the agent not root, the installer now adds a drop-in,
+  `12-rootless-podman.conf`, relaxing what rootless podman needs, and gives the
+  service user subordinate IDs; the agent runs every host payload and terminal
+  in the host sandbox. `--podman=false` withholds the drop-in,
+  `install --upgrade --podman` adds it, and `--upgrade --sandbox` with a limit
+  that rules podman out removes it (Task 20554).
 
 - **An OpenRouter project's credential card asks for an OpenRouter key.** The
-  Overview card and the dialog that grant a sandbox its credential said
-  *Claude credential* for an `openrouter` project, asked for a token from
-  `claude setup-token`, and offered to narrow the project's Claude models,
-  which its runs don't use. They now say *OpenRouter key*, take an
-  `sk-or-v1-…` key, and list the hub's OpenRouter models, which no project
-  narrows (Task 20552).
+  Overview card and grant dialog asked an `openrouter` project for a *Claude
+  credential*; they now say *OpenRouter key* and take an `sk-or-v1-…` key
+  (Task 20552).
 
-- **A task that fails for want of OpenRouter credit says where to add it.** A
-  failed task's note keeps the first 200 characters of the provider's error.
-  OpenRouter's own message for a 402 runs longer than that, so the advice
-  after it, "add credits at https://openrouter.ai/settings/credits or raise
-  the key's credit limit", was cut off. An OpenRouter error now gives the
-  advice before OpenRouter's message (Task 20552).
+- **A task that fails for want of OpenRouter credit says where to add it.** The
+  advice to add credits at https://openrouter.ai/settings/credits came after
+  OpenRouter's 402 message, past the 200 characters a failed task's note keeps;
+  it now comes first (Task 20552).
 
-- **A device offers only the container engines it can run.** An executor
-  agent advertised every engine it found on its PATH. Under the hardened
-  service unit that `cloop executor agent install` writes, which denies user
-  namespaces and setuid helpers, a rootless podman cannot start at all, yet
-  the Executors panel offered it, an admin could choose it, and every
-  dispatch and isolation probe then failed with "runs the default runtime,
-  not verified: the probe could not run" and a reason that blamed a missing
-  image. The agent now asks each engine something only the engine's server
-  side can answer before it advertises it (agent protocol v34). An engine
-  that does not answer is reported with its own error and, where the cause
-  is known, the remedy, and the panel marks it "unusable" on the card. A
-  failed `image inspect` is no longer read as a missing image when the engine
-  itself does not answer, and the unit's note on relaxing it names all four
-  directives that need changing (commit 7ea40b5c).
+- **A device offers only the container engines it can run.** The Executors
+  panel offered a rootless podman the hardened unit stops from starting, and
+  every dispatch to it failed with "the probe could not run". The agent now
+  advertises only engines that answer (agent protocol v34), and the panel marks
+  the rest "unusable", with the remedy where known (commit 7ea40b5c).
 
-- **A schedule's task that joined a run as the run was ending gets a run of
-  its own.** When a schedule fired while its project's run on the hub's own
-  host had already finished its last task and was ending, the hub recorded
-  the new task as joining that run, which never saw it. The task then waited
-  for someone to press Run, and every later firing of a schedule that skips
-  overlaps was skipped behind it. Now, when such a run ends, the hub decides
-  the run of each task that joined it and is still waiting, once, acting for
-  the schedule's owner and through the same checks as a firing at its time.
-  Runs on devices and executor pools were already followed by another when
-  work was added on the hub. The end-to-end suite found this with two
-  schedules firing at the same minute (Task 20547).
+- **A schedule's task that joined a run as the run was ending gets a run of its
+  own.** It waited for someone to press Run, and later firings of a schedule
+  that skips overlaps were skipped behind it. Now, when such a run ends, the
+  hub decides the run of each task that joined it and is still waiting
+  (Task 20547).
 
 - **A destination that refuses a client certificate after a TLS 1.3 handshake
-  is reported as refusing it.** With TLS 1.3 a server checks the client
-  certificate after the client has finished the handshake, and its alert was
-  sometimes lost when it closed the connection: the proxy then answered 502
-  `dial_failed` instead of `credential_rejected`, about one time in fifteen in
-  the test that covers it. The proxy now also counts as a refusal a request
-  whose own connection was made with a TLS 1.3 handshake in which the
-  destination asked for the certificate, when that connection ends before any
-  answer (Task 20540).
+  is reported as refusing it.** The proxy sometimes answered 502 `dial_failed`
+  instead of `credential_rejected`; a TLS 1.3 connection whose destination
+  asked for the certificate and that ends before any answer now counts as
+  refused (Task 20540).
 
-- **The Chat tab answers questions about its project.** Every message sent to
-  the Chat went to `cloop do`, which can only turn text into a cloop command.
-  A question came back as the dispatcher's own transcript around the output of
-  the command it picked, which was `cloop ask` for some questions and
-  `cloop status` for others. The chat now first works out whether a message is
-  a question or an instruction. It answers a question from the project's goal
-  and plan, the tasks the question names with their results and attached
-  files, and the code in the working copy, using tools that can only read. It
-  carries out an instruction by running one cloop command, which it shows under
-  its reply. Commands that ask for confirmation get the flag that skips it, so
-  "add a task to …" adds the task instead of opening an editor nobody can type
-  into. Follow-up questions are read with the conversation so far, Clear starts
-  a new conversation, and on a hub with sign-in each person's conversation is
-  their own. A spoken message is transcribed and then sent the same way, to the
-  project that is open. Before, it ran whatever it heard in the hub's own
-  directory. An executor whose cloop is older than the hub is still asked
-  through `cloop do` (Task 20536).
+- **The Chat tab answers questions about its project.** It answers from the
+  project's plan, tasks and code with read-only tools, and carries out
+  instructions with one cloop command. With sign-in each person has their own
+  conversation, and a spoken message goes to the open project, not the hub's
+  own directory (Task 20536).
 
 - **The Assistant tab sees the plan it is asked about.** With Claude Code, the
-  default provider, the plan was passed as a system prompt, which the provider
-  never gives to the CLI, so the assistant answered "I don't have a plan" with
-  every task in hand. The plan is now part of the prompt, up to 96 KiB of it
-  with open tasks first, and the assistant answers with tools that can only
-  read (Task 20536).
+  default provider, it answered "I don't have a plan" with every task in hand.
+  The plan is now in the prompt, up to 96 KiB, open tasks first (Task 20536).
 
 - **A project's completed tasks no longer go missing from the Tasks tab.**
   "Show completed" showed nothing for a project the user had been in and out
-  of, while the hub, its API and its database all held every task. Two things
-  behind it, both in the page. A project switch leaked the stream it switched
-  away from — `close()` only starts a handshake, and the old socket's close
-  handler then cleared the slot its successor was already in, so the next
-  switch found nothing to close — until a page held eight live subscriptions to
-  projects nobody was looking at, which is the whole of what the hub admits per
-  IP across all of one person's tabs; past that it refused the page any further
-  stream. And a `state_diff` that arrived with no state to merge into was
-  merged into an empty object anyway, so the plan became the few tasks the
-  delta named and the project's whole completed history was simply absent —
-  permanently, since a stream carries a full state only when it opens. A page
-  now keeps one stream however long it is browsed, closing every socket it
-  opened on each switch and no longer letting a superseded socket's late close
-  disown the live one, blank the live indicator or schedule a reconnect; a
-  delta with no baseline is refused and the full state read instead, once at a
-  time; and "Show completed" pressed before any state has arrived asks for that
-  state rather than moving its own label and stopping. A stream whose opening
-  frame is withheld because the project's state could not be read says so in
-  the hub's log instead of leaving the client a silent hole (Task 51).
+  of, and a page that switched projects often could be refused any further
+  stream. A page now keeps one stream, and a `state_diff` with no state to
+  merge into is refused and the full state read instead (Task 51).
 
 - **A run a lifted customer hold stopped now resumes on its executor pool.**
-  When a customer's budget hold or past-due account stopped a run of a project
-  bound to an executor pool, lifting the hold left the run paused, saying to
-  press Run: the hub's own restart dispatched runs directly, and a pool takes
-  runs only from its queue. The hub now queues such a run for the pool as
-  Start does, and the runner that takes it acts for the person who started
-  the run. The same goes for runs a usage cap, a readers change or work added
-  on the hub stopped. A pool whose access list names who may use it still
-  waits for someone on the list to press Run, since that list is checked
-  against the person starting the run, and its project says so (Task 20531).
+  Lifting a customer's budget or past-due hold left a pool-bound run paused.
+  The hub now queues it for the pool as Start does, and does the same for runs
+  a usage cap, a readers change or work added on the hub stopped (Task 20531).
 
 - **The executor pool dialog asks for the controller's least role in Azure.**
-  It said the controller's identity needs Contributor on the cluster's agent
-  pools. It needs only the four agent pool actions the controller guide's role
-  holds (read, write, delete and deleteMachines), and the dialog and the
-  pool's install notes now say so (Task 20531).
+  It asked for Contributor on the cluster's agent pools; the controller needs
+  only the four agent pool actions read, write, delete and deleteMachines
+  (Task 20531).
 
 - **Spend of runs the host sandbox confines reaches the hub's cost ledger and
-  its daily caps.** A run on the hub's host that the host sandbox confines is
-  given a home of its own, so it wrote its copy of the hub-wide cost ledger
-  (`~/.config/cloop/costs.jsonl`) where the hub never read it, and it could not
-  read the hub-wide daily budget either: the Budget tab showed none of its
-  spend, and neither the global daily caps nor a project's percentage of them
-  ever stopped it. The hub now writes such a run's cost rows into its own
-  ledger as it records them, once each and cleaned the way a device run's
-  result is (no negative amounts, the cost priced again from the token counts,
-  under the payer the hub resolved), and holds the run to those caps, stopping
-  it with a line in its log and a `quota.spend_refused` audit row (source
-  `host_budget`) when they are spent. A container run on the hub's host, which
-  keeps its home inside the container, now reaches the hub's ledger too
-  (Task 20524).
+  its daily caps.** Such a run kept its costs in its own home, where the hub
+  never read them, so no daily cap stopped it. The hub now records them and
+  stops the run at those caps with a `quota.spend_refused` audit row, source
+  `host_budget` (Task 20524).
 
 - **Reading a project's cost ledger no longer brings back rows retention
-  deleted.** The janitor prunes the oldest rows of a project's `costs` table,
-  but the JSONL mirror keeps them, and every read of the ledger migrated them
-  back as new rows: the hub's spend drain then charged them to the payer's
-  daily budget a second time. Entries older than every row the table holds are
-  now left in the mirror (Task 20524).
+  deleted.** Each read migrated rows pruned from the `costs` table back from
+  its JSONL mirror, and the spend drain charged them to the payer's daily
+  budget again (Task 20524).
 
 - **A person who can see no project now gets a dashboard.** The project list
-  answered `"projects": null`, not `[]`, when nothing was left after the
-  filters, and the dashboard read that as no answer and kept asking, so the
-  page never finished loading for a person with nothing shared with them yet,
-  such as somebody an invitation had just let into a customer (Task 20523).
+  answered `"projects": null`, not `[]`, so the page never finished loading for
+  someone with nothing shared with them yet (Task 20523).
 
-- **The one-command device installer works on a hub with sign-in.** The
-  command the Executors panel shows for a new device fetched its bootstrap
-  script from `GET /install.sh`, which needs `executor.manage`. A device has
-  the enrollment bundle and no session or API token, so on a hub with single
-  sign-on or a static token the fetch got `curl: (22) … 401`, and the command
-  then exited 0 having installed nothing. The command now fetches
-  `GET /install.sh/<enrollment-id>`, which the hub answers before its sign-in,
-  over TLS only, while the enrollment it names could still enroll a device. An
-  unknown enrollment or a pool runner's gets a 404, and one that expired, was
-  revoked or already enrolled a device gets a 410 that says which. The request
-  carries the enrollment's ID and never its token: curl checks no pin, and the
-  token must not leave the device before the agent has checked the hub's.
-  `GET /install.sh` still wants `executor.manage`, for an operator who reads
-  the script before running it (Task 20521).
+- **The one-command device installer works on a hub with sign-in.**
+  `GET /install.sh` needs `executor.manage`, so on such a hub the command got
+  `curl: (22) … 401` and exited 0 having installed nothing. It now fetches
+  `GET /install.sh/<enrollment-id>`, open while the enrollment can still enroll
+  a device and otherwise a 404 or 410 (Task 20521).
 
-- **A hub member stopped just after it adopted a run no longer loses the
-  run's git session.** A member that takes a run over restores the sessions
-  its lease feeds, and minting a GitHub App token for the git session takes a
-  moment. When the member was stopped during that moment, as a rolling update
-  that stops members one after another can do, its shutdown suspended the
-  lease's App tokens under the restore. The restore read that as a final
-  refusal and closed the session, so the member adopting the run next could
-  not restore it and the workload's next push was refused. If the restore
-  finished instead after the shutdown had closed the git proxy, its
-  `gitproxy.session_restored` row could not be written and was recorded as an
-  `audit.gap`. A stopping member now lets a restore in flight finish before it
-  closes or suspends anything, and starts no other; a session it had not
-  reached stays open for the next adopter. The upgrade rehearsal hit both
-  failures, on CI and in about one run in twenty locally, through two members
-  of the latest release, which still has the race; it now waits for the
-  member that adopted the run to restore its sessions before it stops that
-  member, and a failed rehearsal names its audit gaps: the chain, the actions
-  lost, why, and which process lost them (Task 20520).
+- **A hub member stopped just after it adopted a run no longer loses the run's
+  git session.** A member stopped while restoring the session could close it,
+  so the workload's next push was refused, or lose its
+  `gitproxy.session_restored` row to an `audit.gap`. A stopping member now lets
+  a restore in flight finish first (Task 20520).
 
-- **A task a remote run has finished no longer opens as pending.** While a run
-  works through a project on an executor that cannot read the hub's
-  filesystem, the hub's copy of the project keeps the status each task had when
-  the run was sent, until the run ends. The task list showed what the run
-  reported, but a task's details read the hub's copy. So did the glasses' task
-  screens, `GET /api/tasks`, the blocker check, the Requirements tab and the
-  Timeline, Dependencies, Risk, Analytics and Epics charts. A task the list
-  showed running or done therefore opened as pending with nothing recorded,
-  and a task the run had created could not be opened at all. On
-  sgx-rust-attestation, task #21 read pending in its details for the 38
-  minutes the device worked on it and after it was done. All of these views
-  now show what the run reports, as the task list does, and a test keeps every
-  read-only route on that view. What the run did is still written to the hub's
-  copy once, when the run ends (Task 20518).
+- **A task a remote run has finished no longer opens as pending.** While a
+  remote run worked, a task's details, `GET /api/tasks`, the Requirements tab
+  and the charts read the hub's copy, so a running or done task opened as
+  pending. They now show what the run reports (Task 20518).
 
 - **Finished tasks of a project on a remote device no longer come back as
-  duplicates.** The Requirements tab reads the project's spec file when it
-  opens, and Split, Revise, the blocker analysis, the plan assistant, feature
-  suggestions and requirement checks also run a short cloop command on the
-  project's executor. On a device each of these prepared the project's
-  directory like a run: it put the hub's copy of the project there and deleted
-  the database it found. When a run was working in that directory, the
-  database was the run's. The run then picked up the tasks added on the hub
-  since it started, logged them as "added externally" and ran them, and the
-  hub merged them back as new tasks next to the originals, which were still
-  pending and ran again. The run's journal from before that point was lost,
-  and a project with a git checkout would have had the run's working tree
-  reset to the fetched commit. The hub now labels each dispatch as a `run` or
-  a `helper`. While a run works in a device's directory, a helper is sent
-  there without the project's state and without a tree to fetch, and uses the
-  directory as the run has it. An agent with this change applies the same
-  rule on its side and refuses a second run in the directory, and a start that
-  arrives while another workload is still preparing the directory waits for
-  it. A reproduction is refused until the run ends. Split and the blocker
-  analysis read their task from the run's copy, so they are refused, with the
-  reason, for a task added or changed after the run started (Task 20517).
+  duplicates.** Short cloop commands the dashboard runs on a device (the spec
+  read, Split, Revise and others) deleted the database of a run in the same
+  directory, so tasks added on the hub ran twice and came back as duplicates.
+  They now use the directory as the run has it, and the agent refuses a second
+  run there (Task 20517).
 
-- **Tasks you add while a run works on a remote executor are run too.** A run
-  on an executor that cannot read the hub's filesystem (an edge device, a Pod,
-  a containerised feature) works through the copy of the plan it was sent. A
-  task added on the hub after the copy was made, or reset there, was in no plan
-  that run could see, so the run finished its own plan and the project paused
-  with "the run finished the plan it was sent, but 1 task here still has work
-  left — added or reset on the hub while it was out". Someone had to press Run
-  again for every batch of tasks added while a device worked. The hub now
-  records which tasks a run could start when it builds the run's copy. When the
-  run comes back at the end of its plan with tasks waiting on the hub that it
-  could not have started, the project is paused as `work_added`, naming them,
-  and the hub starts a run of the plan as it is now straight away, acting for
-  the person who started the first run. A task the run was sent and came back
-  without starting, or one the run reported on, is still left for a person, so
-  the hub never keeps starting runs a device declines. A run that ends without
-  bringing a result back is not followed by another. A run someone pressed
-  Stop on as it finished is not started again, and Stop on a project the hub
-  is about to restart by itself cancels the restart. A project on an executor
-  pool is paused with the tasks named and asks you to press Run, because the
-  hub doesn't queue a pool's runs by itself. A start of a project's run now
-  waits for the project's last run to be settled, and is refused while another
-  start of the project is in progress on the same hub process, so the
-  automatic start and a person pressing Run can't put two runs in one project.
-  A finished run whose remaining tasks are blocked for good behind a failed
-  task now leaves the project complete, as a run on the hub would, and one
-  stopped by a review gate leaves it waiting for that gate (Task 20516).
+- **Tasks you add while a run works on a remote executor are run too.** A task
+  added or reset on the hub while a device or Pod worked through its copy of
+  the plan was left out, and the project paused with "the run finished the plan
+  it was sent, but 1 task here still has work left". The project now pauses as
+  `work_added` and the hub starts a run at once, acting for the person who
+  started the first, unless that run brought no result back or was stopped; a
+  pool's project asks you to press Run (Task 20516).
 
 - **Files a remote run attaches no longer stay on the executor because its
-  result measured them by their raw size.** When a run on an edge device could
-  not send its files to the hub while it ran, they came back inside its result,
-  which counted each file's own bytes against 384 KiB. One such run attached
-  thirteen files, 726 KiB of logs, Markdown, an SVG and a PNG. Four of them
-  were recorded on the hub without their bytes ("left in the executor's
-  workspace: at 32.5 KiB it did not fit in what is left of the 384.0 KiB of
-  attachments a run's result carries"), although all thirteen take 310 KiB of
-  the compressed frame the result travels in. A result now carries files while
-  they fit either the room its run's steps and journal leave in the 640 KiB
-  frame, where each file counts by what it takes there compressed, or the
-  384 KiB counted by their own size that it always kept for them; at most 8 MiB
-  of files travel in one result. A result too large leaves out as few files as
-  it takes, where it used to drop every file at once, and it is kept under the
-  size the hub inflates a result to, so the hub never refuses one whole. The
-  files a run on a device or a pool runner did not send itself, because its
-  sandbox image's `cloop` predates sending or the hub could not take them while
-  it ran, are now sent by the device's agent once the run ends, with the run's
-  own session, before the run's outcome is reported; a stop cuts this short.
-  The run's log lists them. The agent needs this release; a run whose sandbox
-  has no network still brings its files back only in its result (Task 20515).
+  result measured them by their raw size.** A device run's result counted
+  files' raw bytes against 384 KiB, leaving some "in the executor's workspace".
+  A result now also carries files that fit, compressed, in the room left in its
+  640 KiB frame, up to 8 MiB, and the agent, which needs this release, sends
+  the files a run did not send itself once it ends (Task 20515).
 
-- **The projects list shows a run on a remote executor as running.** A run on
-  an executor that cannot read the hub's filesystem works on its own copy of
-  the project, so until it ends the hub's copy still says how the previous run
-  ended. The project's Overview already showed such a run, but the projects
-  list, the project switcher, the feature chips and the glasses' list were built
-  from the hub's copy alone. A project whose last run had lost its executor
-  therefore showed as idle, with "Paused: executor … stopped answering and
-  nothing replaced the run" on its card, while a device was working through its
-  tasks. The list now shows such a run as running, drops the old pause, counts
-  the tasks of the plan the device reports, and pushes the card again whenever a
-  report changes those counts. The stored status is unchanged, so stale-run
-  detection still compares it with what is actually executing (Task 20514).
+- **The projects list shows a run on a remote executor as running.** A project
+  whose last run had lost its executor showed there as idle, "Paused: executor
+  … stopped answering", while a device worked through it. It now shows as
+  running, with the tasks the device reports (Task 20514).
 
-- **A run on an edge device is no longer stopped because a process that
-  cannot see the device says it is gone.** Before the hub gave up a run whose
-  session a failover had claimed, it read only the session store. Any process
-  sharing the hub's database can make that claim, including a hub outside the
-  cluster such as an older build left running beside a newer one. Such a hub
-  holds no session to any edge agent, so it declares every agent unreachable
-  whenever its probes run out and claims the sessions of the runs on them.
-  Five minutes later the member that held the agent's session killed the run
-  and paused its project, though the device was healthy: one long run on the
-  `sgx` executor was stopped four times in three hours this way, and each
-  restart started its builds again on a 2-CPU device. Now the member following
-  the run asks the agent first. If it holds the agent's live session, the agent
-  beat within its deadline and the agent says the workload is still running,
-  the session goes back to running, the refutation is audited as
-  `executor.failover_refuted`, and the run continues. A claim that a
-  replacement followed, or one the agent cannot answer for, stands as before
-  (Task 20512).
+- **A run on an edge device is no longer stopped because a process that cannot
+  see the device says it is gone.** A process sharing the hub's database, such
+  as an older build left running, could claim a healthy device's sessions, and
+  the run was killed five minutes later. Now the agent is asked first; if it
+  says the workload is still running, the run continues and
+  `executor.failover_refuted` is audited (Task 20512).
 
-- **An installed agent reports how much memory its device has.** The unit the
-  installer renders sets `ProcSubset=pid`, which hides `/proc/meminfo`, so
-  every installed agent reported its memory as unknown and the Executors panel
-  could not show how small a device was. The agent now falls back to
-  `sysinfo(2)`, which no mount option hides (Task 20512).
+- **An installed agent reports how much memory its device has.** The
+  installer's unit sets `ProcSubset=pid`, which hides `/proc/meminfo`, so
+  installed agents reported unknown memory. The agent now falls back to
+  `sysinfo(2)` (Task 20512).
 
-- **A seeded run's status and plan show whichever button started it.** Both
-  overlays that describe a run on an executor the hub cannot read were gated on
-  the live-log flag, which only the Overview's Run button raises: `POST
-  /api/projects/{idx}/run` — the project grid's Run button and the REST API —
-  records the run's handle and never touches that flag, and a run adopted after
-  a hub restart never raised it either. A seeded run started any way but one
-  therefore reported neither its status nor its plan, and the dashboard showed
-  a paused project with no tasks while a device worked through it. The test is
-  now the tracked handle, which every dispatch path records and every settling
-  path forgets (Task 50).
+- **A seeded run's status and plan show whichever button started it.** Such a
+  run showed its status and plan only if the Overview's Run button started it;
+  one started by `POST /api/projects/{idx}/run` or adopted after a restart
+  showed a paused project with no tasks (Task 50).
 
 - **A project's tasks appear on the hub while a run on a remote executor is
-  making them.** A run on an executor that cannot read the hub's filesystem
-  works on a copy of the project and reported its outcome only when it ended,
-  so the plan the run *made* reached the hub only then — and a project started
-  in pm mode is dispatched with a goal and no tasks, because the run plans on
-  the device. The dashboard therefore showed an empty project for the whole
-  run, however long it was, and a run whose executor stopped answering took
-  its plan with it: twelve tasks planned and one finished on the device,
-  nothing on the hub, and the next start planned all twelve again. The agent
-  now reports the plan as it stands every 15 seconds for as long as the
-  workload lives — the same `project_result` frame, marked interim, protocol
-  v32 — and the hub renders the newest report over its own copy of the
-  project, so `/api/state` and every state broadcast show the tasks the device
-  is working through, with the hub's own numbering and its own attribution,
-  while leaving the record itself untouched. A report carries the plan and
-  nothing else: no steps, no journal rows, no spend, no attached files, and no
-  project status, because a run that has not ended has no outcome to claim —
-  a device that reports `complete` while it runs does not finish the project.
-  A run that ends without ever reporting an outcome is no longer a total loss:
-  the hub merges the last report it received, dead-run recovery requeues the
-  task the run was working on, and the journal row says the plan came from a
-  report rather than an outcome. A run the failover replaced keeps nothing, as
-  before, because its replacement was seeded from the hub's copy. Degraded,
-  not refused, in both directions: an agent sends no report to a hub below
-  v32, and a device too old to report leaves the dashboard exactly as it was
-  (Task 50).
+  making them.** Such a run reported its plan only when it ended, so a project
+  dispatched with only its goal looked empty throughout, and a run whose
+  executor stopped answering lost its plan. The agent now reports the plan
+  every 15 seconds (protocol v32), shown over the hub's untouched copy, and a
+  run that ends without an outcome has its last report merged (Task 50).
 
-- **Projects can be started on a remote executor again.** The hardened systemd
-  unit `cloop executor agent install` renders allows `@system-service`, which
-  does not cover `landlock_create_ruleset`, `landlock_add_rule` and
-  `landlock_restrict_self` — they are systemd's `@sandbox` set — and sets
-  `SystemCallErrorNumber=EPERM` beside it. Since the hub began asking a device
-  that serves more than one project to keep a host payload to its own project,
-  the agent has built that confinement with Landlock, so on every device the
-  installer has ever produced it could not build one and refused the payload:
-  starting any such project failed, once per click, with "query the Landlock
-  ABI: operation not permitted" three error wrappings down, on kernels that
-  speak Landlock perfectly well. The unit now allows those three calls, which
-  can only take rights away from what the agent starts; `cloop executor agent
-  install --upgrade` writes them as a drop-in on a device whose unit predates
-  the grant, unasked and whether or not the binary changes, and rolls it back
-  with the binary if the agent does not come back. The hub no longer dispatches
-  to a device that reports it cannot build the sandbox: it refuses the run
-  naming the device, the upgrade and the opt-out, the Executors panel shows the
-  same on the device's card before a run is started, the agent says on the
-  device when a payload did not start, and an EPERM from the Landlock query
-  now names the seccomp filter instead of the kernel (Task 49).
+- **Projects can be started on a remote executor again.** The installed unit's
+  system call filter refused Landlock, so a project on a device serving more
+  than one failed to start with "query the Landlock ABI: operation not
+  permitted". The unit now allows Landlock, and
+  `cloop executor agent install --upgrade` adds that to older units. The hub
+  refuses runs on a device that cannot build the sandbox, naming the upgrade
+  (Task 49).
 
-- **`cloop executor controller` exits when it is stopped.** The controller
-  closed its health endpoint from a function the stop signal was meant to
-  start, and before exiting waited for the endpoint to close. Go passes a
-  stop signal to such functions only after the controller itself can see it,
-  so a controller that finished its work and gave up its lease quickly enough
-  cancelled the function before it ran. It then waited for good on an
-  endpoint nothing would close. The Helm chart always serves that endpoint,
-  so a stopped controller Pod could hang until the kubelet killed it at the
-  end of its 30-second grace period. The controller now closes the endpoint
-  itself when the function did not run (Task 20510).
-- **The dashboard offers a project's tabs only while a project is open.** On a
-  hub with several projects the Project tabs (Overview, Tasks, Requirements and
-  the rest) were on screen with no project selected. Opened like that, Tasks
-  said "No tasks yet". A request that names no project is answered for the
-  hub's own project, so a task typed into that empty tab was added there, where
-  the tab never showed it. Requirements, Knowledge Base, Chat and Analytics
-  showed that project's data, and the command palette's *Start run* and *Stop
-  run* started and stopped its run. Now the tab bar, the phone's menu, the
-  command palette, the shortcut help and the footer's key hints list only what
-  is hub-wide until you open a project. A link, a key or a view restored after
-  signing in that names a project's tab leaves you on the project list, and `r`
-  refreshes that list. The parts of Settings and Budget that belong to one
-  project follow the same rule: the provider cards, *Reset Project State* and
-  *Per-Project Caps* are shown only with a project open, and *Disk &
-  Retention* asks you to open one. With none open they used to show the hub's
-  own project and save to it, API keys included. The card grid the Overview
-  drew with no project selected is gone, since it repeated the Projects tab.
-  With no project open the page also no longer reads the hub's own project's
-  state when the hub says it dropped updates or when the live connection drops.
-  Requirement R-40 in `.cloop/requirements.yaml` holds the behaviour
-  (Task 20508).
+- **`cloop executor controller` exits when it is stopped.** A controller that
+  gave up its lease quickly could wait for good on a health endpoint nothing
+  would close, so its Pod could hang until the kubelet killed it after the
+  30-second grace period (Task 20510).
+- **The dashboard offers a project's tabs only while a project is open.** With
+  several projects and none open, the project tabs acted on the hub's own
+  project: a task typed into the empty Tasks tab was added there, the palette's
+  *Start run* and *Stop run* drove its run, and Settings and Budget saved to
+  it, API keys included. The menus, command palette and per-project settings
+  follow the same rule (Task 20508).
 - **The dashboard waits for the project list before it shows a project.**
-  Whether a project is in view before you open one depends on how many
-  projects the hub lists, and the page assumed one whenever it did not know.
-  Before the list arrived, after it failed to load, and when it came back as an
-  error (a rate limit while `r` was held down, or a server error), the page
-  showed the hub's own project as if it were the only one, and an error
-  emptied the project grid. Now nothing that belongs to a project is shown
-  until the list has loaded, an error leaves the list as it was, and a first
-  load that fails is tried again. The project lists the hub pushes now say how
-  many projects there are as well: a second project added while the page was
-  open used to show the first project's tasks when you opened it. A hub with
-  one project still shows its tabs, once the list has loaded (Task 20508).
+  Before the list arrived, or when it failed, the page showed the hub's own
+  project as if it were the only one. Nothing belonging to a project now shows
+  until the list has loaded, and a failed first load is retried (Task 20508).
 - **Wide tables no longer make the dashboard scroll sideways on a phone.** The
-  Overview's repository access table and six tables in Settings (webhooks,
-  single sign-on role mappings, SCIM credentials, CI rules, live CI sessions
-  and recent CI exchanges) sat directly in the page. On a 360 px phone a
-  project with a repository grant made the page 19 px wider than the screen,
-  a hub with a notification webhook made Settings 225 px wider, and the
-  browser zoomed the whole dashboard out to fit. Each table now scrolls inside
-  its own frame, as the dashboard's other tables do. The browser sweep of the
-  documentation site's demo found them (Task 20507).
-- **An executor pool's runner retired just as it connects is now told so.**
-  The hub sends a runner its welcome and only then attaches the connection to
-  the runner's executor. A retirement in that moment found no connection to
-  tell: the runner kept its connection open with a revoked credential and
-  never got the bye that makes it exit. The hub now retires
-  the connection as it attaches, whichever of the two comes first, and the
-  runner gets one bye (Task 20503).
-- **A project moved to a remote machine now runs from the working copy the
-  move put there.** The move rebuilt the working copy on the machine with your
-  branch, your unpushed commits and your uncommitted changes, and the next run
-  checked the forge's tip out over it: the run started without that work, or
-  did not start at all when an uncommitted change touched a file the unpushed
-  commits had changed ("Your local changes … would be overwritten by
-  checkout"). After a verified move, runs on that machine fetch the origin and
-  leave the working copy as it is, unless the hub pushes runs' work back or
-  the project was bound away and back by hand since. The machine's agent needs
-  this release for it (Task 20497).
+  Overview's repository access table and six Settings tables made the page
+  wider than a 360 px phone, and the browser zoomed out; each now scrolls in
+  its own frame (Task 20507).
+- **An executor pool's runner retired just as it connects is now told so.** A
+  runner retired between the hub's welcome and its attaching the connection
+  stayed connected with a revoked credential; it now gets its bye (Task 20503).
+- **A project moved to a remote machine now runs from the working copy the move
+  put there.** The next run checked the forge's tip out over the moved work, or
+  failed with "Your local changes … would be overwritten by checkout". After a
+  verified move, runs now keep the working copy unless the hub pushes runs'
+  work back; the machine's agent needs this release (Task 20497).
 
 - **A project can move back from a remote machine to the hub without anyone
-  clearing the hub's directory first.** The hub keeps the copy a project leaves
-  in its directory when it moves to a machine, and a move back refused any
-  directory holding more than `.cloop`. The only way past it, moving the old
-  copy aside, also took the repository that the project's feature worktrees
-  are registered in. The move back now recognises the copy an earlier move
-  left there and, while it is unchanged since, restores the machine's working
-  copy into that repository. Feature worktrees stay registered, and a branch
-  the hub moved on while the project was away (a feature's written-back work)
-  keeps the hub's commits. A branch that moved on both sides, or a copy that
-  changed since, still blocks the move, and the preflight says which. The
-  restore reads the machine's bundle with no transport, so the old
-  repository's own configuration cannot redirect it, and it stops before
-  writing anything when an ignored or untracked file or directory is in the
-  way of a file the machine's copy holds. The hub's own `.cloop` files stay
-  where they are even when its repository tracks them. A move's verification
-  now checks HEAD's commit as well as its branch (Task 20497).
+  clearing the hub's directory first.** A move back refused any directory
+  holding more than `.cloop`. It now restores into the copy an earlier move
+  left there, while that is unchanged, keeping feature worktrees registered;
+  the preflight names what still blocks it (Task 20497).
 
 - **A move the hub resumes after a restart no longer rolls back because a
-  remote machine's agent has not reconnected yet.** A restarted hub takes an
-  open move up again within seconds, before its agents reconnect, and a seed,
-  verification or capture on a machine then failed straight away; after the
-  switch that rolled the move back. A step on a machine now waits up to two
-  minutes for its agent, and hands the step to the hub member the agent
-  reconnects to in a hub cluster (Task 20497).
+  remote machine's agent has not reconnected yet.** A step on a machine failed
+  at once and could roll the move back; it now waits up to two minutes for the
+  agent (Task 20497).
 
 - **Starting a move no longer fails with "the move changed under this
-  process".** The hub looks for open moves no process is driving every 30
-  seconds, and one it found while the request starting it was still running
-  the preflight was failed as a move whose start had died. A move at its
-  preflight is now taken up only after five minutes without a change (Task
-  20497).
+  process".** The hub's 30-second sweep for undriven moves could fail one still
+  at its preflight; such a move is now taken up only after five minutes without
+  a change (Task 20497).
 
-- **The move preflight says which `.cloop` files never leave.** Its finding on
-  files under `.cloop` listed the configuration, the attachment store and other
-  files with the artifacts and said the move captured them all. It now names
-  the ones that stay where they are, and why: the configuration can hold API
-  keys (Task 20497).
+- **The move preflight says which `.cloop` files never leave.** It said the
+  move captured every file under `.cloop`. It now names those that stay where
+  they are, and why: the configuration can hold API keys (Task 20497).
 
 - **The Chat and Assistant tabs fit the window, and the box you type in is
-  always on screen.** Both tabs were sized as the window's height less 120
-  pixels, a guess at the header's height. The header is taller than that
-  wherever its tabs wrap, and the keyboard shortcut bar is fixed over the
-  bottom of the window, so on a laptop the page scrolled and the input sat
-  under the shortcut bar until you scrolled down to it. On either tab the
-  page no longer scrolls: the conversation takes the room the header, any
-  banner and the shortcut bar leave, only the messages scroll, and the input
-  stays at the bottom. The newest message stays in view when a bar appears
-  above the conversation, the window is resized or the Assistant's box grows
-  with a long question. A window too short for the input and a few messages
-  keeps the message list at its minimum height and lets the page scroll
-  instead. A new browser test checks both tabs at laptop, desktop, tablet and
-  phone sizes, at 125% and 150% display scaling and in short windows
-  (Task 20492).
+  always on screen.** On a laptop the input sat under the keyboard shortcut bar
+  until you scrolled. Now only the messages scroll and the input stays at the
+  bottom (Task 20492).
 
-- **The dashboard's Chat tab runs what you ask it to.** Every message sent
-  there ended in "Cancelled.": the hub ran `cloop do` with the message, which
-  asked "Execute the command above? [y/N]" on a terminal the hub's workload
-  does not have, read nothing and cancelled, and the hub still answered as if
-  it had worked, so the tab refreshed the page and, with TTS on, read the
-  cancellation aloud. Sending the message is the decision, as it always was
-  for the tab's voice commands, so the hub now passes `--yes`, and `--` so
-  that a message starting with a dash stays text. The reply still quotes the
-  command that ran. Without `--yes` and without a terminal, `cloop do` now
-  says it cannot ask and stops before calling the model (Task 48).
+- **The dashboard's Chat tab runs what you ask it to.** Every message ended in
+  "Cancelled.": `cloop do` asked for confirmation with no terminal to answer.
+  The hub now passes `--yes`, and without `--yes` or a terminal `cloop do` says
+  it cannot ask and stops (Task 48).
 
 - **Migrations that a reused version number skipped are applied.** Two
-  migrations had been given the same number on separate lines of work, and the
-  apply loop compares only the number, so whichever arrived second never ran
-  on a database that already had the first. Such databases lacked tables and
-  columns the current binary expects, `autoupdate_policy` among them, and
-  cloop warned on every start that the operator should renumber the migration
-  and re-apply it by hand, which nobody holding a database can do. Opening a
-  database now applies a migration it skipped, matched by name: only a
-  migration that database never applied runs, each in one transaction, and an
-  `ADD COLUMN` that a near-identical migration already made is adopted rather
-  than failing. The repair is recorded in a new `schema_migration_repairs`
-  table beside the original record, and a repaired database stops warning. A
-  repair that cannot be made leaves the database open with the old warning
-  (Task 48).
+  migrations shared a number, so a database that had the first never got the
+  second, lacking tables and columns such as `autoupdate_policy`, and cloop
+  warned on every start. A skipped migration is now applied by name and
+  recorded in a new `schema_migration_repairs` table (Task 48).
 
-- **Runs that cloop started with `--pm` start again.** A project created in
-  the dashboard with *PM mode* and *Start run immediately* ticked,
-  `cloop watch --auto-run`, `cloop serve`'s `/run/start` with `"pm": true`,
-  the voice command that starts a run and the example recipe all ran
-  `cloop run --pm`. `cloop run` has had no `--pm` flag since planning became
-  how every run works, so each of those runs stopped at once with "unknown
-  flag: --pm", and so did scripts that followed the help text's advice to
-  pass it. Nothing passes the flag now. `cloop run` and `cloop init` accept
-  it again, ignore it and print one line saying it is deprecated
-  (Task 20491).
+- **Runs that cloop started with `--pm` start again.** Runs started by the
+  dashboard's *PM mode*, `cloop watch --auto-run` or `/run/start` with
+  `"pm": true` failed with "unknown flag: --pm". Nothing passes it now, and
+  `cloop run` and `cloop init` accept it as deprecated (Task 20491).
 
 - **Reopen and Keep on a task recorded done on a refusal leave their own
-  message on screen.** Both reloaded the project after the hub had saved the
-  verdict, and the reload's "Refreshed" message replaced theirs, usually
-  before it could be read. The task list already updates from the change the
-  hub sends every open page, so the reload is gone. This was also why the
-  review-gate browser test failed about half the time on a fast machine; it
-  now checks that the reopened task's row updates (Task 20490).
+  message on screen.** Both reloaded the project after the hub saved the
+  verdict, and the reload's "Refreshed" replaced their message, usually before
+  it could be read (Task 20490).
 
 - **An executor pool whose template names no runner image starts runners that
-  work on a hub built from `main`.** The executor controller ran such a pool's
-  runners from cloop's harness image at `latest`, unless the controller itself
-  was a release. `latest` moves only on a release, so a controller from the
-  `edge` image, which is what a hub built from `main` installs, started its
-  runners from v0.0.7, whose agent has no `--ephemeral`, and every runner
-  exited at once. The default runner image now has the controller's own tag:
-  its release's for a release, and `edge` for any other build. It is resolved
-  to a digest and verified as before. Found while writing the new guide to the
-  executor controller, `docs/guides/kubernetes-executor-controller.md`, which
-  covers choosing between a pool and the hub's own Kubernetes executor,
-  installing the chart, volumes per project, scaling, upgrades and
-  troubleshooting by condition and hub doctor finding (Task 20488).
+  work on a hub built from `main`.** A controller from the `edge` image started
+  such runners from `latest` (v0.0.7), whose agent has no `--ephemeral`, so
+  every runner exited at once. The default runner image now has the
+  controller's own tag (Task 20488).
 
 - **Spend caps and cost estimates use Anthropic's current price for every
-  Claude model.** The model relay enforces `daily_cost_usd` from cloop's price
-  table, and the table had no price for Claude Haiku 5.5, so relayed Haiku 5.5
-  calls counted as free. It priced Claude Fable 5.2 as Fable 5 ($10 and $50
-  per million input and output tokens instead of $8 and $40), Opus 5.5 at $5
-  and $25 instead of $4 and $20, and Sonnet 5 at $3 and $15 instead of $2 and
-  $10. It also charged every cache read a tenth of the input price, four times
-  the real rate on Fable 5.1 and 5.2 and twice on Opus 5.5 and Sonnet 5.5.
-  Most of an agent's input is cache reads, so a relayed run on those models
-  reached its cap far too early. Every Claude model now has its own price,
-  cache reads use each model's own rate, and Haiku 5.5's higher price for a
-  prompt over 100,000 tokens is applied to each request that has one. The
-  Overview's cost card and `cloop stats` kept their own copies of the prices,
-  which showed Opus 4.5 and 4.6 at three times their price; both now use the
-  same prices (Task 20489).
+  Claude model.** The relay's `daily_cost_usd` counted Claude Haiku 5.5 as free
+  and overcharged Fable 5.2, Opus 5.5, Sonnet 5 and cache reads, so relayed
+  runs hit their cap far too early. Every Claude model now has its own price
+  and cache-read rate, also in the cost card and `cloop stats` (Task 20489).
 
 - **The `anthropic` provider no longer sends the newest Claude models requests
-  they refuse.** With `--think` it sent a thinking budget
-  (`budget_tokens`), which every model from Claude Opus 4.7 on, Fable 5.2
-  included, answers with a 400. It now asks those models and the 4.6 models
-  for adaptive thinking. A `temperature` or `top_p` set with `cloop tune` or in
-  `.cloop/config.yaml` is no longer sent to the models that refuse sampling
-  parameters (every Fable model, Opus 4.7 and later, Sonnet 5 and later, and
-  Haiku 5.5), where it failed every call the same way (Task 20489).
+  they refuse.** With `--think` it sent `budget_tokens`, which Claude Opus 4.7
+  and later refuse with a 400, and now asks them for adaptive thinking;
+  `temperature` and `top_p` are no longer sent to models that refuse them
+  (Task 20489).
 
 - **A helper subcommand's reply is no longer cut short on a busy hub.** The
-  dashboard runs `cloop … --json` subcommands on a project's executor to read
-  its spec file, split a task, chat about the plan and more, and collects what
-  they print. The host executor drops output a reader falls behind on, so a
-  live log viewer can never stall a run, and the collector inherited that: when
-  its goroutine was not scheduled for the millisecond or two a fast command
-  took to print a few megabytes, the middle of the reply went missing. The
-  shortened reply was then used as if it were whole; a spec file read that way
-  was recorded with part of its content gone. A synchronous call on the host
-  executor now receives every byte and holds the command back instead of
-  dropping anything, and a reply that still arrives with a gap, from any
-  executor, fails the call with a message saying so (Task 20481).
+  dashboard's `cloop … --json` subcommands could lose the middle of a reply and
+  use the rest, recording a spec file with part of its content gone. Every byte
+  now arrives on the host executor, and a reply with a gap fails the call
+  (Task 20481).
 
-- **A git, Kubernetes or model-relay request no longer fails with a 502 while
-  its run is adopted from a hub member that has just died.** Each session is
-  served by the member that minted it, and a request reaching another member
-  is forwarded there. A killed member keeps counting as alive until its
-  heartbeat goes stale: up to a heartbeat interval on its own host and its
-  whole TTL from another one. In that time the member adopting the run was
-  still restoring the session, so the first push or `kubectl` call forwarded to
-  the dead member failed with a 502 and left nothing in the audit trail. A
-  forward that cannot reach the member at all now waits for the session to be
-  restored, as a request for a session whose holder is known to be gone
-  already did (Task 20481).
+- **A git, Kubernetes or model-relay request no longer fails with a 502 while a
+  dead hub member's run is adopted.** A request forwarded to a killed member
+  still counted as alive failed with no audit row; it now waits for the session
+  to be restored (Task 20481).
 
 - **`cloop executor revoke` no longer reports that no hub member held the
-  agent's connection when one had just dropped it.** A revocation typed at the
-  terminal reaches a member twice: as the announcement on the hub bus, and at
-  the member's lease janitor's next pass, which finds the revocation in the
-  store. When that pass came first, it took the agent's leases back and dropped
-  its session, and the member then answered the announcement as if it had never
-  held the agent. The report now says which member held the connection and
-  dropped the agent, and that its lease janitor got there first (Task 20481).
+  agent's connection when one had just dropped it.** The report now says which
+  member dropped the agent and that its lease janitor got there first
+  (Task 20481).
 
-- **A long task no longer marks its project "stalled".** The dashboard called
-  a running project stalled once its state had gone fifteen minutes without a
-  write. A run writes its state when a task starts and when it ends, and
-  nothing in between, so every task that took longer than fifteen minutes
-  turned its project's health dot yellow and dropped it from the active-runs
-  count while the agent was still working. A project's health now follows
-  whether a run is executing it: running while one is, however long the task
-  takes, and stalled only when the status says a run is in flight and nothing
-  is executing the project. The project list's running flag and health also
-  update when a run starts or ends without writing its state. `cloop status`,
-  `cloop task ai-blocker` and `GET /api/tasks/{id}/blocker` had the same fault
-  with a thirty-minute limit: a task with no checkpoint or artifact written for
-  half an hour was reported blocked, and the blocker analysis told the model it
-  was stalled. They now call a task stalled only when it is in progress and
-  nothing is executing its project, and the detection reports what it knew
-  about the run in a new `run` field (`live` or `gone`) (Task 20479).
+- **A long task no longer marks its project "stalled".** A running project
+  counted as stalled after fifteen minutes without a state write, which any
+  longer task caused; health now follows whether a run is executing it.
+  `cloop status`, `cloop task ai-blocker` and `GET /api/tasks/{id}/blocker`,
+  which called a task blocked after half an hour, now do the same and report a
+  `run` field (`live` or `gone`) (Task 20479).
 
 - **Moving a task up or down now takes effect between tasks of equal
-  priority.** `cloop task move <id> up|down` and the dashboard's move endpoint
-  swapped the task's priority with its neighbour's in priority order over the
-  whole plan. Two tasks of the same priority swapped nothing, so in a plan where
-  most tasks share a priority the move did nothing, and a finished task's place
-  could be traded for a queued one's. A move now works within the run queue,
-  pending tasks and review gates in the order they run. The two entries still
-  trade priorities, and where that changes nothing the queue is renumbered so
-  the move takes effect. Moving a finished or running task is refused, and so
-  is moving past a pinned task (Task 20477).
+  priority.** `cloop task move <id> up|down` and the dashboard's move now work
+  within the run queue, renumbering it where needed; moving a finished or
+  running task, or past a pinned one, is refused (Task 20477).
 
 - **`cloop init` prints the database it created, and `cloop doctor` no longer
-  warns about a missing `state.json`.** The banner's `State:` line named
-  `.cloop/state.json`, a file cloop has not written since project state moved
-  into `.cloop/state.db`, and it told you twice to run `cloop run`. Now it names
-  `state.db` and says it once. `cloop doctor` warned "state.json not found — no
-  session has been run yet" on every project, however many runs it had; a
-  missing legacy file is now the normal case and reports nothing, while a
-  `state.json` that is present (an older cloop's, or a project seed waiting to
-  be migrated) is still checked (Task 20476).
+  warns about a missing `state.json`.** The banner named `.cloop/state.json`,
+  and `cloop doctor` warned "state.json not found" on every project
+  (Task 20476).
 
 - **`cloop serve` records the address it listens on before its port answers.**
-  The API server bound its listener, printed its banner and logged, and only
-  then recorded the address `BoundAddr` returns; a connection succeeds as soon
-  as the listener exists, so a caller that saw the port answer could still read
-  no address. CI's `TestServeBindsLoopbackWithoutAToken` did, once
-  (Task 20473).
+  It recorded the address `BoundAddr` returns only after printing its banner,
+  so a caller that saw the port answer could read no address (Task 20473).
 
 - **A stopping hub no longer waits five seconds on a busy database for each
-  audit gap it owes.** At shutdown and at exit, the audit-failure ledger
-  writes the gap rows it owes, each through a database handle of its own. That
-  handle waited out SQLite's five-second busy timeout whenever another
-  connection held the database's write lock, once for every chain owed, though
-  the flush means to give up at once: a gap it cannot write stays owed, and the
-  status file hands it to the next process. A hub's Shutdown could so outlast
-  its own deadline, and CI's pkg/ui and tests/security runs, where many hubs
-  share one process and so one ledger, timed out waiting for Run to return. The
-  flush now opens its handle without the wait on the way out; the periodic
-  flush is unchanged (Task 20469).
+  audit gap it owes.** At shutdown the audit-failure flush waited out SQLite's
+  busy timeout once per chain owed, so Shutdown could outlast its deadline; it
+  now gives up at once and leaves the gap owed (Task 20469).
 
 - **`cloop requirements check --file … --json` fails when a requirement does.**
-  With `--json` the check exited 0 whatever it found, which is right for the
-  hub — it dispatches `--spec`, reads the verdicts and records them itself —
-  and wrong for anybody else: a CI job that read the report, as the guide's
-  "In CI, without a hub" suggests, passed with every requirement failing. Now
-  only the hub's `--spec` form exits 0 after a check that ran, and every other
-  `--json` check exits 1 when a requirement is unfulfilled or could not be
-  checked, as it does without `--json`. It also prints the table's lines on
-  stderr as each requirement starts and ends, so a long check in a CI log says
-  what it is running (Task 20466).
+  It exited 0 whatever it found, so a CI job passed with every requirement
+  failing. Except in the hub's `--spec` form, it now exits 1 when a requirement
+  is unfulfilled or could not be checked (Task 20466).
 
 - **A Kubernetes Pod's workspace fetch survives the hub process that started
-  it.** A Pod's init container fetches its workspace through a git proxy
-  session after the dispatch has returned. That session lived only in the
-  memory of the hub process that minted it, on a lease nothing recorded. A
-  process that stopped before the fetch — a restart, a cluster member's death,
-  a rolling upgrade of the Helm chart — took the session with it, so the fetch
-  got a 401 and the Pod failed provisioning until the run was started again.
-  Now the Kubernetes driver's workspace lease is recorded in `secret_leases`
-  with its holder and run, and its session in `proxy_sessions` with its token
-  hash and scope, and the run's owner row names both. The process that adopts
-  the Pod takes the lease over and restores the session under the same id,
-  retrying a takeover the store cannot decide. A revoked lease is never
-  restored. The session stays alive while the Pod provisions and is closed once
-  the fetch is confirmed, or when the run ends under `write_back: push`. A hub
-  that stops following a live Pod no longer ends a credential the Pod may still
-  present — a fetch in progress, or a push write-back's harness — and leaves it
-  to the process that adopts the run (Task 20455).
-- **A device's card lists a harness it installed on request without waiting
-  for the agent to reconnect, and a device without the project's harness is a
-  409, not a 500.** The Fleet panel read the device's hello, so after an
-  install the card kept saying the harness was missing; and a dispatch the
-  device refused for lack of a harness it was not allowed to install fell
-  through to an internal server error (Task 20450).
-- **A run adopted after a hub restart keeps a lease whose takeover failed for a
-  moment, and tries again, instead of losing its credentials.** When the
-  restarted hub — or the cluster member adopting a run — could not take a
-  lease over because the secret store was unreadable for a moment, the
-  database locked, the disk at its floor or a KMS down, it printed one line on
-  stderr and moved on: the lease vanished from the run's owner row, nobody
-  extended it, and the run's git-proxy and Kubernetes-monitor sessions and its
-  App-token refresh went with it, so its next push or kubectl call failed with
-  nothing on the run saying why. Now such a takeover stays on the owner row —
-  a member adopting the run later sees it too — and the adopter retries it, two
-  seconds later and then with the wait doubling to a minute, until it is
-  decided or the lease's recorded expiry passes; a request presenting one of
-  its sessions brings the next attempt forward. The same holds for the
-  workspace lease and the egress session. The run's event history records a
-  `lease_takeover` row when a takeover is first undecided and another when it
-  is taken over or fails, with the reason; `cloop hub doctor` and Settings →
-  Hub health warn `runs.lease_takeovers` while one is undecided; and
-  `cloop_lease_takeovers_total{kind,outcome}` counts every attempt. A retry
-  takes a credential only while its member still owns the run — the broker
-  asks just before its conditional write — so it never takes back what a member
-  that adopted the run since holds. A run that moves between two live members
-  no longer has its egress session renewed by the old member for up to a day
-  after the run ends: the old member ends it with the run, and the run's owner
-  takes it over if the old member stops first. And the old member no longer
-  settles a run it has just handed over: its output stream was cancelled before
-  the run was marked handed over, so the stream's consumer could settle it
-  here too — closing its egress session and recording it ended while the other
-  member ran it. A Kubernetes Pod's workspace session still does not survive
-  its hub process; that is now stated as a residual risk and pinned by a test
-  (Task 20451).
+  it.** Its git proxy session lived only in the hub process that minted it, so
+  a restart or rolling upgrade before the fetch gave a 401 and the Pod failed
+  provisioning. The session and its lease are now recorded, and the process
+  that adopts the Pod restores the session (Task 20455).
+- **A device's card lists a harness it installed without waiting for a
+  reconnect, and a missing harness is a 409, not a 500.** The Fleet panel read
+  the device's hello, so after an install the card kept saying the harness was
+  missing (Task 20450).
+- **A run adopted after a hub restart retries a lease takeover that failed for
+  a moment instead of losing its credentials.** When the secret store was
+  unreadable, the database locked, the disk at its floor or a KMS down, the
+  lease vanished from the run's owner row, and the run's next push or kubectl
+  call failed with nothing saying why. The takeover now stays on the owner row
+  and is retried until decided or the lease expires; `cloop hub doctor` warns
+  `runs.lease_takeovers` meanwhile, and
+  `cloop_lease_takeovers_total{kind,outcome}` counts attempts (Task 20451).
 
 - **A run that moves between hub members gives its tenant's concurrency slot
-  back when it ends.** The member that dispatched a run gave the slot back only
-  when its own stream of the run closed: a member stopped mid-run — every
-  member, in a rolling update — exited first and never did, and the member that
-  adopted the run did not know it held one, so every rolling update narrowed
-  each tenant with a run in flight by one concurrent task until a member
-  started alone and rebuilt the gauges; a tenant capped at one run could not
-  start another. And a live member letting go of a run gave the slot back while
-  the run went on elsewhere. The slot is now recorded on the run's owner row
-  (`quota_slot`), given back once by whichever member settles the run, and
-  never by a member the run left; the gauges a lone member rebuilds count a run
-  for the identity that started it. A run dispatched by a build before this one
-  carries no record and still keeps its slot past a handover (Task 20452).
+  back when it ends.** A member stopped mid-run never gave the slot back, so
+  every rolling update cut each tenant with a run in flight by one concurrent
+  task. The slot is now recorded with the run and given back by whichever
+  member settles it (Task 20452).
 - **A device on the latest release is no longer shown as a material "cannot be
-  compared" skew under a hub running a build of main.** Version strings cannot
-  order a release against a build of main, so the Executors panel and
-  `cloop executor list` flagged every such device in red — through every rolling
-  upgrade, and even under a hub at the release's own commit. Both builds carry
-  their place on main, which orders them: the same sequence is no skew, an
-  earlier one the new `older` class, which is not material on its own (the
-  protocol check still flags a device whose agent lacks what the hub needs),
-  and a later one `ahead` (Task 20452).
+  compared" skew under a hub built from main.** Builds now compare by their
+  place on main: an earlier one is the new `older` class, not material on its
+  own, and a later one `ahead` (Task 20452).
 - **A command run against a database migrated past its binary says so once.**
-  Every command first printed the whole refusal as an
-  `executor: handle persistence unavailable` warning about surviving restarts,
-  and then refused with the same sentence (Task 20452).
+  Every command printed the whole refusal as an
+  `executor: handle persistence unavailable` warning, then refused with the
+  same sentence (Task 20452).
 
 ### Changed
 
-- **A model provider's HTTP 408 is retried.** The shared retry loop treated a
-  request timeout as final, like other 4xx answers. OpenRouter answers 408 when
-  a model takes too long to start, and Anthropic's and OpenAI's own clients
-  retry it, so cloop now retries it as it does a 429, and counts it against
-  the provider's circuit breaker (Task 20549).
+- **A model provider's HTTP 408 is retried.** OpenRouter answers 408 when a
+  model takes too long to start, so cloop now retries it as it does a 429,
+  counting it against the provider's circuit breaker (Task 20549).
 
-- **Recurring tasks become schedules.** `cloop task recurring` put a cron
-  expression on a task, and a running orchestrator reset that one task to
-  pending when it noticed the expression was due, so nothing fired while the
-  project was idle and every firing wrote over the last outcome. The hub now
-  moves each such task into a schedule of its project, once, shortly after it
-  starts and hourly after that: owned by the project's owner, read in the
-  hub's time zone, skipping a firing while the task is unfinished and running
-  a missed one once, with the task as its first task. An expression the new
-  engine refuses, such as every minute or a step after a single value
-  (`5/10`), is moved into a disabled schedule with a note saying why. The
-  orchestrator no longer resets recurring tasks. `cloop task recurring` still
-  works and says it is deprecated: it makes, changes, shows or deletes the
-  schedule a task belongs to, in the control plane of the project's directory
-  or of `--hub-dir`. Migration 0117 adds two columns to `plan_tasks`, so, as
-  since 0087, a build from before Task 20388 refuses the database. (Task 20544)
+- **Recurring tasks become schedules.** The hub moves each task with a
+  `cloop task recurring` cron expression into a schedule of its project; an
+  expression the new engine refuses becomes a disabled schedule with a note.
+  `cloop task recurring` still works and says it is deprecated. Migration 0117
+  adds two columns to `plan_tasks`, so a build from before Task 20388 refuses
+  the database. (Task 20544)
 
 - **cloop calls itself a Software Factory wherever it says what it is.** The
-  documentation, the help of `cloop chat` and `cloop task`, the run banner, the
-  dashboard's Mode card and install description, `cloop serve`'s API
-  description and the HTML summary report called cloop an AI product manager,
-  and help and error text talked about "PM mode" in over a hundred places. The
-  README, the documentation site and `cloop --help` now introduce cloop as a
-  Software Factory. The run banner reads `🏭 cloop Software Factory`;
-  `cloop status`, `cloop export` and the dashboard's Mode card say
-  `Software Factory`; and help and error messages tell you to run `cloop run`
-  without naming a mode. The dashboard loses three controls that changed
-  nothing, because every run plans its tasks: the ▶ PM button on each
-  project, which started the same run as ▶ Run, and the *PM mode* checkboxes
-  in the New Project and Initialize dialogs. The setup wizard no longer asks
-  whether to turn on Product Manager mode. The prompts that cast the model as
-  a product manager while it plans are unchanged (Task 20491).
+  docs, `cloop --help`, the run banner, `cloop status` and the dashboard's Mode
+  card say Software Factory, not AI product manager, and help no longer names a
+  mode. The ▶ PM button and the *PM mode* checkboxes, which changed nothing,
+  are gone (Task 20491).
 
 - **A role held hub-wide no longer reaches a project somebody else created.**
-  Before, a project shared with a hub-wide operator at `viewer` left them an
-  operator there, and only `oidc.admin_emails` could see other people's
-  projects, so an administrator made `admin` by a group mapping could not. Now a non-administrator's authority on an owned project is what its
-  shares and any mapping naming it give, and every hub administrator sees and
-  administers every project. Projects nobody owns (the hub's own directory,
-  paths named on `cloop ui --projects`, projects registered before sign-on)
-  still follow the role mappings as before, and a share there still only adds.
-  A refusal because a project is private is audited as `authz.denied` with the
-  source `project_private` (Task 20478).
+  On an owned project a non-administrator has only what its shares and any
+  mapping naming it give; every hub administrator sees and administers every
+  project, and projects nobody owns follow the role mappings as before.
+  Refusals because a project is private are audited as `authz.denied`, source
+  `project_private` (Task 20478).
 
 - **A draft requirement is checked by nothing until a person approves it.**
-  Before, a check that named a draft ran its tests, `--all` and *Check all*
-  with every status included them, and the requirements gate checked a draft a
-  task implemented. Now a draft's tests — perhaps a model's proposal nobody has
-  read — never run before it is approved: `cloop requirements check` refuses a
-  named draft and `--status draft`, `--all` means approved and deprecated, the
-  dashboard refuses to check one, nobody records a verdict for one, the gate
-  leaves linked drafts out and says so in its note, an agent's acceptance
-  contract names a linked draft without quoting its details or tests, and a
-  device run's project seed carries a draft as its title and status only, so
-  even an older device's gate has no draft test to run (Task 20462).
+  `cloop requirements check` refuses a named draft and `--status draft`,
+  `--all` means approved and deprecated, and neither the dashboard nor the
+  requirements gate checks one (Task 20462).
 
 - **Hub health no longer costs a doctor run and two identity-provider fetches
-  per open administrator's tab every minute.** The header's indicator asked
-  `GET /api/hub/health` again at each report's one-minute expiry, so every
-  open tab made its member run the doctor's checks once a minute, and each
-  run fetched the issuer's discovery document and key set: on :8888 the
-  summary was 39% of all dashboard fetches, and a blip at Entra lit the
-  warning while sign-ins went through. Now each member makes its own report
-  every five minutes (`ui.hub_health_interval`, 1m–1h), when its
-  configuration changes, after an executor, hub CA rotation or sealing-key
-  change, and on Run the checks again. It pushes the summary (failing count,
-  generation, when it was made and when the next is due) only to sockets whose
-  identity holds `config.write` across the hub. That is re-checked when a
-  session's claims change or a credential ends, and every 30 seconds, and a
-  socket that loses the permission is told so. A page asks only when its
-  socket opens, and while Settings → Hub health is on screen. The issuer the
-  hub signs in with is read from its sign-in client's cache and last fetch
-  error; while the client holds no usable resolution, a report asks it to try
-  again at most every 15 minutes. Only an issuer the running process does not
-  use is resolved by the report, at most every 15 minutes (`oidc.running` says
-  why). New metrics:
-  `cloop_hub_health_reports_total{trigger}` and
+  per open administrator's tab every minute.** Each member now reports every
+  five minutes (`ui.hub_health_interval`, 1m–1h) and when its configuration
+  changes, and pushes the summary to sockets holding `config.write` hub-wide.
+  New metrics: `cloop_hub_health_reports_total{trigger}` and
   `cloop_oidc_idp_fetches_total{document,client,outcome}` (Task 20446).
 - **Every tab but Overview, Tasks and Projects loads the first time it is
-  opened.** Activity, Kanban, Knowledge Base, Dependencies, Risk Matrix,
-  Analytics, Chat, Assistant, Replay, Provider Calls and the Executors tab,
-  markup and code, and the Overview's execution-target picker, came with every
-  first paint, though most sessions never open them, and first paint had 642 B
-  left under its ceiling. Each is now a script fetched on first open, with
-  Retry if the fetch fails. A live update for a tab whose code has not arrived
-  is not lost: the tab reads its data afresh when it opens. First paint falls
-  from 143 KB to 113 KB on the wire (`app.js` from 101 KB to 77 KB), and its
-  ceiling (`eagerWireBudgetBytes`) from 144,000 B to 114,800 B; a session that
-  keeps to Projects and Tasks fetches no deferred script at all. A dashboard
-  link can now name a tab: `/?project=<path>&tab=<name>` opens the project on
-  that tab rather than its Overview, and `/?tab=<name>` works alone
-  (Task 20456).
+  opened.** First paint falls from 143 KB to 113 KB on the wire, and its
+  ceiling (`eagerWireBudgetBytes`) to 114,800 B. A dashboard link can name a
+  tab: `/?project=<path>&tab=<name>`, or `/?tab=<name>` alone (Task 20456).
 
 ## [0.0.7] - 2026-10-27
 
@@ -5882,6 +4023,9 @@ is now installable as a versioned binary rather than only from source.
   stable, and upgrades between 0.0.x releases may require configuration
   changes.
 
+[0.0.8]: https://github.com/blechschmidt/cloop/releases/tag/v0.0.8
+[0.0.7]: https://github.com/blechschmidt/cloop/releases/tag/v0.0.7
+[0.0.6]: https://github.com/blechschmidt/cloop/releases/tag/v0.0.6
 [0.0.5]: https://github.com/blechschmidt/cloop/releases/tag/v0.0.5
 [0.0.4]: https://github.com/blechschmidt/cloop/releases/tag/v0.0.4
 [0.0.3]: https://github.com/blechschmidt/cloop/tree/v0.0.3

@@ -73,6 +73,12 @@ var publishedReleases = []Release{
 	// harness (v23), firewall denial reports (v24) and two hub CAs during a
 	// rotation (v25) (Task 20445).
 	{Tag: "v0.0.7", Protocol: 26, Sequence: 1170},
+	// Protocol v35: the OpenRouter relay, after human review gates (v27),
+	// executor pool runners (v28), project-move captures (v29), project
+	// confinement (v30), other projects read-only (v31), interim results
+	// (v32), the egress proxy's trust (v33) and container engine probes (v34)
+	// (Task 20556).
+	{Tag: "v0.0.8", Protocol: 35, Sequence: 1427},
 }
 
 // ReleaseSequence returns the sequence the release tag's binaries carry, and
