@@ -18,8 +18,9 @@
 # 18470), AGENT_USER (default cloop-executor), SIGNED (an image of cloop's that
 # carries the publishing workflow's signature; default
 # ghcr.io/blechschmidt/cloop-harness:edge), UNSIGNED (one published before
-# signing began; default ghcr.io/blechschmidt/cloop-harness:latest, as the
-# device holds it), COSIGN (a cosign for the hub; default the one on PATH), BIN
+# signing began, which the device holds; default
+# ghcr.io/blechschmidt/cloop-harness:0.0.7, a tag that never moves — :latest is
+# signed from v0.0.8 on), COSIGN (a cosign for the hub; default the one on PATH), BIN
 # (a static build of the cloop under test; built if unset), KEEP=1.
 set -euo pipefail
 
@@ -27,7 +28,7 @@ DEVICE=${DEVICE:-sgx}
 PORT=${PORT:-18470}
 AGENT_USER=${AGENT_USER:-cloop-executor}
 SIGNED=${SIGNED:-ghcr.io/blechschmidt/cloop-harness:edge}
-UNSIGNED=${UNSIGNED:-ghcr.io/blechschmidt/cloop-harness:latest}
+UNSIGNED=${UNSIGNED:-ghcr.io/blechschmidt/cloop-harness:0.0.7}
 COSIGN=${COSIGN:-$(command -v cosign || true)}
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)

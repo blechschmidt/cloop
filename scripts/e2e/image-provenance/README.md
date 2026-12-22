@@ -37,10 +37,12 @@ KEEP=1 COSIGN=… scripts/e2e/image-provenance/run.sh            # leave both tr
 
 `SIGNED` must name an image of cloop's that the publishing workflow signed —
 `:edge` once a commit with Task 20453 has reached `main`, a release tag after
-v0.0.7 — and `UNSIGNED` one it did not: `:latest` until the next release, as the
-device already holds it. The rig pulls the signed digest on the device, as a
-refusal's remedy tells an operator to; the device's engine never pulls by
-itself.
+v0.0.7 — and `UNSIGNED` one it did not, which the device holds. The default is
+`:0.0.7`, published before signing began; `:latest` was unsigned until v0.0.8
+and is signed since. Pull it on the device once (`docker pull
+ghcr.io/blechschmidt/cloop-harness:0.0.7`): the fourth scene runs the device's
+own copy. The rig pulls the signed digest on the device, as a refusal's remedy
+tells an operator to; the device's engine never pulls by itself.
 
 Everything it starts is its own and goes on exit: the hub (`cloop ui` bound to
 `127.0.0.1:$PORT`, its own `HOME`, workdir, `CLOOP_SECRET_KEY` and API token, an
