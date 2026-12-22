@@ -33,6 +33,8 @@ package ui
 //     member. On a hub that refuses host processes, a project bound to the
 //     host is refused by the same resolution every run meets: no firing ever
 //     starts a harness on the hub's host there.
+//   - RunActive: whether the project still has the run a task was recorded
+//     as joining, asked once the record is in (Task 20556).
 //   - Created: a schedule_instance WebSocket message to every dashboard whose
 //     credential may read the project, on every member.
 
@@ -201,6 +203,12 @@ func (h scheduleHost) Preflight(_ context.Context, sc statedb.Schedule) schedule
 
 func (h scheduleHost) Dispatch(_ context.Context, f statedb.Firing) scheduler.Decision {
 	return h.s.dispatchScheduledRun(f, true)
+}
+
+// RunActive is the look decideScheduledRun takes before it answers that a
+// task joined the project's run.
+func (h scheduleHost) RunActive(_ context.Context, project string) bool {
+	return h.s.projectRunActive(project)
 }
 
 func (h scheduleHost) Notice(sc statedb.Schedule, reason string, at time.Time) *statedb.ScheduleNotice {

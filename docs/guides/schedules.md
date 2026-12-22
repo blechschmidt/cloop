@@ -233,7 +233,8 @@ When the task is created, the hub decides the run. If the project is already
 running, the run picks the task up in its turn (`joined`). A run on the hub's
 own host that had already finished its last task and was ending when the task
 appeared never sees it, so when that run ends the hub decides the task's run
-again, once. If a review gate
+again, once. The hub also looks again right after it records `joined`: if the
+run has ended by then, it decides the task's run again at once. If a review gate
 earlier in the plan is waiting for approval, or someone stopped the project,
 no run is started (`held`), and the task waits for someone to start one. A
 project bound to an [executor pool](kubernetes-executor-controller.md) queues

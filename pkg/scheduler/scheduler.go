@@ -101,6 +101,12 @@ type Host interface {
 	// says why it did not. A Decision with no Run leaves the run undecided,
 	// for a later pass.
 	Dispatch(ctx context.Context, f statedb.Firing) Decision
+	// RunActive reports whether project has a run that a task created now
+	// would join — one in progress, starting, being settled or queued for a
+	// runner: the look Dispatch takes before it answers RunJoined, with
+	// nothing done about it. The dispatcher asks it once a firing's task is
+	// recorded as joined (decideRun).
+	RunActive(ctx context.Context, project string) bool
 	// Notice is the notifier's message about sc being disabled because its
 	// owner may no longer be acted for (reason), recorded in the same
 	// transaction as the disabling; nil for none.
@@ -760,7 +766,7 @@ func (d *Dispatcher) RedecideJoined(ctx context.Context, cp *statedb.DB, project
 			break
 		}
 		t, err := pdb.LoadTask(f.TaskID)
-		if err != nil || !instanceOf(t, f) || !t.IsWork() || t.Status != pm.TaskPending {
+		if err != nil || !stillWaiting(t, f) {
 			continue // taken, gone or not work: the run it joined did what it should
 		}
 		f := f
@@ -781,23 +787,90 @@ func (d *Dispatcher) RedecideJoined(ctx context.Context, cp *statedb.DB, project
 	return out
 }
 
+// maxJoinedRedecisions bounds how many times decideRun decides one firing's
+// run again because the run its task joined had ended by the time that was
+// recorded. A run found in progress the second time began after the task was
+// created, and reads the plan as it starts: the bound only keeps a project
+// whose runs keep starting and ending from holding a pass.
+const maxJoinedRedecisions = 3
+
 // decideRun takes the decision of f's run (statedb.ClaimFiringRun) — or
 // leaves it to the process that holds it — and decides and records what f's
 // task gets by way of a run. A task that is not work, or no longer waiting,
 // gets none; otherwise the host dispatches. A decision that could not be
 // reached — or a dispatcher no longer leading — is given back, due for a
 // later pass.
+//
+// A task recorded as having joined the project's run is looked at again once
+// the record is in (Task 20556). Dispatch answers RunJoined from a look at the
+// project, and the run it saw can end, and be settled, before the answer is
+// recorded. Settling looks for the firings that joined the run
+// (RedecideJoined), and a firing whose decision was still being made is not
+// one yet: nothing would have decided it again, and its task would have waited
+// for someone to press Run, with every later firing of a schedule that skips
+// overlaps skipped behind it. So once the record is in, the host is asked
+// whether the project still has a run (Host.RunActive). If it has, the record
+// was in before that run's end looks for it. If not, the firing is decided
+// again here, from joined, through the same compare-and-swap the run's
+// settling takes: of the two, exactly one decides it.
 func (d *Dispatcher) decideRun(ctx context.Context, cp *statedb.DB, f statedb.Firing) Decision {
-	if ctx.Err() != nil {
-		return Decision{}
+	dec, at, recorded := d.decideRunOnce(ctx, cp, f)
+	for again := 0; dec.Run == schedule.RunJoined && recorded && again < maxJoinedRedecisions; again++ {
+		if d.o.Host.RunActive(ctx, f.Project) {
+			break
+		}
+		t, ok := d.waitingTask(f)
+		if !ok {
+			break // taken, gone or not work: the run it joined did what it should
+		}
+		joined := f
+		joined.Task = t
+		joined.Run, joined.DecidedBy, joined.DecidedAt = string(schedule.RunJoined), d.o.Member, at
+		if ctx.Err() != nil {
+			// No longer leading, or stopping: the decision is given back,
+			// due for the next pass of whichever member leads, rather than
+			// left joined to a run that is gone.
+			d.giveBack(cp, joined)
+			break
+		}
+		next, nextAt, nextRecorded := d.decideRunOnce(ctx, cp, joined)
+		if next.Run == "" {
+			break // decided by another process — the run's settling, which found the record — or by a later pass
+		}
+		d.o.Logf("scheduler: schedule %s's task %d of %s joined a run that had ended by the time that was recorded; "+
+			"its run was decided again: %s", f.ScheduleID, f.TaskID, f.Project, next.Run)
+		f, dec, at, recorded = joined, next, nextAt, nextRecorded
 	}
+	return dec
+}
+
+// giveBack returns the decision of f's run to due, for a later pass to take:
+// f is the firing as its ledger row stands (statedb.ClaimFiringRun's prev).
+func (d *Dispatcher) giveBack(cp *statedb.DB, f statedb.Firing) {
 	took, err := cp.ClaimFiringRun(f.Project, f.ScheduleID, f, d.o.Member, d.o.Clock.Now().UTC())
+	if err != nil || !took {
+		return // another process took it, or the ledger cannot be written: a later pass sees which
+	}
+	if err := cp.ReleaseFiringRun(f.Project, f.ScheduleID, f.FireAt, d.o.Member); err != nil {
+		d.o.Logf("scheduler: give back the decision of schedule %s's run: %v", f.ScheduleID, err)
+	}
+}
+
+// decideRunOnce is one decision of f's run, as decideRun describes it: the
+// decision, the time it was taken at — which the ledger records as decided_at
+// — and whether this process recorded it.
+func (d *Dispatcher) decideRunOnce(ctx context.Context, cp *statedb.DB, f statedb.Firing) (Decision, time.Time, bool) {
+	if ctx.Err() != nil {
+		return Decision{}, time.Time{}, false
+	}
+	at := d.o.Clock.Now().UTC()
+	took, err := cp.ClaimFiringRun(f.Project, f.ScheduleID, f, d.o.Member, at)
 	if err != nil {
 		d.problem("decide:"+f.ScheduleID, "scheduler: take the decision of schedule %s's run: %v", f.ScheduleID, err)
-		return Decision{}
+		return Decision{}, at, false
 	}
 	if !took {
-		return Decision{} // another process holds it
+		return Decision{}, at, false // another process holds it
 	}
 	var dec Decision
 	switch {
@@ -816,14 +889,42 @@ func (d *Dispatcher) decideRun(ctx context.Context, cp *statedb.DB, f statedb.Fi
 		if err := cp.ReleaseFiringRun(f.Project, f.ScheduleID, f.FireAt, d.o.Member); err != nil {
 			d.o.Logf("scheduler: give back the decision of schedule %s's run: %v", f.ScheduleID, err)
 		}
-		return Decision{}
+		return Decision{}, at, false
 	}
-	if _, err := cp.RecordFiringRun(f.Project, f.ScheduleID, f.FireAt, d.o.Member, dec.Run, dec.Reason); err != nil {
+	recorded, err := cp.RecordFiringRun(f.Project, f.ScheduleID, f.FireAt, d.o.Member, dec.Run, dec.Reason)
+	if err != nil {
 		d.o.Logf("scheduler: record the run of schedule %s's firing at %s: %v", f.ScheduleID,
 			f.FireAt.UTC().Format(time.RFC3339), err)
 	}
 	hubmetrics.ScheduleRuns.Inc(string(dec.Run))
-	return dec
+	return dec, at, recorded
+}
+
+// waitingTask reads f's task from its project again, and reports whether it
+// is still work waiting for a run. One that cannot be read is taken to be
+// waiting as it was when the firing's run was first decided: a run started
+// for a task that is no longer waiting finds nothing to do, while a task left
+// waiting behind a run that ended waits until someone presses Run.
+func (d *Dispatcher) waitingTask(f statedb.Firing) (*pm.Task, bool) {
+	pdb, err := d.o.OpenProject(f.Project)
+	if err != nil {
+		return f.Task, stillWaiting(f.Task, f)
+	}
+	defer pdb.Close() //nolint:errcheck
+	t, err := pdb.LoadTask(f.TaskID)
+	switch {
+	case errors.Is(err, statedb.ErrTaskNotFound):
+		return nil, false
+	case err != nil:
+		return f.Task, stillWaiting(f.Task, f)
+	}
+	return t, stillWaiting(t, f)
+}
+
+// stillWaiting reports whether t is the task firing f created, is work, and
+// still waits for a run.
+func stillWaiting(t *pm.Task, f statedb.Firing) bool {
+	return instanceOf(t, f) && t.IsWork() && t.Status == pm.TaskPending
 }
 
 // instanceOf reports whether t is the task firing f created: it names f's

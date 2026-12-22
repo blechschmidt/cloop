@@ -120,7 +120,9 @@ type fakeHost struct {
 	refusal    string
 	preErr     error
 	decide     func(f statedb.Firing) scheduler.Decision
-	panicOn    string // a schedule id whose Owner panics
+	active     func(project string) bool // RunActive; nil: a run is in progress
+	actives    int                       // how often RunActive was asked
+	panicOn    string                    // a schedule id whose Owner panics
 	preflights int
 	dispatched []statedb.Firing
 	created    []statedb.Firing
@@ -152,6 +154,14 @@ func (h *fakeHost) Dispatch(_ context.Context, f statedb.Firing) scheduler.Decis
 		return decide(f)
 	}
 	return scheduler.Decision{Run: schedule.RunStarted}
+}
+
+func (h *fakeHost) RunActive(_ context.Context, project string) bool {
+	h.mu.Lock()
+	h.actives++
+	active := h.active
+	h.mu.Unlock()
+	return active == nil || active(project)
 }
 
 func (h *fakeHost) Notice(sc statedb.Schedule, reason string, at time.Time) *statedb.ScheduleNotice {
@@ -1147,5 +1157,161 @@ func TestSettledHearsEveryFiringAndRunNowIsDecidedAtOnce(t *testing.T) {
 	}
 	if und, _ := w.cp.UndecidedRuns(w.clock.Now().Add(time.Hour), 0); len(und) != 0 {
 		t.Fatalf("left undecided: %+v", und)
+	}
+}
+
+// ── a task recorded as joining a run that had ended (Task 20556) ────────────
+
+// joinedThenStarted answers RunJoined the first time it is asked, as a host
+// that saw the project's run in progress, and RunStarted after that.
+func joinedThenStarted() func(statedb.Firing) scheduler.Decision {
+	var mu sync.Mutex
+	asked := 0
+	return func(statedb.Firing) scheduler.Decision {
+		mu.Lock()
+		defer mu.Unlock()
+		asked++
+		if asked == 1 {
+			return scheduler.Decision{Run: schedule.RunJoined}
+		}
+		return scheduler.Decision{Run: schedule.RunStarted}
+	}
+}
+
+// TestAJoinedRunThatEndedBeforeTheRecordIsDecidedAgain: the run a firing's task
+// joined has ended by the time the decision is recorded, and its end looked for
+// the firings that joined it before this one was one. The dispatcher looks
+// again once its record is in, finds no run, and decides the firing again: a
+// run is started for the task rather than it waiting for someone to press Run.
+func TestAJoinedRunThatEndedBeforeTheRecordIsDecidedAgain(t *testing.T) {
+	w := newWorld(t, at("2026-12-13T01:00:00Z"))
+	host := &fakeHost{decide: joinedThenStarted(), active: func(string) bool { return false }}
+	d := w.dispatcher("hub-a", host, nil)
+	sc := w.schedule(projA, "Mirror sync", "0 2 * * *", nil)
+
+	w.clock.Set(at("2026-12-13T02:00:03Z"))
+	rep := d.Pass(context.Background())
+	if len(rep.Firings) != 1 || rep.Firings[0].Run != schedule.RunStarted {
+		t.Fatalf("pass = %+v; want the firing's run decided again and started", rep.Firings)
+	}
+	f := onlyFiring(t, w.firings(projA, sc.ID))
+	if f.Run != string(schedule.RunStarted) || f.DecidedBy != "hub-a" {
+		t.Fatalf("ledger = %+v; want started", f)
+	}
+	if n, _, _, _ := host.counts(); n != 2 {
+		t.Fatalf("dispatched %d times, want twice: joined, then started", n)
+	}
+}
+
+// TestAJoinedRunStillInProgressIsLeftToItsEnd: the run the task joined is
+// still there once the decision is recorded, so its end finds the record, and
+// the firing is not decided again now.
+func TestAJoinedRunStillInProgressIsLeftToItsEnd(t *testing.T) {
+	w := newWorld(t, at("2026-12-13T01:00:00Z"))
+	host := &fakeHost{decide: joinedThenStarted()}
+	d := w.dispatcher("hub-a", host, nil)
+	sc := w.schedule(projA, "Mirror sync", "0 2 * * *", nil)
+
+	w.clock.Set(at("2026-12-13T02:00:03Z"))
+	if rep := d.Pass(context.Background()); len(rep.Firings) != 1 || rep.Firings[0].Run != schedule.RunJoined {
+		t.Fatalf("pass = %+v; want joined", rep.Firings)
+	}
+	if f := onlyFiring(t, w.firings(projA, sc.ID)); f.Run != string(schedule.RunJoined) {
+		t.Fatalf("ledger = %+v; want joined", f)
+	}
+	host.mu.Lock()
+	dispatched, actives := len(host.dispatched), host.actives
+	host.mu.Unlock()
+	if dispatched != 1 || actives != 1 {
+		t.Fatalf("dispatched %d, asked about the run %d times; want once each", dispatched, actives)
+	}
+}
+
+// TestTheRunsEndAndTheLookAgainDecideAJoinedFiringOnce: the run's end decides
+// the joined firing (RedecideJoined) at the moment the dispatcher looks again.
+// The decision is a compare-and-swap from joined, so exactly one of the two
+// decides it: one run is started, not two.
+func TestTheRunsEndAndTheLookAgainDecideAJoinedFiringOnce(t *testing.T) {
+	w := newWorld(t, at("2026-12-13T01:00:00Z"))
+	var d *scheduler.Dispatcher
+	var ended []scheduler.Result
+	host := &fakeHost{decide: joinedThenStarted()}
+	host.active = func(project string) bool {
+		// The run's settling, on the member that followed it, gets there first.
+		ended = d.RedecideJoined(context.Background(), w.cp, project, at("2026-12-13T02:00:00Z"))
+		return false
+	}
+	d = w.dispatcher("hub-a", host, nil)
+	sc := w.schedule(projA, "Mirror sync", "0 2 * * *", nil)
+
+	w.clock.Set(at("2026-12-13T02:00:03Z"))
+	d.Pass(context.Background())
+	if len(ended) != 1 || ended[0].Run != schedule.RunStarted {
+		t.Fatalf("the run's end decided %+v; want the joined firing's run started", ended)
+	}
+	if f := onlyFiring(t, w.firings(projA, sc.ID)); f.Run != string(schedule.RunStarted) {
+		t.Fatalf("ledger = %+v; want started", f)
+	}
+	if n, _, _, _ := host.counts(); n != 2 {
+		t.Fatalf("dispatched %d times, want twice: joined, then the one run started", n)
+	}
+}
+
+// TestAJoinedTaskTheRunTookIsNotDecidedAgain: the run the task joined took it
+// and finished it before it ended. There is no run any more, and nothing for
+// one to do: the firing stays joined.
+func TestAJoinedTaskTheRunTookIsNotDecidedAgain(t *testing.T) {
+	w := newWorld(t, at("2026-12-13T01:00:00Z"))
+	host := &fakeHost{}
+	host.decide = func(f statedb.Firing) scheduler.Decision {
+		w.setStatus(projA, f.TaskID, pm.TaskDone) // taken in its turn, and done
+		return scheduler.Decision{Run: schedule.RunJoined}
+	}
+	host.active = func(string) bool { return false }
+	d := w.dispatcher("hub-a", host, nil)
+	sc := w.schedule(projA, "Mirror sync", "0 2 * * *", nil)
+
+	w.clock.Set(at("2026-12-13T02:00:03Z"))
+	d.Pass(context.Background())
+	if f := onlyFiring(t, w.firings(projA, sc.ID)); f.Run != string(schedule.RunJoined) {
+		t.Fatalf("ledger = %+v; want joined", f)
+	}
+	if n, _, _, _ := host.counts(); n != 1 {
+		t.Fatalf("dispatched %d times, want once", n)
+	}
+}
+
+// TestAJoinedFiringWhosePassEndedIsGivenBack: the dispatcher stops leading as
+// it finds the run its firing's task joined gone. It starts nothing, and gives
+// the decision back, due, so the next pass of whichever member leads decides
+// it — the firing is not left joined to a run that no longer exists.
+func TestAJoinedFiringWhosePassEndedIsGivenBack(t *testing.T) {
+	w := newWorld(t, at("2026-12-13T01:00:00Z"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	host := &fakeHost{decide: joinedThenStarted()}
+	host.active = func(string) bool {
+		cancel() // no longer leading
+		return false
+	}
+	d := w.dispatcher("hub-a", host, nil)
+	sc := w.schedule(projA, "Mirror sync", "0 2 * * *", nil)
+
+	w.clock.Set(at("2026-12-13T02:00:03Z"))
+	d.Pass(ctx)
+	if f := onlyFiring(t, w.firings(projA, sc.ID)); f.Run != string(schedule.RunDue) || f.DecidedBy != "" {
+		t.Fatalf("ledger = %+v; want the decision given back, due", f)
+	}
+	if n, _, _, _ := host.counts(); n != 1 {
+		t.Fatalf("dispatched %d times, want once", n)
+	}
+
+	host.mu.Lock()
+	host.active = nil
+	host.mu.Unlock()
+	w.clock.Set(at("2026-12-13T02:01:00Z"))
+	d.Pass(context.Background())
+	if f := onlyFiring(t, w.firings(projA, sc.ID)); f.Run != string(schedule.RunStarted) {
+		t.Fatalf("ledger after the next pass = %+v; want started", f)
 	}
 }

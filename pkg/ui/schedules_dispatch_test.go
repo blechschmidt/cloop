@@ -685,6 +685,64 @@ func TestARunEndingWithAJoinedTaskItNeverTookIsFollowedByOne(t *testing.T) {
 	h.lastRanFor(t, resumeAlice, "the run that followed the one the task joined")
 }
 
+// The run a firing's task joins ends, and is settled, between the
+// dispatcher's look at the project and its record of the answer (Task 20556).
+// Settling looked for the firings that joined the run before this one was
+// one, so nothing would have decided it again. Once its record is in, the
+// dispatcher finds the project has no run any more and starts one for the
+// task, acting for the schedule's owner.
+func TestAJoinedRunSettledBeforeTheRecordIsFollowedByOne(t *testing.T) {
+	h := newScheduleHub(t)
+	ending := &endingExecutor{}
+	var settled atomic.Bool
+	h.srv.schedules.tune = func(o *scheduler.Options) {
+		o.StartDelay = -1
+		o.Host = endsTheRunOnJoining{Host: o.Host, end: func() {
+			if settled.CompareAndSwap(false, true) {
+				ending.ended.Store(true)
+				h.srv.runEnded(h.dir, ending, "h-ending")
+			}
+		}}
+	}
+	h.run(t, "alice") // her own run first: she has a Claude home on this hub
+	runsBefore := len(h.claudeRuns(t))
+	sc := h.addSchedule(t, resumeAlice, "Joined as it ended")
+
+	h.srv.trackRunWithCancel(h.dir, ending, "h-ending", func() {})
+	rep := h.pass(t)
+	if !settled.Load() {
+		t.Fatal("the firing's task never joined the run under way")
+	}
+	if len(rep.Firings) != 1 || rep.Firings[0].Run != schedule.RunStarted {
+		t.Fatalf("pass = %+v; want the run decided again and started", rep.Firings)
+	}
+	h.settle(t)
+	_, fs := h.readSchedule(t, sc.ID)
+	if f := onlyFiringOf(t, fs); f.Run != string(schedule.RunStarted) {
+		t.Fatalf("ledger = %+v; want a run started for the task", f)
+	}
+	if got := len(h.claudeRuns(t)); got != runsBefore+1 {
+		t.Fatalf("claude ran %d times for the task, want once", got-runsBefore)
+	}
+	h.lastRanFor(t, resumeAlice, "the run started for a task that joined a run as it ended")
+}
+
+// endsTheRunOnJoining is the hub as the dispatcher asks it, except that when
+// Dispatch answers that a task joined the project's run, end is called — the
+// run ends and is settled — before the answer is returned to be recorded.
+type endsTheRunOnJoining struct {
+	scheduler.Host
+	end func()
+}
+
+func (h endsTheRunOnJoining) Dispatch(ctx context.Context, f statedb.Firing) scheduler.Decision {
+	dec := h.Host.Dispatch(ctx, f)
+	if dec.Run == schedule.RunJoined {
+		h.end()
+	}
+	return dec
+}
+
 // endingExecutor follows one run, running until the test says it has ended.
 type endingExecutor struct {
 	stubExecutor

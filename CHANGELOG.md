@@ -2456,7 +2456,10 @@ schema and the hub's HTTP API may change in any release.
   lose its task this way, while its firing still said the task had joined
   that run. A save now deletes only the tasks its process has read or
   written. A task it never saw stays as stored, with its attachments, its
-  audit trail and its lifecycle record (Task 20556).
+  audit trail and its lifecycle record. And when the run a scheduled task
+  joined has ended by the time that decision is recorded, the firing is
+  decided again at once, so the task gets a run of its own instead of waiting
+  for someone to press Run (Task 20556).
 
 - **A task that runs into the limit on its model is no longer recorded as
   done.** Once an account's included Fable usage was spent and no usage
