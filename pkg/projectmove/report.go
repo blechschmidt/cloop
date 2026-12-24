@@ -78,6 +78,14 @@ const (
 	KindSourceAgent Kind = "source_agent"
 	// KindAbandoned: what a move that abandons its source loses. (e)
 	KindAbandoned Kind = "abandoned"
+	// KindSourceRemoved: the project's work was last on an executor that has
+	// since been removed from the hub, and the source the move would capture
+	// instead holds nothing of it. (e)
+	KindSourceRemoved Kind = "source_removed"
+	// KindNoRepository: the source's working copy is not a git repository. A
+	// move carries a working copy as a git bundle, so a tree without one
+	// travels no further than its .cloop files. (b)
+	KindNoRepository Kind = "no_repository"
 	// KindTarget: the target binding itself — unknown, the binding the
 	// project already has, a pool's runner, refused by host policy or the
 	// agent build floor, offline, or a pool that cannot take the project. (f)

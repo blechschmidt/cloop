@@ -696,9 +696,12 @@ var registry = []Entry{
 		Home:      HomeControlPlane,
 		Entity:    "executor",
 		Trigger:   "An enrolled agent's credential is revoked and it is removed from the fleet.",
-		Payload:   []string{"action", "executor_id", "name", "kind"},
+		Payload:   []string{"action", "executor_id", "name", "kind", "projects_unbound"},
 		Stability: StabilityStable,
 		Read:      authz.PermAuditRead,
+		Note: "`projects_unbound` is present when the device held working copies: each project whose binding the " +
+			"removal dropped, with `work_dir`, where that project's working copy was left on the device. The hub " +
+			"keeps none of a device's working copy, so this is the only record of where that work is.",
 	},
 	{
 		Action:    ActionExecutorCordon,

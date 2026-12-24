@@ -224,12 +224,14 @@ func (p *preflight) checkSource() {
 			Message: "There is nothing at " + src.WorkDir + ": no run of the project has worked there, " +
 				"so nothing is captured and nothing is lost.",
 		})
+		p.checkCarry(tree, p.carryMode())
 	default:
 		if p.opts.AbandonSource {
 			p.abandoned(&tree)
 			return
 		}
 		mode := p.carryMode()
+		p.checkCarry(tree, mode)
 		p.checkWorkingTrees(tree.Git, mode)
 		p.checkLocalCommits(tree.Git, mode)
 		p.checkFiles(tree, mode)
@@ -427,6 +429,145 @@ func poolCannotAttach(pf *PoolFacts) string {
 		return "its controller reports it cannot start runners: " + strings.TrimSpace(pf.Trouble)
 	}
 	return ""
+}
+
+// removedSource is where the project's work was when the hub lost the binding
+// that said so, read once. A read that fails is reported and then read as
+// "none": the finding it feeds refuses a move, and a database error must not
+// refuse one on its own.
+func (p *preflight) removedSource() *RemovedSource {
+	if p.removedRead {
+		return p.removed
+	}
+	p.removedRead = true
+	rm, err := p.env.RemovedSource(p.ctx, p.project)
+	if err != nil {
+		p.add(Finding{
+			Kind: KindSourceRemoved, Severity: SeverityWarning, Side: SideSource,
+			Title:   "Could not tell whether the project's work was on an executor since removed",
+			Message: "Reading the hub's record of executors removed while this project was bound to them failed: " + err.Error() + ".",
+			Remedy:  "Run the preflight again to have it checked; until it is, satisfy yourself that the source below is where the project's work actually is.",
+		})
+		return nil
+	}
+	p.removed = rm
+	return rm
+}
+
+// carriesWork reports whether a capture of t would carry anything of the
+// project's work: a repository travels as a bundle, and the .cloop
+// categories a move delivers travel in the tar. Neither means a capture that
+// lands as an empty tree on the target.
+func carriesWork(t Tree) bool {
+	if t.Git.Repository {
+		return true
+	}
+	if deliversFiles(t.Files) {
+		return true
+	}
+	for _, inv := range t.FeatureFiles {
+		if deliversFiles(inv) {
+			return true
+		}
+	}
+	return false
+}
+
+func deliversFiles(inv FileInventory) bool {
+	for _, c := range inv.Categories {
+		if deliveredCategories[c.Name] && c.Files > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// checkCarry is (e) from the other side: whether what the move captures is
+// the project's work at all.
+//
+// Two ways it is not, and both used to pass in silence:
+//
+//   - The project's work is on an executor this hub no longer has. Removing
+//     an executor drops the bindings that pointed at it, so the project reads
+//     as unbound, which resolves to the hub's own directory for it — a
+//     directory that, for a project that only ever ran on a device, holds its
+//     state and none of its work. A move from there captures an empty tree,
+//     seeds the target with it and reports success.
+//   - The working copy is not a git repository. A move carries a working copy
+//     as a git bundle (movegit.Capture: "a directory with no .git is not an
+//     error — the manifest says Repository false and no bundle is written"),
+//     so a tree without one travels no further than its .cloop files.
+func (p *preflight) checkCarry(t Tree, mode carry) {
+	if mode != carryCaptured || p.opts.AbandonSource {
+		return
+	}
+	src := p.report.Source
+	if rm := p.removedSource(); rm != nil && !carriesWork(t) && rm.ExecutorID != src.ExecutorID {
+		where := "The hub's own directory for the project, " + p.project.Path + ","
+		if src.Workspace != WorkspaceHubTree && src.WorkDir != "" {
+			where = src.WorkDir + " on " + describeEndpoint(src)
+		}
+		kept := ""
+		if rm.WorkDir != "" {
+			kept = " Its working copy was at " + rm.WorkDir + " there."
+		}
+		when := ""
+		if !rm.RemovedAt.IsZero() {
+			when = " on " + rm.RemovedAt.UTC().Format("2006-01-02")
+		}
+		p.add(Finding{
+			Kind: KindSourceRemoved, Severity: SeverityBlocker, Side: SideSource,
+			Title: "The project's work was last on " + rm.describe() + ", which was removed from this hub",
+			Message: "The project was bound to " + rm.describe() + " until that executor was removed" + when +
+				", and a device keeps the project's working copy itself: none of what ran there is on the hub." + kept +
+				" " + where + " holds no working copy to capture — this move would seed the target with an empty tree " +
+				"and report success, and the work would still be where it has always been.",
+			Remedy: "Enrol that device again and bind the project to it, then move the project from there — or copy its working copy " +
+				"into " + p.project.Path + " by hand first. If the device is gone for good, run the preflight with abandon_source: " +
+				"it moves the project as the hub has it and says what is left behind.",
+		})
+		return
+	}
+	if t.Absent || t.Git.Repository {
+		return
+	}
+	if src.Workspace == WorkspaceHubTree {
+		entries, err := p.env.HubDirEntries(p.ctx, p.project)
+		if err != nil || len(entries) == 0 {
+			// The read error is reported by checkHubDir, which asks the same
+			// question of the same directory; and a directory holding
+			// nothing besides .cloop has no files to leave behind.
+			return
+		}
+		shown := entries
+		if len(shown) > maxExamples {
+			shown = shown[:maxExamples]
+		}
+		p.add(Finding{
+			Kind: KindNoRepository, Severity: SeverityBlocker, Side: SideSource,
+			Title: fmt.Sprintf("The source's working copy is not a git repository, and holds %d entr(ies) a move cannot carry", len(entries)),
+			Message: "A move carries a working copy as a git bundle: git records what the tree holds and the target rebuilds it from that. " +
+				p.project.Path + " holds no repository, so no bundle is written and these entries travel nowhere — the move would deliver " +
+				"the project's .cloop work alone and the target would start from an empty tree.",
+			Remedy: "Make the directory a repository and commit what you want carried (git init, git add -A, git commit), then run the preflight again. " +
+				"To move without them, run the preflight with abandon_source: it says exactly what stays behind.",
+			Items: []Item{{Name: "entries", Path: p.project.Path, Count: len(entries), Examples: shown}},
+		})
+		return
+	}
+	// A device's or a pool's working copy: the hub sees its git state and
+	// its .cloop inventory, never the rest of the tree, so it cannot say
+	// whether anything would be left behind — only that whatever is there
+	// would be.
+	p.add(Finding{
+		Kind: KindNoRepository, Severity: SeverityWarning, Side: SideSource,
+		Title: "The source's working copy is not a git repository",
+		Message: "A move carries a working copy as a git bundle, and " + src.WorkDir + " on " + describeEndpoint(src) +
+			" holds no repository. Whatever files are there stay there: the move delivers the project's .cloop work and nothing else, " +
+			"and the target starts from an empty tree.",
+		Remedy: "On the source, make the working copy a repository and commit what you want carried, then run the preflight again. " +
+			"The hub cannot see the tree itself, so it cannot say how much this is.",
+	})
 }
 
 // checkWorkingTrees is (b): changes no commit holds yet.

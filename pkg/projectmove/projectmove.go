@@ -182,6 +182,39 @@ type Env interface {
 	Workspace(ctx context.Context, project Project, features []Feature, target executor.Executor) []WorkspaceIssue
 	// PathBindings lists the hub's records keyed by the project's path.
 	PathBindings(ctx context.Context, project Project) ([]PathBinding, error)
+	// RemovedSource reports the executor the project was bound to when that
+	// executor was removed from this hub, and nil when none was. Removing an
+	// executor drops the bindings that pointed at it, and for a device that
+	// binding was the hub's only record of where the project's work is: the
+	// project reads as unbound afterwards, which resolves to the hub's own
+	// directory for it, which holds none of that work.
+	RemovedSource(ctx context.Context, project Project) (*RemovedSource, error)
+}
+
+// RemovedSource is where a project's work was when the hub lost the binding
+// that said so: the executor is gone, and nothing of what its working copy
+// held ever reached the hub.
+type RemovedSource struct {
+	ExecutorID   string
+	ExecutorName string
+	ExecutorKind string
+	// WorkDir is where the working copy was on the device, as far as the hub
+	// could tell; "" when the device never reported its work root.
+	WorkDir   string
+	BoundAt   time.Time
+	RemovedAt time.Time
+}
+
+// describeRemoved names a removed executor the way the dialog shows it.
+func (r *RemovedSource) describe() string {
+	if r == nil {
+		return ""
+	}
+	who := "executor " + r.ExecutorID
+	if n := strings.TrimSpace(r.ExecutorName); n != "" && n != r.ExecutorID {
+		who += " (" + n + ")"
+	}
+	return who
 }
 
 // Tree is what the source's working copy holds.
@@ -419,6 +452,11 @@ type preflight struct {
 	sourceEx      executor.Executor
 	sourcePool    *PoolFacts
 	sourceErr     string
+
+	// Where the project's work was when the hub lost the binding that said
+	// so, read at most once (removedSource).
+	removed     *RemovedSource
+	removedRead bool
 
 	// The target: its executor, or the pool and its runners' template.
 	targetEx   executor.Executor

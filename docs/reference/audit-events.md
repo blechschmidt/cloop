@@ -338,7 +338,7 @@ Payload keys:
 - `executor.isolation_verdict` — `runtime`, `claim`, `verdict`, `status`, `previous_verdict`, `previous_status`, `point`, `detail`
 - `executor.labels` — `action`, `executor_id`, `from`, `to`, `leases`, `sessions`, `taken_back`
 - `executor.limits` — `action`, `executor_id`, `from`, `to`, `cleared`
-- `executor.revoke` — `action`, `executor_id`, `name`, `kind`
+- `executor.revoke` — `action`, `executor_id`, `name`, `kind`, `projects_unbound`
 - `executor.sandbox` — `action`, `executor_id`, `from`, `to`, `mode`, `cleared`
 - `executor.sandbox_pin` — `action`, `executor_id`, `from`, `to`, `name`, `enrolled`
 - `executor.state_change` — `from`, `to`, `reason`
@@ -357,6 +357,7 @@ Payload keys:
 - `executor.isolation_verdict` — `claim` is what the runtime's name claims (vm, userspace-kernel, host-kernel) and `verdict` what the probe found; `status` is contradicted when the evidence shows less isolation than the claim, which refuses projects that require kernel isolation or virtualization. `previous_*` are empty for an executor's first verdict. A probe that could not run is recorded on the evidence row, not here.
 - `executor.labels` — `from` and `to` are the device's labels before and after. `leases` and `sessions` count the live secret leases and egress sessions — the device's and its virtual executors' — that were re-judged by the new labels, and `taken_back` how many label grants they no longer matched; each of those has its own lease.revoke_sent or egress.close row naming the grant.
 - `executor.limits` — Records its previous ceiling as well as the new one. A raised cap is the change worth reviewing, and it is invisible in the new value alone. `cleared` is true when the ceiling was removed, which makes the executor uncapped rather than capped at zero.
+- `executor.revoke` — `projects_unbound` is present when the device held working copies: each project whose binding the removal dropped, with `work_dir`, where that project's working copy was left on the device. The hub keeps none of a device's working copy, so this is the only record of where that work is.
 - `executor.sandbox` — One of two executor actions that record their previous value: it changes a containment boundary, so `from` is what makes "when did this device stop isolating its workloads" answerable from the trail alone. `cleared` is true when the configuration was removed rather than replaced.
 - `executor.sandbox_pin` — `from` and `to` are the limits as the agent's flags (`--sandbox container --sandbox-runtime runsc`), or `none`; the actor is `agent:<id>`, because nobody on the hub made the change. `enrolled` is the limit the device's enrollment asked for, absent when it asked for none.
 - `executor.virtual` — `action` is "create", "update", "delete" or "constrain". `from` and `to` describe the whole configuration — sandbox, firewall allow and deny lists, devices — so a widened firewall or an added device is visible from this row alone. `reason` is set when the change was not asked for directly: a device's virtual executors are deleted with it when it is revoked, and narrowed ("constrain") when its firewall is tightened below what they allowed.

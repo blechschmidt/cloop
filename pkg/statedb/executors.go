@@ -263,6 +263,12 @@ func (d *DB) ListExecutors() ([]ExecutorRow, error) {
 // at it. Both happen in one transaction so a project can never be left
 // pinned to an executor that no longer exists — such a project would fail
 // every Resolve until an operator noticed.
+//
+// A binding dropped this way is first recorded in project_executor_removals,
+// in the same transaction: for a project bound to a device, the binding was
+// the hub's only record of where that project's work is, and a project that
+// silently reads as unbound afterwards resolves to the hub's own directory
+// for it, which holds none of that work (project_executor_removals.go).
 func (d *DB) DeleteExecutor(id string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -272,6 +278,9 @@ func (d *DB) DeleteExecutor(id string) error {
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once Commit succeeds
 
+	if err := recordProjectExecutorRemovals(tx, id, time.Now()); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM project_executors WHERE executor_id = ?`, id); err != nil {
 		return fmt.Errorf("statedb: delete executor %q bindings: %w", id, classifyDriverErr(err))
 	}

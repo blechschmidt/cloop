@@ -71,6 +71,12 @@ its own.
   the project; the preflight tells you when it is missing (see
   [Secrets and egress](secrets.md)).
 - **Files git ignores**, such as build output and `*.log`.
+- **A working copy that is not a git repository.** A move carries a working
+  copy as a git bundle, so a directory with no `.git` travels no further than
+  its `.cloop` files. The preflight blocks a move whose source is the hub's own
+  directory, holds files and has no repository, and warns when the source is a
+  remote machine, whose tree the hub cannot look into. `git init` and a commit
+  on the source is all it takes.
 - **The hub's databases** and anything else under `.cloop` that isn't on the
   list above.
 
@@ -124,6 +130,8 @@ The findings you are most likely to meet:
 | The device's agent is too old to capture the project | Upgrade the agent from the Executors panel. |
 | A run on the target would not get its harness credential | Grant one to the project (the project's **Claude credential** card does it in one step). |
 | A Pod would never see your changes | Kubernetes Pods build each run's tree from the forge. Commit and push, then move. |
+| The project's work was last on an executor that was removed | The project kept its working copy on a machine that is no longer enrolled here, and the source this move would capture holds none of it. See [When the executor a project ran on is gone](#when-the-executor-a-project-ran-on-is-gone). |
+| The source's working copy is not a git repository | `git init` on the source and commit what you want carried. Without a repository a move carries no file of the tree. |
 | The hub's directory already holds files | Move those files aside. They are a copy on the hub, not the work you are moving. |
 | The copy the project left in the hub's directory has changed since | See [Moving back to the hub](#moving-back-to-the-hub). |
 
@@ -204,6 +212,36 @@ With `--abandon-source` (or `abandon_source` in the API) the preflight lists
 what is lost: the machine's uncommitted changes, its unpushed commits and its
 `.cloop` files. The move captures nothing from it. The target starts from what
 the hub and the forge have. Read that list before you pass `--yes`.
+
+## When the executor a project ran on is gone
+
+Deleting an executor also unbinds every project that was pinned to it — a
+project can't stay pinned to a machine the hub no longer has. For a project
+that kept its working copy *on* that machine, the binding was the only record
+of where its work was, so the hub now records each binding a deletion drops,
+and where on the machine that project's working copy was. The delete response
+and the audit entry name those projects; take a copy of their working copies
+off the machine while you still can.
+
+A project in that state reads as unbound, which means its next run — and a
+move's capture — uses the hub's own directory for it, and that directory holds
+the project's state and none of its work. So a move of such a project is
+blocked:
+
+```
+✗ [blocker] The project's work was last on executor AL1ieo5MPB5HtQfo (edge),
+            which was removed from this hub
+    → Enrol that device again and bind the project to it, then move the project
+      from there — or copy its working copy into /srv/projects/shop by hand
+      first. If the device is gone for good, run the preflight with
+      abandon_source.
+```
+
+Three ways out, in order of preference: enrol the machine again and bind the
+project to it, so the move captures the real working copy; copy the working
+copy off the machine into the project's directory on the hub by hand; or, if
+the machine is gone, move with `--abandon-source`, which says what the hub has
+and carries that.
 
 ## Cleaning up
 

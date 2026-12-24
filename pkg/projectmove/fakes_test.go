@@ -139,6 +139,10 @@ type fakeEnv struct {
 	upgrade    *AgentUpgradeError
 	hubEntries []string
 	leftBehind *LeftBehindCopy
+	// removed answers RemovedSource: where the project's work was when the
+	// hub lost the binding that said so. removedErr fails the read.
+	removed    *RemovedSource
+	removedErr error
 
 	// reachableAsked records which executors were probed.
 	reachableAsked []string
@@ -262,6 +266,10 @@ func (f *fakeEnv) Workspace(context.Context, Project, []Feature, executor.Execut
 
 func (f *fakeEnv) PathBindings(context.Context, Project) ([]PathBinding, error) {
 	return f.paths, f.pathsErr
+}
+
+func (f *fakeEnv) RemovedSource(context.Context, Project) (*RemovedSource, error) {
+	return f.removed, f.removedErr
 }
 
 // preflight runs Preflight against env and fails the test on an error.

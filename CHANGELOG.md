@@ -10,6 +10,24 @@ schema and the hub's HTTP API may change in any release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A move no longer carries nothing in silence.** A project bound to a device
+  keeps its working copy there and nothing of it on the hub, and deleting that
+  executor dropped the binding without keeping any record of it — so the
+  project read as unbound, which resolves to the hub's own, empty, directory
+  for it. A move then captured that directory, seeded the target with it and
+  finished `done` with no blocker and no warning, and the project's work stayed
+  on the device nobody was looking at any more. Deleting an executor now
+  records each binding it drops and where on the device that project's working
+  copy was (`project_executor_removals`); the dashboard's response and the
+  audit entry name those projects; and a move preflight refuses, as a blocker,
+  to capture a source that would carry nothing when the project's work was last
+  on an executor the hub no longer has. A move also refuses a working copy that
+  is not a git repository but holds files: a move carries a working copy as a
+  git bundle, so such a tree travelled no further than its `.cloop` files —
+  also in silence.
+
 ### Added
 
 - **Claude Opus 5.6 can be selected.** The dashboard's model pickers and `cloop

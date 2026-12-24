@@ -1332,10 +1332,24 @@ func (s *Server) handleExecutorDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	// DeleteExecutor also drops every project binding that pointed here, so
 	// a project pinned to a revoked device fails Resolve with "no executor"
-	// rather than silently falling back to host execution.
+	// rather than silently falling back to host execution. For a device it
+	// records each dropped binding first: the binding was the hub's only
+	// record of where those projects' work is, since a device keeps their
+	// working copies itself and sends the hub none of them.
 	if err := db.DeleteExecutor(id); err != nil {
 		jsonErr(w, "delete executor: "+err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// What the deletion cost, named: the dashboard shows it, the audit entry
+	// keeps it, and a later move of one of these projects refuses to capture
+	// the hub's empty directory as if it were their work (pkg/projectmove).
+	var orphaned []map[string]string
+	if removals, err := db.ProjectExecutorRemovalsOf(id); err != nil {
+		fmt.Fprintf(os.Stderr, "ui: read %s's dropped project bindings: %v\n", id, err)
+	} else {
+		for _, rec := range removals {
+			orphaned = append(orphaned, map[string]string{"project": rec.ProjectPath, "work_dir": rec.WorkDir})
+		}
 	}
 	executor.DefaultRegistry.Unregister(id)
 	// Nothing verified about its runtimes outlives it (Task 20439).
@@ -1355,18 +1369,38 @@ func (s *Server) handleExecutorDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fmt.Fprintf(os.Stderr, "ui: revoked executor %s (%s)\n", id, row.Name)
+	detail := map[string]any{"name": row.Name, "kind": string(row.Kind)}
+	if len(orphaned) > 0 {
+		detail["projects_unbound"] = orphaned
+	}
 	statedb.AuditExecutorLifecycle(db, statedb.ExecutorAuditInput{
 		Action:     "revoke",
 		ExecutorID: id,
 		Actor:      s.auditActor(r),
-		Detail:     map[string]any{"name": row.Name, "kind": string(row.Kind)},
+		Detail:     detail,
 	})
 	// The device may be connected to another hub member, and every member
 	// has it in its registry (Task 20354).
 	s.publishAgentChangeBy(id, agentEventDeleted, s.auditActor(r))
 	s.broadcastAuditAppend("revoke")
 	s.broadcastExecutorUpdate("revoked", id)
-	jsonOK(w, map[string]any{"ok": true, "id": id, "revoked": true})
+	out := map[string]any{"ok": true, "id": id, "revoked": true}
+	if len(orphaned) > 0 {
+		out["projects_unbound"] = orphaned
+		out["warning"] = fmt.Sprintf("%d project(s) were bound to this executor and kept their working copies on it. "+
+			"Their bindings are gone and their work is still there, not on the hub: %s",
+			len(orphaned), strings.Join(orphanedPaths(orphaned), ", "))
+	}
+	jsonOK(w, out)
+}
+
+// orphanedPaths lists the project paths of the bindings a deletion dropped.
+func orphanedPaths(orphaned []map[string]string) []string {
+	out := make([]string, 0, len(orphaned))
+	for _, o := range orphaned {
+		out = append(out, o["project"])
+	}
+	return out
 }
 
 // agentTeardown is the part of the agent hub a dashboard revoke needs.

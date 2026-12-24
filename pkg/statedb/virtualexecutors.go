@@ -270,6 +270,13 @@ func (d *DB) DeleteVirtualExecutor(id string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%w: %q", ErrVirtualExecutorNotFound, id)
 	}
+	// A virtual executor runs on a device and shares its working copies, so
+	// a project bound to one keeps its work there and nothing of it on the
+	// hub: record where that was before the binding goes
+	// (project_executor_removals.go).
+	if err := recordProjectExecutorRemovals(tx, id, time.Now()); err != nil {
+		return err
+	}
 	for _, stmt := range []string{
 		`DELETE FROM project_executors WHERE executor_id = ?`,
 		`DELETE FROM executor_sandbox WHERE executor_id = ?`,

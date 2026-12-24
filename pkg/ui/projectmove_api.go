@@ -209,6 +209,35 @@ func (e *moveEnv) Binding(_ context.Context, p projectmove.Project) (string, err
 // Reachable asks the executor, unless another member of this hub's cluster
 // holds its device's connection: then this member has no session for it and
 // its own health check would fail on a device that is fine.
+// RemovedSource reads the hub's record of the executor the project was bound
+// to when that executor was removed. A project bound to a device keeps its
+// work there and nothing of it on the hub, and removing the executor drops
+// the binding — so without this record a project that ran only on a removed
+// device is indistinguishable from one that never ran anywhere.
+func (e *moveEnv) RemovedSource(_ context.Context, p projectmove.Project) (*projectmove.RemovedSource, error) {
+	db, err := e.cp()
+	if err != nil {
+		return nil, err
+	}
+	rec, ok, err := db.ProjectExecutorRemoval(p.Path)
+	if err != nil || !ok {
+		return nil, err
+	}
+	// A binding made since the removal is where the project's work is now:
+	// the record is history, and history does not block a move.
+	if id, bound, err := db.ProjectExecutor(p.Path); err == nil && bound && strings.TrimSpace(id) != rec.ExecutorID {
+		return nil, nil
+	}
+	return &projectmove.RemovedSource{
+		ExecutorID:   rec.ExecutorID,
+		ExecutorName: rec.ExecutorName,
+		ExecutorKind: rec.ExecutorKind,
+		WorkDir:      rec.WorkDir,
+		BoundAt:      rec.BoundAt,
+		RemovedAt:    rec.RemovedAt,
+	}, nil
+}
+
 func (e *moveEnv) Reachable(ctx context.Context, ex executor.Executor) error {
 	if _, held := e.s.agentHeldByPeer(ex); held {
 		return nil
