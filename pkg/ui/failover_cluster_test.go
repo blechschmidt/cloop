@@ -10,6 +10,7 @@ package ui
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -225,8 +226,10 @@ func TestARunWhoseDeviceIsAwayOutlivesItsHub(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".cloop", "config.yaml"), []byte(failoverConfig("")), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The clock that decides is the dead hub's last heartbeat, which this test
+	// moves back rather than wait for.
 	old := orphanRunGrace
-	orphanRunGrace = 600 * time.Millisecond
+	orphanRunGrace = time.Hour
 	t.Cleanup(func() { orphanRunGrace = old })
 
 	a := newClusterMember(t, dir)
@@ -275,15 +278,30 @@ func TestARunWhoseDeviceIsAwayOutlivesItsHub(t *testing.T) {
 	if _, ok := b.srv.trackedRun(dir); ok {
 		t.Error("the run was adopted before its device had time to connect")
 	}
-	quiet := false
-	waitCluster(t, "the new hub to follow the run", func() bool {
-		quiet = quiet || !b.srv.projectExecuting(dir)
-		b.srv.adoptOrphanedRuns()
-		run, ok := b.srv.trackedRun(dir)
-		return ok && run.handleID == h.ID
+	if !b.srv.projectExecuting(dir) {
+		t.Error("nobody counts the run, and another could be started beside it")
+	}
+	// Half the grace is over, and the other half is what keeps the project
+	// from reading as idle until the next sweep.
+	db, err := sql.Open("sqlite", state.DBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	beat := time.Now().Add(-45 * time.Minute)
+	if _, err := db.Exec(`UPDATE hub_members SET heartbeat_ms = ? WHERE instance_id = ?`, beat.UnixMilli(), a.node.ID()); err != nil {
+		t.Fatal(err)
+	}
+	waitCluster(t, "the new hub to see how long the old one has been gone", func() bool {
+		m, ok := b.node.Member(a.node.ID())
+		return ok && time.Since(m.HeartbeatAt) > 30*time.Minute
 	})
-	if quiet {
-		t.Error("for a moment nobody counted the run, and another could have been started beside it")
+	if !b.srv.projectExecuting(dir) {
+		t.Error("the project reads as idle before anybody has adopted its run")
+	}
+	b.srv.adoptOrphanedRuns()
+	if run, ok := b.srv.trackedRun(dir); !ok || run.handleID != h.ID {
+		t.Fatal("the new hub does not follow the run")
 	}
 
 	// It goes on when the device is back.
