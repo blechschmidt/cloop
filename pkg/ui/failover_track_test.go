@@ -23,6 +23,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/blechschmidt/cloop/internal/statedbtest"
 	"github.com/blechschmidt/cloop/pkg/artifact"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/projectseed"
@@ -303,6 +304,19 @@ func (n *seedNode) complete(t *testing.T, handleID string, edit func(st *state.P
 	n.finish(handleID, executor.StateExited, 0, "", result)
 }
 
+// project is the device's copy of a workload's project, as its run finds it. The
+// seed is read into a copy of a migrated database (statedbtest): the run would
+// migrate one from nothing, which under -race takes seconds.
+func (w *seedWorkload) project(t *testing.T) *state.ProjectState {
+	t.Helper()
+	statedbtest.SeedDir(t, w.dir)
+	st, err := state.Load(w.dir)
+	if err != nil {
+		t.Fatalf("load the device's copy of the project: %v", err)
+	}
+	return st
+}
+
 // edit marks what a run did in the device's copy of the project.
 func (n *seedNode) edit(t *testing.T, handleID string, edit func(st *state.ProjectState)) *seedWorkload {
 	t.Helper()
@@ -310,10 +324,7 @@ func (n *seedNode) edit(t *testing.T, handleID string, edit func(st *state.Proje
 	if !ok || w.dir == "" {
 		t.Fatalf("%s has no seeded workload %s", n.id, handleID)
 	}
-	st, err := state.Load(w.dir)
-	if err != nil {
-		t.Fatalf("load the device's copy of the project: %v", err)
-	}
+	st := w.project(t)
 	edit(st)
 	if err := st.SaveDirect(); err != nil {
 		t.Fatalf("save the device's copy of the project: %v", err)
@@ -749,10 +760,7 @@ func TestFailedOverRunBecomesTheProjectsRun(t *testing.T) {
 	if w2.dir == "" {
 		t.Fatal("the replacement was not sent the project")
 	}
-	seeded, err := state.Load(w2.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	seeded := w2.project(t)
 	if task := seeded.Plan.TaskByID(1); task == nil || task.Status != pm.TaskPending || task.FailCount != 1 {
 		t.Fatalf("the replacement's copy of task 1 is %+v, want pending with the lost attempt counted", task)
 	}

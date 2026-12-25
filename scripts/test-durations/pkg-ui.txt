@@ -6,7 +6,10 @@
 # Merged 2026-12-11 at bffb8407: the 65 tests the table did not name, and the chat tests Task 20536
 # rewrote, measured on the same host with the same flags, divided by the median fresh/old ratio of
 # 20 tests measured both ways (1.34), the first test of each run less its ~10 s template build; the
-# other entries keep their seconds. 2113 tests, 3471 s in all. Regenerate with:
+# other entries keep their seconds. 2113 tests, 3471 s in all.
+# Merged 2026-12-25 at adeafb39: the 118 tests the table did not name, measured on the same host with the
+# same flags and divided by the median fresh/old ratio of 24 tests measured both ways (1.46); the other
+# entries keep their seconds. 2231 tests, 3827 s in all. Regenerate with:
 #   scripts/test-durations.py ./pkg/ui/
 114.22 TestDeferredTabs_EachWayInBrowser
 61.25 TestLayoutSweep_EveryTabAndDialogFits
@@ -32,13 +35,18 @@
 13.54 TestFeatures_InBrowser
 12.71 TestBillingRoutesAnswerAnotherCustomersPeopleWithNotFound
 12.62 TestAClaimStandsWithoutTheAgentsWord
+12.58 TestARunThatWasOverIsNotStartedAgain
+12.08 TestARunThatTakesItsAgentDownEveryTimeIsLeftToAPerson
 12.08 TestLostExecutorWithNoReplacementLeavesRunning
 11.66 TestFailedOverRunBecomesTheProjectsRun
 11.66 TestNoProjectOpen_PerProjectNavigationIsOffScreenInBrowser
+11.51 TestSchedules_OwnershipSudoAndRunNow
 11.36 TestWatcherReconcilesWithoutBeingAsked
+11.21 TestSchedules_InBrowser
 11.01 TestAutoResumeActsOnTheStartersClaudeAccount
 10.83 TestDashboard_EventHistoryStaysLiveWithoutRefetching
 10.81 TestHarnessCredentialCardAndDialog_InBrowser
+10.64 TestEgressCredentials_InBrowser
 10.61 TestAddTaskDescription_MultilineInBrowser
 10.48 TestTelemetryPanel_CollectionSwitchInBrowser
 10.29 TestDashboard_HidingPreservesProjectIndices
@@ -53,18 +61,24 @@
 10.18 TestARunStartedOutsideTheHubIsNotCarriedOnAsTheLastStarter
 10.17 TestDashboard_StaticTokenCard
 10.11 TestGlassesReadyMadeTaskRoundTrip
+9.97 TestEgressConfig_WhoMayReadBindAndUnbind
 9.72 TestHubHealth_OpenSocketsCostOneReportPerCadence
 9.68 TestGlassesSidewaysTouchWalksTheRingInBrowser
 9.63 TestUploadingAnInputFile
 9.53 TestOIDCPanelRBACNoticeInBrowser
+9.16 TestOpenRouterModelCallsAndResumesActForTheirPerson
 8.97 TestAClaimTheAgentContradictsDoesNotEndTheRun
 8.94 TestCI_RestoredSessionIsHeldToItsRuleAsItStandsNow
+8.79 TestARunWhoseDeviceIsAwayOutlivesItsHub
+8.55 TestARunThatEndedWithItsAgentIsStartedAgain
 8.47 TestFirewallPanels_InBrowser
 8.39 TestKnowledgeAPIEnforcesRoles
 8.38 TestCustomerAdministrationPermissionMatrix
+8.34 TestSchedules_AHandedOffRunNowActsForWhoAsked
 8.32 TestProjectNewConfinesAMaintainerToTheProjectsRoot
 8.24 TestProjectNewHoldsAnAdministratorToTheRest
 8.13 TestMetricsEndToEnd
+8.00 TestAScheduledRunMeetsTheExecutorsAccessList
 7.83 TestTaskAttachments_InBrowser
 7.78 TestCustomerSectionInBrowser
 7.78 TestFailoverCapStopsANodeKillerAtMaxAttempts
@@ -82,22 +96,30 @@
 7.31 TestExecutorSandboxPanel_InBrowser
 7.29 TestFeatures_RunWhereTheirProjectRuns
 7.29 TestHarnessCredentialAPIGrantsOnlyWithAuthority
+7.23 TestStopEndsAWaitForADevice
+7.21 TestARunEndingWithAJoinedTaskItNeverTookIsFollowedByOne
 7.21 TestCopilotHostRunActsForItsPerson
 7.20 TestProjectRunNeverPassesTheRemovedPMFlag
 7.17 TestModelCallsNeverRunOnTheHubUnderStrictMode
 7.13 TestTheFeatureTokenIsNeverLeasedForAnotherHost
 7.12 TestKnowledgeSessionLivesAsLongAsItsDispatchedRun
+7.03 TestAFiringStartsARunActingForItsOwner
 7.03 TestTaskRequirements_InBrowser
 7.03 TestVirtualExecutorNetworkAccess_InBrowser
+7.02 TestAJoinedRunSettledBeforeTheRecordIsFollowedByOne
 7.00 TestRepositoryBranchRestriction_InBrowser
 6.98 TestAPageElsewhereCannotDriveAnOpenHubInBrowser
 6.93 TestReadersPush_EachDashboardIsSentItsOwnView
+6.90 TestATaskAddedBesideADevicesPlanGoesAfterIt
+6.89 TestAHubStartedSinceCarriesTheRestartOut
 6.87 TestSuggestPlan_WhatTheHubAsksTheCommandFor
 6.84 TestHubHealth_UnresolvedIssuerIsRetriedBoundedly
+6.83 TestAFiringThatJoinedAnEndingRunGetsARunWhenItEnds
 6.83 TestApplyWorkspaceSeedsAGitWorkspace
 6.79 TestProjectNewDoesNotGrantWhatTheCallerMayNotGrant
 6.69 TestARunKeepsTheWorkingCopyAMovePlacedOnItsDevice
 6.65 TestHubHealth_PreflightAtMostOncePerInterval
+6.57 TestOpenRouterHostRunSpendsItsPersonsKey
 6.49 TestChatTab_FitsTheWindowInBrowser
 6.48 TestDraftRequirements_AskedOfTheExecutorAndStoredAsDrafts
 6.47 TestSeedCarriesTheProviderTheHubResolved
@@ -112,6 +134,7 @@
 6.08 TestTheGrantPickerRefusesAGrantForAnotherHost
 6.03 TestHubHealth_FailingIssuerIsRetriedAtMostEveryInterval
 6.01 TestStripeWebhookIsRateLimitedAndOffWithoutBilling
+6.00 TestEgressConfig_ReviewFixes
 6.00 TestStateShowsTheTasksASeededRunPlanned
 5.98 TestACustomersAdministratorKeepsItsTeamsAndSharesItsProjects
 5.93 TestCleanupRemovesAVerifiedDevicesCopyOnlyWhileItIsUnchanged
@@ -119,7 +142,9 @@
 5.87 TestStaleRefusalsAreCountedAndAudited
 5.83 TestDashboard_ApprovalsBadgeFollowsTheBroadcasts
 5.79 TestAuditVerifyReportsGapsAndUnrecordedLosses
+5.78 TestAScheduleOfAProjectNotListedStaysDue
 5.76 TestApplyWorkspaceRefusesAnExecutorThatCannotCarryAFeature
+5.76 TestCIPipelineRunsItsAgentOnlyInItsSandbox
 5.74 TestDispatchRefusesAnUnconfinedRow
 5.66 TestReaders_CandidatesAreWhatThePutTakes
 5.64 TestApplyWorkspaceRequiresMatchingGrant
@@ -135,10 +160,12 @@
 5.41 TestForwarderAPI
 5.39 TestBillingSettingsKeepStripesCredentialsInTheSecretStore
 5.39 TestStopOnAFailedOverProjectStopsTheReplacement
+5.38 TestARunWaitsForTheDeviceItsProjectIsOn
 5.38 TestStateKeepsTheHubsOwnPlanBesideAReport
 5.35 TestDashboard_Addresses
 5.33 TestDashboard_OIDCPanelShowsTheHubsRBACVerdict
 5.32 TestChatDoesNotRunWhatTheChatMayNot
+5.32 TestEgressConfig_PushedToEachDashboardForItsViewer
 5.32 TestServer_GracefulShutdown_FullIntegration
 5.30 TestARunsKnowledgeSessionReachesAnotherProjectOnlyThroughItsReadersList
 5.30 TestCleanupKeepsADevicesCopyTheProjectWorksInAgain
@@ -159,7 +186,9 @@
 5.01 TestExecutorPools_InBrowser
 4.98 TestRequirementsTraceAPI_ReadOnlyInOnesOwnProject
 4.92 TestKnowledgeSyncAPI
+4.82 TestAFiringDoesNotUndoAPersonsStop
 4.79 TestApprovalRemindersGoOutOncePerCluster
+4.79 TestSchedules_ReadersMayLookAndNotTouch
 4.79 TestSuggestCarriesTheRequirementStatus
 4.76 TestHarnessCredentialAPIGrantsAPastedTokenAndNeverRepeatsIt
 4.73 TestConcurrentCreationsOfOnePathRunInitOnce
@@ -177,9 +206,13 @@
 4.48 TestSuggestPlan_StatusCarriesTheCheckedPlan
 4.47 TestUsageLedgerMetersARelayedRunFromDispatchToSettlement
 4.45 TestLegacyPauseClearsByTheStartersUsage
+4.42 TestASharedOpenRouterKeyCountsOnlyThroughItsShareesOwnGrant
+4.41 TestEgressConfig_ActivityIsPushedAndHidesNames
 4.38 TestFailoverOntoAHostSharingExecutorCarriesTheStartersHome
+4.36 TestEgressConfig_TaskNetworkHidesNames
 4.28 TestCustomerBudgetRoutesKeepTheProvidersHalfToTheHub
 4.27 TestHubHealth_IssuerReadFromTheSignInClient
+4.26 TestAFiringWhoseJoinedRunTookTheTaskIsLeftAlone
 4.25 TestTheBudgetWatchResumesWhatALiftedHoldPaused
 4.24 TestStreamCredentials_AClaimRefreshDoesNotCloseAStream
 4.21 TestClusterStaticTokenRetirementReachesEveryMember
@@ -187,8 +220,11 @@
 4.20 TestARunsCredentialIsRefusedOnEveryKindOfHub
 4.19 TestRequirementsCheckThatProducedNoReport
 4.17 TestSCIM_ReplaysRecordedProvisioningSequences
+4.16 TestADeviceThatStaysAwayPausesTheProjectInTheEnd
 4.16 TestBillingChangeIsAnnouncedToTheOtherMembers
+4.16 TestSchedules_ChangesArePushedToThoseWhoMayRead
 4.12 TestTheSecretsPanelSaysWhatBecomesOfAKubeconfigGrant
+4.11 TestAFiringNeverStartsAHarnessOnAHubThatRefusesHostProcesses
 4.10 TestACapturingMoveMakesRoomOnItsPool
 4.08 TestBillingPushesEachDashboardWhatItsIdentityMaySee
 4.06 TestServer_Run_GracefulShutdown_OnContextCancel
@@ -197,6 +233,7 @@
 4.03 TestAMoveFromAPoolCapturesTheProjectsVolume
 4.00 TestALegacyPauseOfAnOffboardedStarterIsHeld
 3.99 TestASharedClaudeCredentialCountsForItsPeopleOnly
+3.99 TestCIPipelineRunsNeedNoAnthropicCredential
 3.99 TestCustomerBillingRoutes
 3.99 TestNoProjectOpen_AHubWithOneProjectKeepsItsTabsInBrowser
 3.94 TestHeldRequestIsRefusedWithoutAdoption
@@ -209,13 +246,18 @@
 3.89 TestBlocker_PostAnalysesOnTheExecutorAndApplies
 3.89 TestTaskAPILinksRequirements
 3.88 TestARunsSessionOpensItsOwnTasksInputFilesAlone
+3.87 TestAnotherSandboxRunNeverHoldsTheKey
 3.86 TestAMoveFromADeviceToAnotherDeviceSeedsIt
 3.85 TestKnowledgeTestConnectionAPI
 3.85 TestProjectExposureFollowsTheAccessModel
 3.83 TestATransientControlPlaneErrorDoesNotHoldTheRun
 3.83 TestModelCallsGoToTheMemberHoldingTheDevice
 3.82 TestMembers_ShareOnAHubWhoseDefaultRoleIsNone
+3.80 TestAnOffboardedOwnersScheduleIsDisabled
+3.80 TestAnOutsideClaimDoesNotEndAWaitBeforeItsTime
+3.79 TestAnOwnerTheHubCannotConfirmIsRefusedNotDisabled
 3.78 TestAFloodOfMadeUpCredentialsDoesNotHideARunsRefusal
+3.77 TestEgressConfig_BindingAsksForARecentSignIn
 3.74 TestHubHealth_EventDuringARunStaysPending
 3.74 TestProjectNewByNameGoesUnderTheProjectsRoot
 3.70 TestAMoveToADeviceSeedsAndVerifiesItsWorkingCopy
@@ -223,6 +265,7 @@
 3.68 TestEachCustomerIsBilledThroughItsOwnBillingSystem
 3.66 TestABudgetPauseResumesWhenThePeriodRollsOver
 3.66 TestCI_OperatorChangesReachSuspendedSessions
+3.64 TestEgressConfig_ShowsBindingsWithoutTheKey
 3.61 TestOIDCPerUserProjectVisibility
 3.60 TestDashboard_SuggestPanelPlansARequest
 3.58 TestFailoverForAStarterWithNoHomeStaysPaused
@@ -238,6 +281,7 @@
 3.48 TestALapsedGrantsValueIsStillScannedFor
 3.45 TestSecretAuthorizeRoute
 3.44 TestAFailedMovesCleanupNeverTouchesTheSource
+3.40 TestAColleaguesGrantCannotSteerAHostRunsOpenRouterCalls
 3.40 TestEveryHostRunIsPinnedWhateverItsProvider
 3.40 TestPayPalWebhookTakesVerifiedNotificationsOnly
 3.38 TestHubHealth_OnlyReadersHearTheCount
@@ -256,6 +300,7 @@
 3.30 TestDashboard_TasksStartActsOnTheViewedProject
 3.30 TestDashboard_TasksTabStartsRuns
 3.30 TestRedispatchRefusesAnExhaustedSession
+3.29 TestARunInItsSecondDayIsStillARun
 3.29 TestDashboard_TasksRunBarHidesWithoutAProject
 3.29 TestDashboard_TasksRunBarNamesTheIdleStatus
 3.28 TestAGrantCannotRepointACopilotRunsHome
@@ -270,9 +315,12 @@
 3.21 TestDashboard_RunBuildNote
 3.19 TestSuggestAsksAnOlderCloopAgainWithoutTheStatus
 3.18 TestRequirementsCheckIsAskedOfTheExecutorAndReadForWhatWasAsked
+3.16 TestAnOpenRouterSandboxHoldsNoKey
 3.16 TestDashboard_DragReorderFollowsTheRenderedOrder
 3.15 TestAMoveToADeviceThatAlreadyHoldsWorkRollsBack
+3.14 TestOpenRouterKey_FiguresOfTheCallersOwnKeyOnly
 3.13 TestModelRelayKeepsTheRunsCredentialOnTheHub
+3.12 TestCIPipelineFromTheExecutorsAccessDialog
 3.11 TestHubHealth_ReadAfterAChangeIsNotReportedTwice
 3.11 TestMoveRoutesRefuseAViewerAndACallerOffTheAccessList
 3.11 TestPlanChatAsksAnOlderCloopAgainWithoutTheStatus
@@ -283,14 +331,18 @@
 3.06 TestAMovesProgressIsPushedToItsProject
 3.05 TestCI_AHubProcessEnforcesItsOwnSwitch
 3.04 TestMembers_RemovingTheProjectClosesItsStreams
+3.03 TestOpenRouterCallsAreHeldToTheBudgetsAndHolds
 3.00 TestPlanFromRequirementsIsAPlanOnTheExecutor
 2.99 TestHistoryPush_FollowsTheWatcher
 2.99 TestProjectNewRefusesADirectoryThatHoldsAProject
+2.97 TestOpenRouterKey_PushedToItsOwnersDashboardsOnly
 2.95 TestADispatchThatCannotBeRecordedIsRefused
 2.95 TestAWorkspaceSessionIsHeldToTheProjectAndTheGrant
 2.95 TestDashboard_APIEndpoints_AllRegistered
 2.95 TestEnforcementAcrossRoles
+2.95 TestSSHHostKeys_FetchesEachKeyTheServerOffers
 2.93 TestLintModel_AskedOfTheExecutorAndReadForWhatItNames
+2.93 TestSchedules_TheRoundOnAHubWithoutSignIn
 2.92 TestSuggestPlan_AddingStepsOneByOneKeepsThePlan
 2.91 TestRequirementsKnowTheTasksThatImplementThem
 2.90 TestCI_SessionSurvivesAHubRestart
@@ -304,6 +356,7 @@
 2.83 TestFeatures_DiscoveredAfterEveryProject
 2.83 TestTeams_AProjectSharedWithATeamReachesItsMembers
 2.82 TestCSPReportRecordsWithinItsBudget
+2.82 TestOpenRouterRelayInjectsMetersAndEndsWithTheRun
 2.81 TestAcceptingAPlanLinksOnlyWhatIsStillApproved
 2.81 TestSuggestPlan_ARemovedDependencyIsDropped
 2.79 TestGlobalScopeStreamJoinsNoProjectRoom
@@ -322,10 +375,13 @@
 2.68 TestRequirementsCheckWithTheModelPassesAI
 2.66 TestATeamsOwnerIsReadFreshBeforeACustomerAdministratorChangesIt
 2.66 TestHubHealth_EventsMakeOneReportSoon
+2.64 TestOpenRouterKey_ReplacedInPlaceByItsOwnerAfterARecentSignIn
+2.64 TestSSHHostKeys_RefusesWhatNoBindingCouldName
 2.63 TestApprovalsInboxListsOnlyWhatTheCallerMayDecide
 2.63 TestDispatchStartsNothingWithoutACredentialAndWithholdsOthersTokens
 2.63 TestTheListCarriesNoSpecFileContent
 2.61 TestLintModel_RefusedInASandboxWithNoClaudeLogin
+2.61 TestOpenRouterKey_NothingCarriesTheKey
 2.60 TestSuggestGenerate_ValidatesThePlacement
 2.59 TestReaders_SurviveARename
 2.59 TestStateHandlerSurvivesHostileProjectIdx
@@ -335,6 +391,7 @@
 2.58 TestTaskStatus_GateRules
 2.57 TestAuditForwardResumesFromTheCursorWhenTheLeaderDies
 2.57 TestChatRunsInItsProject
+2.57 TestRemovingAProjectEndsItsCredentialBindings
 2.56 TestMembers_AMaintainerByShareSharesUpToTheirOwnRole
 2.56 TestOptionsToggle_PersistsEachFlag
 2.55 TestSuggestJobsArePerProject
@@ -352,6 +409,7 @@
 2.50 TestProjectNewAppliesTheExecutorsAccessList
 2.49 TestHubCARotation_ARunSpanningStageAndActivateKeepsCloningAndPushing
 2.49 TestNewProjectAutorunHonoursTheExecutorAudience
+2.49 TestRemovingAProjectDeletesItsSchedules
 2.48 TestProjectDelete_DeleteRootRemovesFiles
 2.47 TestAutoResumeStillLeavesASpentBudgetAlone
 2.46 TestMembers_GlassesLinkFollowsTheMembership
@@ -380,6 +438,7 @@
 2.33 TestHubHealth_DemotedBeforeTheFirstPushIsWithdrawn
 2.33 TestOIDCConfig_DeniedToNonAdmins
 2.32 TestMembers_ProjectScopedTokenFollowsItsOwnersMembership
+2.32 TestSSHHostKeys_NoInternalAnswersForNonAdmins
 2.32 TestSplitAndBlockerBesideARunRefuseATaskTheRunsCopyLacks
 2.32 TestSplitPreview_IsAskedOfTheProjectsExecutor
 2.32 TestTeams_EveryoneOpensAProjectToTheWholeHub
@@ -434,6 +493,7 @@
 2.12 TestAnUnownedTokenStandsWithWhatNoCustomerOwns
 2.12 TestTheJanitorReclaimsAStuckHandOver
 2.11 TestHistorySyncPoint_PrimesProjectStreamsOnly
+2.10 TestOpenRouterModels_OneFetchAnHourPerHubWithTheCallersOwnKey
 2.09 TestOptionsToggle_CommitPolicy
 2.09 TestTaskApprove_OpensTheGateAndRecordsWho
 2.08 TestHideIsPerViewerOverHTTP
@@ -444,14 +504,18 @@
 2.06 TestTeams_LeavingATeamClosesTheLiveSocket
 2.05 TestKeepingAMovedCopyFollowsTheProjectNotJustItsLastMove
 2.04 TestEditingAnAssignmentReplacesItsGrant
+2.03 TestARuleEditorCannotOpenAReservedExecutor
 2.03 TestARunWithNoKnowledgeIsNotToldItHasASearch
 2.03 TestAnUndecidedLeaseTakeoverIsRetriedUntilItIsHeld
+2.03 TestExecutorEnroll_RefusesALimitNoDeviceCouldEnforce
 2.03 TestRemovingAProjectDropsItsKnowledgeBindings
 2.02 TestModelRelaySettlesTheRunsLedger
 2.02 TestNotificationSettingsKeepTheWebhookURLWriteOnly
 2.02 TestPoolRoutesAreAnAdministratorsAndAskForARecentSignIn
 2.02 TestProjectsListShowsASeededRunInFlight
 2.02 TestTeams_ATeamFollowsAnIdentityProviderGroup
+2.01 TestCIPipelineRunNeedsItsSandbox
+2.01 TestOpenRouterModels_FailingUpstream
 2.01 TestWSWrite_StalledClientDisconnectsWithinDeadline
 1.99 TestStaticToken_RetirementSurvivesARestartAndANewValueIsAdmitted
 1.98 TestDashboard_DictationFollowsTheCaret
@@ -477,6 +541,7 @@
 1.93 TestHubHealth_AnswersWithTheHubsOwnChecks
 1.92 TestALegacyPauseWithNoUsageToReadIsHeld
 1.92 TestASessionWithoutInputFilesOpensNone
+1.92 TestProviderModelSet_TakesOpenRouterSlugs
 1.89 TestKnowledgeTestConnectionIsRateLimited
 1.89 TestSuggestGenerate_ValidatesTheInput
 1.89 TestVirtualExecutors_Lifecycle
@@ -499,6 +564,7 @@
 1.83 TestPerProjectTabSwitching
 1.83 TestSecretsAPINeverDisclosesLeaseMaterial
 1.82 TestAMoveFromAnOldAgentIsRefusedAtPreflight
+1.82 TestARunsSessionIsNotRestoredAcrossAChangeOfKind
 1.82 TestAnAttemptEndedWhileItRunsLetsGoOfWhatItTook
 1.82 TestMovePreflightNeedsAMaintainerOnTheTargetsAccessList
 1.82 TestNotificationSettingsTakeTheURLFromTheEnvironment
@@ -525,6 +591,7 @@
 1.76 TestPoolMadeForACustomerIsItsBeforeItHasACredential
 1.76 TestPreflightCopilotOnTheHubsHost
 1.76 TestProjectsListShowsAPeersSeededRun
+1.75 TestAPipelinesTaskJoinsOnlyItsRulesRun
 1.75 TestHubHealth_HangingAndPanickingChecksReportThemselves
 1.73 TestGlassesLinkIsConfinedToItsOwnSurface
 1.73 TestTheBudgetBoundaryTellsARunItIsHeld
@@ -584,7 +651,9 @@
 1.59 TestDashboard_AssistantRefusals
 1.59 TestDashboard_ClaudeLoginRefusalIsReadable
 1.59 TestHeldFilesOfLostRunsAreSweptBeforeTheRoomIsReckoned
+1.58 TestABindingThatWouldFightAnotherProxyIsRefused
 1.58 TestASeededRunIsGivenASessionForItsInputFiles
+1.58 TestClusterSendsOpenRouterFiguresFromTheMemberHoldingTheSocket
 1.58 TestShareMetadataComesFromTheToken
 1.58 TestTheFeatureTokensAPIIsItsGrantsHosts
 1.57 TestAnIdPGroupCustomerIsReadFromTheSignIn
@@ -603,6 +672,7 @@
 1.54 TestStepsPaginationIsBounded
 1.54 TestTheGrantPickerChoosesTheGrantForTheOriginsHost
 1.53 TestABudgetShareCarriesARunPastItsPersonsOwnBudget
+1.53 TestAFiringWithoutTheOwnersClaudeLoginIsRefused
 1.53 TestDeviceCode_CountsAnIPv6HostByItsSlash64
 1.53 TestSecretsRoutesAllowMaintainerAndAdmin
 1.52 TestARunIsGivenOnlyTheProjectsWhoseReadersListsNameIt
@@ -626,6 +696,7 @@
 1.48 TestOverlayStrictModeRefusesHostDispatch
 1.48 TestRunEndedSpeaksTheExecutorsLanguage
 1.48 TestValidateProjectAccessRequiresSecretRef
+1.47 TestAnOwnerWhoIsNoLongerAMaintainerLosesTheSchedule
 1.47 TestMoveEnvMatchesGrantsToEachEnd
 1.46 TestAdoptedRunTakesOverItsLease
 1.46 TestAnInflatedReportTakesNoMoreThanTheShareAllows
@@ -650,6 +721,7 @@
 1.43 TestHidePrimaryProjectPersists
 1.43 TestResumeAccountRefusesByExecutor
 1.43 TestRunEndedRecoversWhatAKilledRemoteRunLeftInProgress
+1.42 TestAReservedExecutorCanBeBoundByItsManager
 1.42 TestAnUndecidedTakeoverThatOutlivesItsLeaseFails
 1.42 TestApplyWorkspaceRefusesExecutorThatCannotProvision
 1.42 TestClusterForgetsARunWhenItsMemberDies
@@ -682,6 +754,7 @@
 1.37 TestReconcileStaleTasksAppliesTheOrchestratorsVerdict
 1.37 TestReseedingTheCursorSettlesTheOutgoingBillFirst
 1.37 TestTokens_WhatIsNeverSuspended
+1.36 TestARunOfABindingProjectGetsOnlyWhatItNeedsToUseTheProxy
 1.36 TestAStoppingHubStartsNoSync
 1.36 TestAnAdoptedRunsWorkspaceSessionIsRenewedAndEndsWithIt
 1.36 TestGlassesReadOnlyLinkCannotDictate
@@ -699,6 +772,7 @@
 1.33 TestResumeAccountFallsBackToTheProjectsOwner
 1.33 TestRevokedBindingDetachesTheDeviceMidRun
 1.33 TestSudoRefusalIsTypedAndLeavesTheSessionLive
+1.33 TestTheHubMovesRecurringTasksIntoSchedules
 1.32 TestARefusedPushIsInTheRunsHistoryAndOnItsTask
 1.32 TestAnalyticsProjectScoped
 1.32 TestLiveMonitorSessionTakesUpTheRenewedToken
@@ -712,6 +786,7 @@
 1.30 TestReviewGateAPI
 1.30 TestTelemetrySettings_SaveTakesEffectImmediately
 1.29 TestGivingBackEndsEveryShareFromThatOwner
+1.29 TestOpenRouterModels_GatedAsThePickersWrite
 1.29 TestProjectSeedReportsPendingGates
 1.29 TestRemoteRunTokenReachesOnlyItsOwnProject
 1.29 TestShutdownStopsARunningRequirementsCheck
@@ -723,6 +798,7 @@
 1.28 TestDeleteTask
 1.28 TestExecutorCeilingSetInTheUIBindsTheDispatchedSpec
 1.28 TestExecutorDetail_ViewerReadsAndUnknownIs404
+1.28 TestOpenRouterModels_ConcurrentCallersShareOneFetch
 1.28 TestProviderCalls_PerProjectScoping
 1.27 TestClusterQuotaCountersAreShared
 1.27 TestDiskFloorSettings_ViewAndSave
@@ -745,6 +821,7 @@
 1.24 TestRequirementsListSaysWhatClosesEachGap
 1.23 TestAttach_ARevokedTokenClosesItsTerminalOnTheRecheck
 1.23 TestOperatorCannotMintASharedSecret
+1.23 TestPipelineReservationAtTheDispatch
 1.23 TestReadyzDegradedUntilTheIssuerResolves
 1.23 TestReconcileDeadRun_SettlesADeadDiskWait
 1.22 TestARevocationOfADeadHoldersLeaseIsRecordedAndEnforcedOnAdoption
@@ -766,18 +843,23 @@
 1.20 TestFeatureAPI_CreateRefusals
 1.20 TestOIDCDisabledGrantsEverything
 1.20 TestProjectExecutorBind_RoundTrips
+1.20 TestRunEndedReopensATaskAnOlderExecutorRecordedDoneOnALimit
 1.20 TestSharedGitHubAppRemainsAssignable
 1.20 TestTelemetry_Filters
+1.19 TestDashboard_OpenRouterPricesFeedTheCostCard
 1.19 TestKnowledgePushReachesAViewerNothing
 1.19 TestMembers_SharingLeavesClaimFreshnessAloneWithoutRoleMappings
 1.19 TestTaskStatusChange
 1.18 TestARunPausedForAReadersChangeIsStartedAgainAtOnce
 1.18 TestClaudeSweep_AMemberWithoutATreeCreatesNone
 1.18 TestClusterRoutesALoginCallbackToTheMemberThatBeganIt
+1.18 TestDashboard_OpenRouterFiguresArriveByPush
 1.18 TestDeviceEvents_AreAuditedUnderTheCode
+1.18 TestExecutorEnroll_AsksTheDeviceForASandboxLimit
 1.18 TestInvalidTokensAreRejected
 1.18 TestKnowledgeSessionsFollowTheRun
 1.18 TestLapsedBindingDetachesOnceAudited
+1.18 TestOpenRouterModels_NoKeyOfTheirOwnAsksWithNone
 1.18 TestPostStatus_DoesNotRequestKillWhenAlreadyTerminal
 1.18 TestRun_StrictModeReturns409
 1.18 TestScopedAdminTokenCannotWidenItsOwnScope
@@ -801,6 +883,7 @@
 1.15 TestAutoResumeRestartsACapPauseWhoseWindowRolledOver
 1.15 TestEgressSessionIsRenewedWhileItsRunLives
 1.15 TestEventHistory_ReadsWhatWasWrittenSince
+1.15 TestExecutorSandbox_DeviceLimitBoundsWhatTheHubSaves
 1.15 TestLintRules_AnsweredHere
 1.15 TestStaticToken_RetiredIsRefusedOnTheRetiringMember
 1.14 TestDepsProjectScoped
@@ -812,6 +895,7 @@
 1.13 TestProjectScopedTokenCannotReachAnotherProject
 1.13 TestReconcileStaleTasksIsIdempotent
 1.13 TestSessionsListRequiresSessionAdmin
+1.12 TestAReproductionNeverLandsOnAReservedExecutor
 1.12 TestAWorkspaceSessionSurvivesARestart
 1.12 TestCI_ParallelCallsShareOneRestore
 1.12 TestCSPReportFollowsTheTelemetryPolicy
@@ -864,14 +948,17 @@
 1.07 TestClusterDeliversHubWideEventsToEveryMember
 1.07 TestClusterRefusesForgedPeerClaims
 1.07 TestEventHistory_LongValuesLoadWhole
+1.07 TestExecutorsList_ShowsTheDeviceLimitAndDisagreements
 1.07 TestModelRelaySessionSurvivesAHubRestart
 1.07 TestTaskAddHandler_EmitsStateDiffNotFullPlan
 1.07 TestTaskRemove
 1.07 TestTheFirewallCardListsWhatWasRecentlyBlocked
+1.06 TestABindingsOnlySessionLeavesTheHarnessItsDirectPath
 1.06 TestAdminCanEditQuotasEndToEnd
 1.06 TestCI_RestoreNeedsTheSessionsToken
 1.06 TestGlassesTasksProjectsAwayTheBulk
 1.06 TestOIDCEnforce_KeepsEveryCurrentAdminAnAdmin
+1.06 TestOpenRouterRelaySessionSurvivesAHubRestart
 1.06 TestProjectGridRunHonoursTheExecutorAudience
 1.06 TestStateEndpointSysmonTasksNotInCloopProject
 1.06 TestTelemetry_SourcesNarrowIngest
@@ -977,6 +1064,7 @@
 0.92 TestStepsEndpointPaginationOffset
 0.92 TestTelemetry_DefaultsToOff
 0.92 TestTheWorkspaceGrantChosenBeforeDispatchCanBeALabelGrant
+0.92 TestWhatIsNotStartedAgain
 0.91 TestAttachInfoSaysTheTerminalWouldAsk
 0.91 TestExecutorDetail_WorkloadFindsAttributedTasks
 0.91 TestFeatures_FollowTheirProjectIntoATokenScope
@@ -996,6 +1084,7 @@
 0.90 TestSCIM_APreRBACHubKeepsTheCredentialToAdministrators
 0.90 TestSingleUserHubResumesAsBefore
 0.90 TestStepTimeoutRejectsOutOfRangeDurations
+0.90 TestTheScheduleInstanceMessageReachesOnlyItsReaders
 0.90 TestWSConn_DifferentIPsBypassPerIPLimit
 0.90 TestWSDrain_OversizedFrameDropsClient
 0.89 TestGuardedLeaseRenewsThroughTheRealProxyAdapter
@@ -1117,6 +1206,7 @@
 0.77 TestAuditVerifyReportsBrokenChainAsSuccess
 0.77 TestClaudeLoginIsNotGatedOnHubConfigWrite
 0.77 TestModelRelayProjectModelsNarrowTheHubs
+0.77 TestOpenRouterRelayRefusesWhenItCannotServe
 0.77 TestPoolChangesReachTheDashboardsCoalesced
 0.77 TestPoolControllerMintsWithinMaxRunners
 0.77 TestSCIM_UnknownPathsAreSCIMErrors
@@ -1130,6 +1220,7 @@
 0.76 TestProviderModelSet_PersistsValues
 0.76 TestRunConfig_MaxParallelAlonePersistsToConfig
 0.76 TestTaskStatusNotFound
+0.76 TestVirtualExecutors_KeepWithinTheDevicesLimit
 0.75 TestAMovedRunsEgressSessionEndsWithTheRun
 0.75 TestAttachWS_RefusesNonGET
 0.75 TestChatAnswersAQuestionAboutItsProject
@@ -1198,6 +1289,7 @@
 0.69 TestPutTaskNotFound
 0.69 TestTaskMoveInvalidDirection
 0.69 TestTelemetry_ClientPolicyIsAskedBeforeAnythingIsSent
+0.68 TestABindingSessionIsAdoptedWithTheCAItsWorkloadTrusts
 0.68 TestClaudeCodeLimitsSaveValidatesPercentages
 0.68 TestExecutorLimitsRejectsAMalformedSize
 0.68 TestExecutorSandbox_HostModeDropsContainerFields
@@ -1235,6 +1327,7 @@
 0.66 TestNoDirectProcessSpawning
 0.66 TestTelemetry_LiveHubKeepsCollectingAfterTheDefaultFlips
 0.66 TestTelemetry_RoundTrip
+0.66 TestTheSchedulesAPIComputesByTheScheduleClock
 0.65 TestAWorkloadRowIsAdoptedByOneMember
 0.65 TestAuditVerifyReportsIntactChain
 0.65 TestCSPReportRefusesWhatABrowserWouldNotSend
@@ -1355,7 +1448,9 @@
 0.55 TestModelRelayBrokenSectionRefusesRatherThanDelivers
 0.55 TestPoolCreateRefusesBeforeCreatingAnything
 0.55 TestProviderCalls_Detail_NotFound
+0.55 TestTheFirstTaskOfAProjectIsNumberOne
 0.54 TestAMoveStepWaitsForItsDevicesAgent
+0.54 TestAnOpenRouterBindingCannotReplaceTheRelaysKey
 0.54 TestAuditEndpointsRejectNonGET
 0.54 TestChartJSServedLocally
 0.54 TestClaudeEnvResolverOutlivesTheRequest
@@ -1413,6 +1508,7 @@
 0.51 TestTaskAddEmptyTitleRejected
 0.51 TestTaskDetailsBadID
 0.51 TestTelemetry_ReadRejectsUnknownFilterValues
+0.50 TestABindingProjectIsRefusedOnAHubWithoutTheProxy
 0.50 TestBroadcast_LaggedHubClientGetsResyncSignal
 0.50 TestClaudeScopeWithoutOIDCUsesHostCredential
 0.50 TestClaudeWorkloadEnvSkipsIsolatingExecutors
@@ -1425,6 +1521,8 @@
 0.50 TestResolveAttachTarget_DoesNotCrossProjects
 0.50 TestRuntimeDenyBitesWithoutAConfiguredPolicy
 0.50 TestStartupSweepWipesCrashOrphanedLeaseDir
+0.49 TestABindingRunIsRefusedWhereItCannotBeGivenThem
+0.49 TestACleartextOnlyBindingRunsOnAnOlderDevice
 0.49 TestAnAdoptedRunsPushesAreScannedForWhatItsLeaseCarries
 0.49 TestBroadcast_NoResyncForKeptUpClient
 0.49 TestClaudeWorkloadEnvEmptyWithoutOIDC
@@ -1532,6 +1630,9 @@
 0.23 TestProjectCeilingTightensBelowTheFleet
 0.23 TestRunConfig_AllBadgesOff_ProducesCleanConfig
 0.23 TestStartupSweepLeavesUnrecordedDirectoriesAlone
+0.22 TestDashboard_ReopenedTaskDetailsSayItIsQueued
+0.21 TestAMovedScheduleClockFiresItsTimersAtOnce
+0.21 TestAStoppedScheduleClockTimerNeverFires
 0.21 TestControlPlaneWALCheck_LeavesALogUnderTheLimitAlone
 0.21 TestDashboard_FeaturePanels
 0.21 TestDashboard_FeaturesNestUnderTheirProject
@@ -1580,6 +1681,7 @@
 0.08 TestDashboard_HealthyProjectsRaiseNoFault
 0.08 TestDashboard_UninitialisedProjectIsNotAFault
 0.08 TestOpenAPIRouteIsItselfInTheTable
+0.07 TestAScheduleClockTimerFiresAsTheWallClockGoes
 0.07 TestApplyWorkspaceRefusesCheckoutWithoutRemote
 0.07 TestApplyWorkspaceRefusesUnfetchableRemote
 0.07 TestDashboard_PostHandlersBoundJSONBody
@@ -1603,6 +1705,7 @@
 0.05 TestServer_Run_WithoutALeaseIsUnfenced
 0.05 TestUnsafeRoutesAdmitTheHubsOwnPagesAndBearerTokens
 0.04 TestAppendChatMessage_ConcurrentSafe
+0.04 TestDashboard_CredentialCardIsWordedForItsProvider
 0.04 TestIconsAreServedWithoutAuthentication
 0.04 TestInitEmptyGoalRejected
 0.04 TestOIDCSave_ConfirmsBeforeLeavingSSOWithoutAPolicy
@@ -1734,6 +1837,7 @@
 0.00 TestAgentUpgradeCommandIsTheOneDefinition
 0.00 TestAggregateStateTakesTheWorstHolder
 0.00 TestAllowedOriginsScopeIsNotShared
+0.00 TestAnAccessListEntryThisBuildCannotReadStillRestricts
 0.00 TestAnAdoptedRunScansWithWhatTheBrokerReDerives
 0.00 TestAnImageWithoutTheHarnessIsAConflict
 0.00 TestAnUnsettledClearancePinsNobodysHome
@@ -1837,6 +1941,9 @@
 0.00 TestEffectiveRoleForBridgesClaimsToTheRoleLadder
 0.00 TestEffectiveRoleForWithoutResolverIsInert
 0.00 TestEgressByteCount
+0.00 TestEgressConfig_BlockedAddressesNeedAGrantCIDR
+0.00 TestEgressConfig_RoutesAreClassified
+0.00 TestEgressConfig_UnreachableDetailIsForConfigWriters
 0.00 TestEgressRouteForEachExecutorKind
 0.00 TestEntriesHaveHidden
 0.00 TestEtagMatches
@@ -1968,6 +2075,7 @@
 0.00 TestIsSafeProjectRootRejectsSystemPaths
 0.00 TestIsSafeProjectRoot_RefusesControlDirectories
 0.00 TestIsolatesRefusesHostSharingExecutors
+0.00 TestJoinEngineNamesIsStableAndReadable
 0.00 TestKubeDeliveryAgreesWithTheBroker
 0.00 TestLatestReleaseCacheReusesAnswersNotFailures
 0.00 TestLayoutSweep_EveryTabIsSwept
@@ -1996,6 +2104,7 @@
 0.00 TestOIDCSave_RefusesDemotingTheCaller
 0.00 TestOIDCSave_RuntimeAdminIsNotTreatedAsSelfDemotion
 0.00 TestOIDCSave_SelfDemotionCheckAsksWhetherRBACIsInForce
+0.00 TestOpenRouterHubBlanksAreTheHubsOwn
 0.00 TestOperatorFloorCannotBeWidenedByAGrant
 0.00 TestOperatorProjectWarnings
 0.00 TestOverlaySTT_ProjectOverridesFieldByField
@@ -2014,6 +2123,7 @@
 0.00 TestPickPoolRunnerNeverHandsOneProjectsDataToAnother
 0.00 TestPinWorkspaceToRequiresAFreshCheckout
 0.00 TestPresenceDisplayNameIsTruncatedNotDropped
+0.00 TestPresentedCredentialsJoinTheRunsRedactionAndPushScan
 0.00 TestPrivilegedRoutesAskForARecentSignIn
 0.00 TestProjectAccessRequestedOnlyWhenAsked
 0.00 TestProjectExecutingFailsClosedOnAnUnreachableDriver
@@ -2050,10 +2160,20 @@
 0.00 TestRunProgressFollowsTheOrchestratorsAnnouncements
 0.00 TestRunWorkloadHonoursContext
 0.00 TestSCIM_ReplayCorpusCarriesEachQuirk
+0.00 TestSSHHostKeys_AddressRules
 0.00 TestSTTSettings_RejectsUnusableKeys
 0.00 TestSameDir
 0.00 TestSameProjectPath
+0.00 TestSandboxWarningFlagsASelectedEngineTheDeviceRefuses
+0.00 TestSandboxWarningNamesEveryUnusableEngine
+0.00 TestSandboxWarningNamesTheEngineItCannotDrive
+0.00 TestSandboxWarningSaysWhenEnginesWereNeverProbed
+0.00 TestSandboxWarningSilentForAnOfflineDevice
+0.00 TestSandboxWarningSilentWhenTheSelectedEngineWorks
+0.00 TestSandboxWarningStillAdvisesInstallWhenNothingIsInstalled
 0.00 TestSandboxYAMLCannotExceedTheFleetCeiling
+0.00 TestScheduleNowIsTheScheduleClockElseTheServers
+0.00 TestSchedules_RoutesAreClassified
 0.00 TestScopeForNeverSilentlyWidens
 0.00 TestSecretsPanelExplainsAKMSFailure
 0.00 TestSecurityHeadersHSTS
@@ -2087,6 +2207,7 @@
 0.00 TestTelemetry_StoreIsBoundedByRowCeiling
 0.00 TestTestArgsEncodesAsJSON
 0.00 TestTheReadersListsUnreadableIsNotARemoval
+0.00 TestTheSSHRelayHoldsGitToTheGitProxysSettings
 0.00 TestTokenFailureMetric
 0.00 TestTranscribe_RejectsNonPOST
 0.00 TestTranscribe_SaysWhyWhenNoBackend

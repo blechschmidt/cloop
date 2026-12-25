@@ -605,11 +605,16 @@ jobs:
     # which shard 1's run puts at about 1,065 s on the usual runners: inside
     # the budget by 1.5%, the margin the fourth shard's two runs fell either
     # side of. Six put each at about 580 s by the table, about 890 s there.
+    #
+    # A seventh since Task 57: over the six runs up to adeafb39 the slowest
+    # shard took 1,007-1,169 s, over the budget once, and the table did not name
+    # 118 tests. With those measured into it, six shards have 638 s each by the
+    # table, a tenth more than when the sixth was added; seven have 547 s.
     timeout-minutes: 40 # the -timeout below fires first, and says which test
     strategy:
       fail-fast: false # a red shard should not hide the others' verdicts
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     env:
       RACE_TIMEOUT: 30m
       # Listing the tests builds the same binary the shard then runs, so the

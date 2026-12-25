@@ -38,6 +38,15 @@ func newRestartRig(t *testing.T) *restartRig {
 	return r
 }
 
+// configure adds yaml to the hub's configuration, in place of what the last call
+// added.
+func (r *restartRig) configure(t *testing.T, yaml string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(r.dir, ".cloop", "config.yaml"), []byte(failoverConfig(yaml)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // waitEnded waits until the hub has done all it does about the end of a run.
 func (r *restartRig) waitEnded(t *testing.T, handle string) {
 	t.Helper()
@@ -133,10 +142,7 @@ func TestARunThatEndedWithItsAgentIsStartedAgain(t *testing.T) {
 	if id, handle, ok := r.tracked(); !ok || id != dev.id || handle != again.handle {
 		t.Fatalf("the hub follows %s/%s (%v), want the run it started", id, handle, ok)
 	}
-	seeded, err := state.Load(again.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	seeded := again.project(t)
 	if seeded.Plan.TaskByID(1).Status != pm.TaskDone || seeded.Plan.TaskByID(2).Status != pm.TaskPending {
 		t.Errorf("the second run was sent task 1 %s and task 2 %s, want done and pending",
 			seeded.Plan.TaskByID(1).Status, seeded.Plan.TaskByID(2).Status)
@@ -161,42 +167,35 @@ func TestARunThatEndedWithItsAgentIsStartedAgain(t *testing.T) {
 }
 
 // A run can be what takes its agent down. It is not started for ever, and one
-// that gets something done in between is not one of those.
+// that gets something done in between is not one of those. With a limit of one,
+// to see the end of it soon; what each limit comes to is in
+// TestWhatIsNotStartedAgain.
 func TestARunThatTakesItsAgentDownEveryTimeIsLeftToAPerson(t *testing.T) {
 	r := newRestartRig(t)
+	r.configure(t, "executors:\n  failover:\n    max_attempts: 1\n")
 	dev := r.nodes[0]
 	r.dispatch(t)
-	for i, want := range agentRestartDelays[:2] {
-		p := r.agentDies(t, 1)
-		if p.ResumesAt == nil || p.Restarts != i+1 || p.ResumesAt.Sub(r.clock.Now()).Round(time.Second) != want {
-			t.Fatalf("after %d deaths: %+v, want restart %d in %s", i+1, p, i+1, want)
-		}
-		r.sweepAt(want + time.Second)
-		if got := dev.startCount(); got != i+2 {
-			t.Fatalf("%d runs were started, want %d", got, i+2)
-		}
+	p := r.agentDies(t, 1)
+	if p.ResumesAt == nil || p.Restarts != 1 {
+		t.Fatalf("after its first death: %+v, want the run started again", p)
 	}
+	r.sweepAt(agentRestartDelays[0] + time.Second)
 	// This one finishes a task, so its death is the first again.
-	p := r.agentDies(t, 2, 1)
-	if p.Restarts != 1 || p.ResumesAt == nil {
+	if p = r.agentDies(t, 2, 1); p.ResumesAt == nil || p.Restarts != 1 {
 		t.Fatalf("a run that finished a task counts as %+v, want the first restart again", p)
 	}
-	for i := 0; i < 2; i++ {
-		r.sweepAt(time.Hour)
-		p = r.agentDies(t, 2)
+	r.sweepAt(agentRestartDelays[0] + time.Second)
+	if p = r.agentDies(t, 2); p.ResumesAt != nil || p.Restarts != 0 || p.Code != pausereason.CodeExecutorLost {
+		t.Fatalf("after two deaths in a row: %+v, want it left to a person", p)
 	}
-	if p.ResumesAt != nil || p.Restarts != 0 || p.Code != pausereason.CodeExecutorLost {
-		t.Fatalf("after three deaths in a row: %+v, want it left to a person", p)
-	}
-	for _, want := range []string{"started again 2 times in a row", "max_attempts", "Press Run to go on"} {
+	for _, want := range []string{"started again once in a row", "max_attempts", "Press Run to go on"} {
 		if !strings.Contains(p.Detail, want) {
 			t.Errorf("the pause says %q, want %q in it", p.Detail, want)
 		}
 	}
-	before := dev.startCount()
 	r.sweepAt(24 * time.Hour)
-	if got := dev.startCount(); got != before {
-		t.Errorf("it was started again all the same")
+	if got := dev.startCount(); got != 3 {
+		t.Errorf("%d runs were started, want three and no more", got)
 	}
 }
 
@@ -248,11 +247,6 @@ func TestWhatIsNotStartedAgain(t *testing.T) {
 		edit(&d)
 		return d
 	}
-	config := func(yaml string) {
-		if err := os.WriteFile(filepath.Join(r.dir, ".cloop", "config.yaml"), []byte(failoverConfig(yaml)), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, tc := range []struct {
 		name  string
 		proto int
@@ -282,7 +276,7 @@ func TestWhatIsNotStartedAgain(t *testing.T) {
 		{name: "an agent from before that", proto: 31, d: seededRun, known: true, held: "too old"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config(tc.yaml)
+			r.configure(t, tc.yaml)
 			got := r.srv.planAgentRestart(dev, tc.proto, tc.d, tc.known, tc.rep)
 			if tc.held != "" {
 				if !got.At.IsZero() || got.Count != 0 || !strings.Contains(got.Held, tc.held) {
