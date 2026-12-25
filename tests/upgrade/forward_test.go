@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -30,54 +29,6 @@ import (
 
 // clusterToken is the credential the fake Kubernetes API server demands.
 const clusterToken = "upgrade-rehearsal-cluster-token-0123456789"
-
-// rehearsalStub stands in for Claude Code on the device. The first time it
-// runs it clones through the git proxy, logs that it started — the test
-// upgrades the cluster as soon as it sees that line — and blocks on the FIFO
-// until the test releases it; then it pushes through the git proxy and lists
-// pods through the Kubernetes monitor, with the session credentials the
-// release member minted and the build under test restored, and records each
-// outcome for the test. Any later task finishes at once.
-const rehearsalStub = `#!/bin/bash
-prompt=$(cat)
-export GIT_SSL_CAINFO="@CA@" GIT_TERMINAL_PROMPT=0
-res="@RESULTS@"
-if [ -e "@BLOCKED@" ]; then
-  echo "$$ quick" >> "@LOG@"
-  echo "stub claude: nothing to wait for"
-  echo TASK_DONE
-  exit 0
-fi
-: > "@BLOCKED@"
-work=$(mktemp -d)
-if git clone -q https://github.com/acme/tool "$work/tool" 2>>"$res.err"; then
-  echo "clone ok" >> "$res"
-else
-  echo "clone failed" >> "$res"
-fi
-echo "$$ $(pwd)" >> "@LOG@"
-exec 3<>"@FIFO@"
-if ! read -r -t 900 -u 3 line; then
-  echo "stub claude: never released" >&2
-  exit 1
-fi
-cd "$work/tool" || exit 1
-n=$(date +%s)-$$
-echo "after the upgrade $n" > after.txt
-git add after.txt
-git -c user.email=rehearsal@example.com -c user.name=Rehearsal commit -qm "after the upgrade" 2>>"$res.err"
-if git push -q origin "HEAD:refs/heads/cloop/after-upgrade-$n" 2>>"$res.err"; then
-  echo "push ok cloop/after-upgrade-$n" >> "$res"
-else
-  echo "push failed" >> "$res"
-fi
-server=$(sed -n 's/^ *server: *//p' "$KUBECONFIG" | head -1)
-token=$(sed -n 's/^ *token: *//p' "$KUBECONFIG" | head -1)
-code=$(curl -s -o /dev/null -w '%{http_code}' --cacert "@CA@" -H "Authorization: Bearer $token" "$server/api/v1/namespaces/app/pods")
-echo "kube $code" >> "$res"
-echo "stub claude: finished after the upgrade"
-echo TASK_DONE
-`
 
 // scene is what a forward rehearsal runs against, besides the world.
 type scene struct {
@@ -94,8 +45,8 @@ type scene struct {
 	gitLB       *tcpLB
 	kubeLB      *tcpLB
 
-	fifo, stubLog, results, blocked string
-	checkpoints                     string
+	harness     *harnessControl // what the stand-in harness on the device reports to and waits on
+	checkpoints string
 
 	projIdx, proj2Idx int
 	executorID        string
@@ -108,15 +59,8 @@ func newScene(t *testing.T) *scene {
 	t.Helper()
 	w := newWorld(t)
 	secretbrokertest.GitTools(t)
-	s := &scene{world: w, ca: secretbrokertest.NewCA(t)}
-	s.fifo = filepath.Join(w.root, "release.fifo")
-	s.stubLog = filepath.Join(w.root, "claude.log")
-	s.results = filepath.Join(w.root, "results")
-	s.blocked = filepath.Join(w.root, "blocked")
+	s := &scene{world: w, ca: secretbrokertest.NewCA(t), harness: newHarnessControl(t)}
 	s.checkpoints = filepath.Join(w.root, "audit-checkpoints.jsonl")
-	if err := syscall.Mkfifo(s.fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	// The upstreams the hub's proxies front: GitHub's App API, a forge
 	// answering as github.com through a CONNECT proxy, and a Kubernetes API
@@ -251,13 +195,10 @@ users:
 
 	// The device: the stand-in harness, and the release's cloop as `cloop`,
 	// which the agent runs a task with.
-	stub := strings.NewReplacer("@CA@", s.ca.CertFile, "@RESULTS@", s.results, "@BLOCKED@", s.blocked,
-		"@LOG@", s.stubLog, "@FIFO@", s.fifo).Replace(rehearsalStub)
-	writeFile(t, filepath.Join(w.deviceBin, "claude"), stub, 0o755)
+	writeFile(t, filepath.Join(w.deviceBin, "claude"), s.harness.script(s.ca.CertPEM), 0o755)
 	if err := os.Symlink(w.rel.bin, filepath.Join(w.deviceBin, "cloop")); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.releaseHarness(false) })
 	return s
 }
 
@@ -376,41 +317,6 @@ func (s *scene) projectIndex(dir string) int {
 	}
 	s.t.Fatalf("project %s is not listed: %s", dir, r)
 	return -1
-}
-
-// stubStarts counts the harness's invocations; blockedStarts the ones that
-// waited on the FIFO.
-func (s *scene) stubStarts() (all, blocked int) {
-	for _, line := range strings.Split(readFile(s.stubLog), "\n") {
-		if f := strings.Fields(line); len(f) == 2 {
-			all++
-			if f[1] != "quick" {
-				blocked++
-			}
-		}
-	}
-	return all, blocked
-}
-
-// releaseHarness lets the blocked harness finish. With wait, it fails the
-// test if none is blocked within the deadline.
-func (s *scene) releaseHarness(wait bool) {
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		f, err := os.OpenFile(s.fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
-		if err == nil {
-			_, _ = f.Write([]byte("go\n"))
-			_ = f.Close()
-			return
-		}
-		if !wait || time.Now().After(deadline) {
-			if wait {
-				s.t.Fatalf("no harness was waiting to be released: %v", err)
-			}
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
 }
 
 // runOwner returns the member holding the run claim on the project, and the
@@ -655,12 +561,9 @@ func TestRollingUpgradeFromTheLatestRelease(t *testing.T) {
 	if r := s.do(browser, s.lb.url(), http.MethodPost, fmt.Sprintf("/api/run?project_idx=%d", s.projIdx), nil, ""); r.status != http.StatusOK {
 		t.Fatalf("start the run as %s: %s", operatorEmail, r)
 	}
-	s.eventually("the harness to be blocked on the device", 120*time.Second, func() bool {
-		_, blocked := s.stubStarts()
-		return blocked == 1
-	})
-	if got := readFile(s.results); !strings.Contains(got, "clone ok") {
-		t.Fatalf("the workload's clone through the release member's git proxy failed:\n%s\n%s", got, readFile(s.results+".err"))
+	s.waitHarnessBlocked(120 * time.Second)
+	if got := s.harness.outcomes(); !strings.Contains(got, "clone ok") {
+		t.Fatalf("the workload's clone through the release member's git proxy failed:\n%s\n%s", got, s.harness.failures())
 	}
 	dispatcher, meta := s.runOwner()
 	if dispatcher != a.id && dispatcher != b.id {
@@ -791,15 +694,15 @@ func TestRollingUpgradeFromTheLatestRelease(t *testing.T) {
 	s.checkReleaseAgentUnderMain(c)
 
 	// ── 9. The run settles on the build under test ────────────────────────
-	s.releaseHarness(true)
+	s.harness.release(t)
 	s.eventually("task 1 to be done in the hub's copy of the project", 120*time.Second, func() bool {
 		return s.taskStatus(1) == "done"
 	})
 	s.eventually("the project to be complete", 60*time.Second, func() bool { return s.projectStatus() == "complete" })
-	got := readFile(s.results)
+	got := s.harness.outcomes()
 	if !strings.Contains(got, "push ok") || !strings.Contains(got, "kube 200") {
 		t.Fatalf("after the upgrade the workload's git and kubectl did not both work through the sessions the "+
-			"build under test restored:\n%s\n%s", got, readFile(s.results+".err"))
+			"build under test restored:\n%s\n%s", got, s.harness.failures())
 	}
 	for _, line := range strings.Split(got, "\n") {
 		if branch, ok := strings.CutPrefix(line, "push ok "); ok && s.forge.Ref(t, "acme/tool", "refs/heads/"+branch) == "" {
@@ -809,7 +712,7 @@ func TestRollingUpgradeFromTheLatestRelease(t *testing.T) {
 	if s.clusterHits.Load() == 0 {
 		t.Error("the fake cluster saw no request with its own token")
 	}
-	if all, blocked := s.stubStarts(); blocked != 1 {
+	if all, blocked := s.harness.startCounts(); blocked != 1 {
 		t.Errorf("the harness blocked %d times (%d starts): the run was started over, not handed over", blocked, all)
 	}
 	s.eventually("the run's control-plane rows to be cleared", 60*time.Second, func() bool {
