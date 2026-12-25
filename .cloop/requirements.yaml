@@ -1419,7 +1419,7 @@ requirements:
       agent restarted mid-run".
     tests:
       - name: the next agent winds up what the one before it was running, and returns its outcome
-        command: go test ./pkg/executor/agent -run '^(TestAnAgentFinishesWhatTheOneBeforeItWasRunning|TestALeftoverContainerIsStoppedBeforeItsRunIsOver|TestARunningAgentsLedgerIsLeftAlone|TestALedgerEntryDoesNotLeadOutOfTheWorkRoot)$'
+        command: go test ./pkg/executor/agent -run '^(TestAnAgentFinishesWhatTheOneBeforeItWasRunning|TestALeftoverContainerIsStoppedBeforeItsRunIsOver|TestARunningAgentsLedgerIsLeftAlone|TestARunIsWoundUpWhereProcIsHidden|TestALedgerEntryDoesNotLeadOutOfTheWorkRoot)$'
       - name: a run's last report survives a hub restart, and is merged once
         command: go test ./pkg/executor/remote -run '^(TestARunsLastReportSurvivesAHubRestart|TestARunsOutcomeSurvivesAHubThatDiesBeforeMergingIt|TestReportsNobodyMayMergeAreNotKept)$'
       - name: the database a run leaves behind is set aside, not deleted

@@ -41,6 +41,9 @@ package agent
 //	.cloop-runs/<digest>.payload.json  one per process or container: what its
 //	                                   driver needs to find it again
 //
+// and beside them <id>.agent, one per agent, which the agent that signs its
+// entries with that id holds locked for as long as it lives.
+//
 // Each is written before what it describes exists and removed once that is over:
 // a run when its final status has reached the hub, a payload when it has ended.
 // No credential is written: a seed holds none, and a lease is recorded by where
@@ -61,13 +64,18 @@ package agent
 // agent, and a harness stopped half way through a task has no half to continue
 // from; the run that follows starts that task again in the tree as it stands.
 //
-// An entry whose agent is still running is left alone — two agents can be
-// pointed at one work root, by mistake or in a test — and so is one whose agent
-// cannot be identified. An ephemeral runner keeps no ledger: it takes one run
-// and is replaced, never restarted.
+// An entry whose agent is still running is left alone: two agents can be pointed
+// at one work root, by mistake or in a test. Whether it is, its lock says, which
+// the kernel lets go of with the process. Not its process id and start time, by
+// which this driver's payloads are told apart: the unit the installer writes
+// hides everything under /proc that is not a process (ProcSubset=pid), the boot
+// id that belongs to those included, and on every device installed that way no
+// agent could ever have been found gone. An ephemeral runner keeps no ledger: it
+// takes one run and is replaced, never restarted.
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -76,14 +84,15 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/blechschmidt/cloop/pkg/atomicfile"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/container"
-	"github.com/blechschmidt/cloop/pkg/executor/localprocess"
 )
 
 const (
@@ -91,6 +100,10 @@ const (
 	runLedgerDirName = ".cloop-runs"
 	ledgerRunSuffix  = ".run.json"
 	ledgerLoadSuffix = ".payload.json"
+	ledgerLockSuffix = ".agent"
+	// ledgerLockTemp names a lock on its way to being one, until its agent
+	// holds it.
+	ledgerLockTemp = ".signing-"
 	// ledgerFormat is the version of both files. An entry of another version
 	// is left where it is, for the build that wrote it.
 	ledgerFormat = 1
@@ -112,9 +125,14 @@ var (
 
 // ledgerAgent is the agent process that wrote an entry.
 type ledgerAgent struct {
-	PID   int    `json:"pid"`
-	Token string `json:"token,omitempty"`
+	// ID names the file the agent holds locked.
+	ID string `json:"id,omitempty"`
+	// PID is its process, for a person who reads the entry.
+	PID int `json:"pid"`
 }
+
+// ledgerAgentID is what an ID looks like: it becomes part of a path.
+var ledgerAgentID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // ledgerRun is one workload, as the agent running it recorded it.
 type ledgerRun struct {
@@ -148,22 +166,89 @@ type ledgerPayload struct {
 type runLedger struct {
 	dir  string
 	self ledgerAgent
+	// lock is this agent's file, open and locked. Held here so that it is not
+	// closed before the process ends.
+	lock *os.File
 	logf func(format string, args ...any)
 }
 
 // newRunLedger opens the ledger beneath root. It never fails: an agent that
 // cannot keep one runs as agents always did.
 func newRunLedger(root string, logf func(string, ...any)) *runLedger {
-	l := &runLedger{dir: filepath.Join(root, runLedgerDirName), self: ledgerAgent{PID: os.Getpid()}, logf: logf}
-	if token, err := localprocess.ProcessToken(l.self.PID); err == nil {
-		l.self.Token = token
+	l := &runLedger{dir: filepath.Join(root, runLedgerDirName), logf: logf}
+	err := ensureProjectDir(l.dir)
+	if err == nil {
+		err = l.sign()
 	}
-	if err := ensureProjectDir(l.dir); err != nil {
-		logf("warning: this agent cannot keep a ledger of its runs (%v): a run it is restarted under "+
-			"is lost to the hub", err)
+	if err != nil {
+		logf("warning: this agent cannot keep a ledger of its runs (%v): what a run has done is lost to the "+
+			"hub if this agent is restarted under it", err)
 		return nil
 	}
 	return l
+}
+
+// sign gives this agent an id and the lock that says it lives. The file gets
+// its name once it is locked, so that nobody ever sees it without its lock.
+func (l *runLedger) sign() error {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(l.dir, ledgerLockTemp)
+	if err != nil {
+		return err
+	}
+	id := hex.EncodeToString(b[:])
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		err = os.Rename(f.Name(), l.lockPath(id))
+	}
+	if err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return fmt.Errorf("lock the ledger's entry of this agent: %w", err)
+	}
+	l.self, l.lock = ledgerAgent{ID: id, PID: os.Getpid()}, f
+	return nil
+}
+
+func (l *runLedger) lockPath(id string) string { return filepath.Join(l.dir, id+ledgerLockSuffix) }
+
+// unlocked reports whether no process holds the lock on the file at path, which
+// is so too when there is none any more. An answer that cannot be had is no.
+func unlocked(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	defer f.Close()
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil
+}
+
+// forgetGoneAgents removes the locks of agents that are gone, whose entries this
+// one has taken over or has no use for. An entry that still names one is
+// orphaned with or without it.
+func (l *runLedger) forgetGoneAgents() {
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		path := filepath.Join(l.dir, e.Name())
+		switch id, isLock := strings.CutSuffix(e.Name(), ledgerLockSuffix); {
+		case isLock && id != l.self.ID:
+		case strings.HasPrefix(e.Name(), ledgerLockTemp):
+			// One being signed with right now is not in anybody's way.
+			if info, err := e.Info(); err != nil || time.Since(info.ModTime()) < time.Minute {
+				continue
+			}
+		default:
+			continue
+		}
+		if unlocked(path) {
+			l.remove(path)
+		}
+	}
 }
 
 // path names the file an entry is kept in. Hashed, because the hub chooses its
@@ -239,10 +324,16 @@ func (l *runLedger) each(suffix string, read func(name string, b []byte) error) 
 // orphaned reports whether an entry's agent is gone, so that this one may act
 // on it.
 func (l *runLedger) orphaned(by ledgerAgent) bool {
-	if by == l.self {
+	switch {
+	case by.ID == l.self.ID:
 		return false
+	case by.ID == "":
+		// From the first build that kept a ledger, which signed with its
+		// process id. One that has been given to another process since leaves
+		// the entry where it is.
+		return by.PID > 0 && errors.Is(syscall.Kill(by.PID, 0), syscall.ESRCH)
 	}
-	return localprocess.ProcessGone(by.PID, by.Token)
+	return ledgerAgentID.MatchString(by.ID) && unlocked(l.lockPath(by.ID))
 }
 
 // orphanedRuns returns the workloads agents that are gone left, oldest first.
@@ -387,6 +478,7 @@ func (a *Agent) recoverRuns(ctx context.Context) {
 			a.stopLeftover(ctx, load)
 		}()
 	}
+	a.runs.forgetGoneAgents()
 }
 
 // takeOverRun registers a workload another agent process was running, as this

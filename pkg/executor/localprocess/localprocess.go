@@ -648,9 +648,9 @@ func (e *Executor) start(ctx context.Context, spec executor.Spec, collector *sub
 	ident, _, identErr := probeProcess(rec.pid)
 	if identErr != nil {
 		warnNoIdentityOnce.Do(func() {
-			fmt.Fprintf(os.Stderr, "localprocess: workloads on this host will not survive a "+
-				"control-plane restart, because their process identity cannot be read (first seen on "+
-				"handle %s, pid %d): %v\n", rec.id, rec.pid, identErr)
+			fmt.Fprintf(os.Stderr, "localprocess: a workload this process leaves running on this host cannot "+
+				"be recognised by the one started after it, because its process identity cannot be read (first "+
+				"seen on handle %s, pid %d): %v\n", rec.id, rec.pid, identErr)
 		})
 	}
 

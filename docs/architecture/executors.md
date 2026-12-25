@@ -2579,8 +2579,12 @@ connects, and for each run whose agent is gone:
    ([above](#the-project-comes-back-task-20339)), with the status failed and
    the outcome `agent_restarted`.
 
-An entry whose agent is still running is left alone. An executor pool's runner
-keeps no ledger, because it is replaced and never restarted. For an agent from
+An entry whose agent is still running is left alone. Every agent signs its
+entries with an id and holds a file of that name (`<id>.agent`) locked for as
+long as it lives, so the next one can tell. The process table would not do: the
+unit's `ProcSubset=pid` hides the boot id a process is identified by. An
+executor pool's runner keeps no ledger, because it is replaced and never
+restarted. For an agent from
 before the ledger, the hub draws the same conclusion from the agent's silence
 and merges the last report, so the plan survives but the run's steps, spend and
 files stay on the device.
