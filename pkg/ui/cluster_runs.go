@@ -538,7 +538,8 @@ func (s *Server) verifyRunOwnership() {
 // Who adopts is decided by reachability, not by a race: a run on an edge agent
 // is adopted by the member holding that agent's session (only it can stream
 // it), and every other run by the leader (every member can reach a container
-// runtime or a cluster API; one must be chosen, and the leader already is).
+// runtime or a cluster API; one must be chosen, and the leader already is) — as
+// is, after a while, one whose agent is connected to no member.
 // Adoption itself is a compare-and-swap, so a leader change mid-sweep cannot
 // produce two adopters.
 func (s *Server) adoptOrphanedRuns() {
@@ -579,12 +580,50 @@ func (s *Server) adoptOrphanedRuns() {
 			continue
 		}
 		// The member holding the agent adopts a run on an edge agent; the
-		// leader every other.
-		if !s.adoptsRun(meta) {
-			continue
+		// leader every other, and one on an agent that nobody holds.
+		switch {
+		case s.adoptsRun(meta):
+			s.adoptRun(o, meta, "its hub member stopped")
+		case s.adoptsRunNobodyReaches(o, meta):
+			s.adoptRun(o, meta, "its hub member stopped, and its device is connected to none")
 		}
-		s.adoptRun(o, meta, "its hub member stopped")
 	}
+}
+
+// adoptsRunNobodyReaches reports whether this member adopts an orphaned run on
+// an edge agent that is connected to no member: the leader does, once the agent
+// has had time to come back to one that would (Task 57).
+//
+// A device is away for hours, and the hub is rebuilt every night. Until then a
+// hub that came up while a device was away left its run to nobody: two minutes
+// later the project read as idle, with the pause of the run before, a second run
+// could be started beside the one that may still be going, and the run's leases
+// lapsed. Followed here, it waits for its device like any other
+// (executor_hold.go), or is failed over once the supervisor gives the device up.
+// The member the agent connects to in the end takes it from there
+// (adoptRunsForAgent).
+//
+// Before the grace its claim holds the project for runs out, so that there is no
+// moment at which nobody counts it.
+func (s *Server) adoptsRunNobodyReaches(o hubcluster.Owner, meta runOwnerMeta) bool {
+	n := s.clusterNode()
+	agent := s.agentForExecutorID(meta.Executor)
+	if agent == "" || !n.LeadsAdoption() || hubcluster.RunClaimLive(o, time.Now(), orphanRunGrace/2) {
+		return false
+	}
+	if holder, found, err := n.Lookup(ownerAgent, agent); err != nil || (found && holder.Alive) {
+		return false
+	}
+	// A run another member dispatched is one this member's driver may never
+	// have heard of, and one it does not know reads as gone.
+	if ex, err := executor.Get(agent); err == nil {
+		if att, ok := ex.(interface{ AttachHandleStore(executor.HandleStore) }); ok {
+			if store := s.clusterHandleStoreFor(); store != nil {
+				att.AttachHandleStore(store)
+			}
+		}
+	}
+	return true
 }
 
 // adoptRunsForAgent takes over the runs on agentID (and its sub-executors)
@@ -679,11 +718,15 @@ func (s *Server) adoptRun(o hubcluster.Owner, meta runOwnerMeta, why string) {
 			verdict = runVerdict{Detail: "its hub member stopped and the workload could not be found on " + ex.ID()}
 		}
 		var merged projectseed.MergeReport
+		var sent seededDispatch
+		var sentKnown bool
 		if meta.Seeded && meta.Provenance != nil {
 			rememberSeededRun(ex, meta.Handle, workDir, *meta.Provenance, nil)
 			rememberFeatureReturn(ex, meta.Handle, meta.Feature)
+			sent, sentKnown = peekSeededDispatch(ex, meta.Handle)
 			merged, _ = s.collectRunResult(workDir, ex, meta.Handle, false)
 		}
+		verdict = s.agentGoneVerdict(verdict, ex, sent, sentKnown, merged, false)
 		// On the usage ledger as runEnded would have put it (Task 20524): what
 		// its result reported, and its runtime meter closed when it finished.
 		bookRunUsage(workDir)
@@ -712,6 +755,7 @@ func (s *Server) adoptRun(o hubcluster.Owner, meta runOwnerMeta, why string) {
 		if merged.ResumesAtOnce {
 			s.queueResumeAtOnce(workDir)
 		}
+		s.startAgainWhenDue(workDir, verdict.Restart)
 		return
 	}
 	if meta.Seeded && meta.Provenance != nil {

@@ -1555,6 +1555,16 @@ never goes to an executor restricted to an access list. When no replacement is
 possible, the project is paused with reason `executor_lost`, naming the
 executor.
 
+A run whose project exists on its device alone, because the project has no git
+repository of its own, isn't moved. It
+[waits for the device](../architecture/executors.md#a-run-waits-for-the-device-its-project-is-on-task-57),
+for a day at most.
+
+The same setting limits how often in a row the hub starts a run again whose
+agent was restarted under it, by a system update or a reboot for example,
+without the run finishing a task in between; `0` turns that off too. See
+[an agent restarted mid-run](../architecture/executors.md#an-agent-restarted-mid-run-task-57).
+
 This is a hub-scope key, read at every failover, so a per-instance overlay can
 set it for one hub only, and a change applies without a restart.
 `cloop config set` refuses a value outside `0..10`. Such a value written into
@@ -3559,7 +3569,10 @@ ui:
 | --- | --- | --- |
 | `auto_resume_on_cap_reset` | `true` | When false, a run paused by a cap stays paused until someone presses **Run**. The pause reason and its `resumes_at` are recorded either way, so the dashboard still shows when the window reopened. |
 
-Only a usage cap is resumed this way, and only once its reset time has passed.
+Only a usage cap is governed by this key, and resumed only once its reset time
+has passed. The runs the hub follows with another by itself for reasons of its
+own (work added while a run was out, an agent restarted under one) are restarted
+whatever it says.
 A run paused by a declined approval, a spent budget, an operator's Stop or a
 rejected credential is never restarted on a timer, because each of those is a
 decision a resume would override, and none of them ends by itself. A cap whose

@@ -547,9 +547,11 @@ func (s *Server) handleSuggestAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	ps.PMMode = true
 
+	// After everything the dashboard shows (task_numbers.go).
+	firstID, firstPriority := s.newTaskPlace(workDir, ps)
 	var fromJob, fromLoose []*pm.Task
 	if ledger != nil {
-		fromJob = ledger.Apply(ps.Plan, picked)
+		fromJob = ledger.ApplyFrom(ps.Plan, picked, firstID, firstPriority)
 		// A requirement deleted or deprecated since the generation is no
 		// longer one a new task may be linked to.
 		keepCurrentLinks(workDir, fromJob)
@@ -557,7 +559,7 @@ func (s *Server) handleSuggestAdd(w http.ResponseWriter, r *http.Request) {
 	if len(loose) > 0 {
 		extra := &suggest.Result{Suggestions: loose}
 		suggest.NormalizeIdeas(extra, 0)
-		fromLoose = suggest.NewLedger(extra).Apply(ps.Plan, extra.Suggestions)
+		fromLoose = suggest.NewLedger(extra).ApplyFrom(ps.Plan, extra.Suggestions, firstID, firstPriority)
 	}
 	added := append(fromJob, fromLoose...)
 

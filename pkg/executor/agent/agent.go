@@ -241,7 +241,11 @@ type Agent struct {
 	// lock themselves.
 	devices deviceTable
 	ledger  *deviceforward.Ledger
-	root    string
+	// runs is the on-disk record of what this agent is running (Task 57), for
+	// the process that comes after it. Nil when it keeps none. See
+	// runledger.go.
+	runs *runLedger
+	root string
 	// workspaceRoot, homeRoot, secretDir, cacheDir and gitCacheDir are
 	// Config's, resolved in New (Task 20484); workspaceRoot is root when the
 	// configuration names none, and the others "" when unset.
@@ -355,8 +359,11 @@ type workload struct {
 	// failed.
 	reported bool
 	// progressSum is the digest of the last plan this workload reported while
-	// it was running (Task 50), so an unchanged plan is not sent again.
+	// it was running (Task 50), and progressTo the connection it was reported
+	// on, so an unchanged plan is not sent twice to one hub process — and is
+	// sent once to the next (Task 57).
 	progressSum [sha256.Size]byte
+	progressTo  *deviceSession
 	// plan is what this workload needs in order to write its work product back
 	// once the harness exits: the mode, the branch, the origin, and the commit
 	// the tree started at. Nil when the Spec asked for no write-back. See
@@ -384,6 +391,15 @@ type workload struct {
 	// plane — or that this session's hub is too old to take one — so neither
 	// a reconnect nor the output pump sends it twice.
 	projectReturned bool
+	// returning is held while the outcome is read back and sent, so that
+	// whoever ends the run and a connection made at that moment do not both
+	// read a directory the first of them is about to give up (Task 57). Taken
+	// before mu and sendMu.
+	returning sync.Mutex
+	// recovered marks a workload this agent took over from the ledger of a
+	// process that is gone (Task 57): there is no payload of this agent's
+	// behind it, only an outcome to deliver.
+	recovered bool
 	// results is the session a seeded run was dispatched with to send the
 	// hub the files it attaches, which this agent uses for the ones the run
 	// did not send (Task 20515). Nil when the hub gave the run none.
@@ -657,6 +673,13 @@ func New(cfg Config) (*Agent, error) {
 	}
 	a.clearBranchIncoming()
 	a.clearReadOnly()
+	if !a.cfg.Ephemeral {
+		// What this agent runs, kept for the one after it (Task 57).
+		a.runs = newRunLedger(a.root, a.cfg.logf)
+	}
+	if a.runs != nil {
+		a.drivers.store = payloadRecorder{payloadStore{a.runs}}
+	}
 	// Undo what a previous agent process left attached — a vhci port, a TAP —
 	// before this one attaches anything (Task 20430).
 	a.openDeviceLedger()
@@ -787,6 +810,9 @@ func (a *Agent) serve(ctx context.Context) error {
 	if a.cfg.HostProbes {
 		defer denylog.SetSink(a.sendDenials)()
 	}
+	// What the agent before this one was running when it ended (Task 57),
+	// found before the first hello so that the hello can say so.
+	a.recoverRuns(ctx)
 	attempt := 0
 	for {
 		if err := ctx.Err(); err != nil {

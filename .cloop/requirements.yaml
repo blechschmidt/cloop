@@ -1396,3 +1396,54 @@ requirements:
         timeout: 20m
       - name: a limit never weakens a request, and one this build cannot read refuses instead of reading as none
         command: go test ./pkg/executor -run '^(TestSandboxPinApply|TestSandboxPinUnknownModeRefuses|TestSandboxPinSatisfies)$'
+  - id: R-56
+    title: The work a run finished on a device shall outlive the agent and the hub process that were running it.
+    status: approved
+    priority: must
+    tags: [reliability, executors]
+    details: |-
+      A device's agent is restarted for reasons that have nothing to do with
+      its runs, such as a system update, an upgrade or a reboot, and the run
+      ends with it. The agent that starts next finds each run in the ledger
+      the one before it kept, stops what is left of it, destroys the
+      credential files leased to it, and returns what it had done, which the
+      hub merges once. The hub keeps the last report of every run in its
+      database, so a hub restarted in between still shows the plan and has it
+      to merge. It then starts the run again for the person who started it,
+      with the finished tasks done, unless somebody pressed Stop, the run's
+      commits are on the device alone, or the run has ended this way
+      executors.failover.max_attempts times in a row without finishing a task.
+      The database a run leaves on a device is set aside by the next one, not
+      deleted. TestE2EDeviceRunSurvivesItsAgentRestarting does this to a real
+      hub and a real agent. Promised in docs/architecture/executors.md, "An
+      agent restarted mid-run".
+    tests:
+      - name: the next agent winds up what the one before it was running, and returns its outcome
+        command: go test ./pkg/executor/agent -run '^(TestAnAgentFinishesWhatTheOneBeforeItWasRunning|TestALeftoverContainerIsStoppedBeforeItsRunIsOver|TestARunningAgentsLedgerIsLeftAlone|TestALedgerEntryDoesNotLeadOutOfTheWorkRoot)$'
+      - name: a run's last report survives a hub restart, and is merged once
+        command: go test ./pkg/executor/remote -run '^(TestARunsLastReportSurvivesAHubRestart|TestARunsOutcomeSurvivesAHubThatDiesBeforeMergingIt|TestReportsNobodyMayMergeAreNotKept)$'
+      - name: the database a run leaves behind is set aside, not deleted
+        command: go test ./pkg/executor/projectseed -run '^(TestWriteKeepsTheLastRunsDatabase|TestSettingADatabaseAsideDoesNotFollowAPlantedSymlink)$'
+      - name: the hub starts the run again within its limit, and leaves the rest to a person
+        command: go test ./pkg/ui -run '^(TestARunThatEndedWithItsAgentIsStartedAgain|TestARunThatTakesItsAgentDownEveryTimeIsLeftToAPerson|TestARunThatWasOverIsNotStartedAgain|TestWhatIsNotStartedAgain|TestAHubStartedSinceCarriesTheRestartOut)$'
+        timeout: 20m
+  - id: R-57
+    title: A run shall not be moved off the executor that holds the only working copy of its project.
+    status: approved
+    priority: must
+    tags: [reliability, executors]
+    details: |-
+      A project with no repository of its own, or one whose copy a move placed
+      on a device, exists on that device and nowhere else. When the device
+      stops answering, its run is neither failed over to an executor that has
+      nothing of the project nor given up: it waits for the device, which may
+      have been working all along, and the project says so. Stop ends the
+      wait, and so does a day of it. Promised in
+      docs/architecture/executors.md, "A run waits for the device its project
+      is on".
+    tests:
+      - name: the supervisor moves only what another executor can carry on
+        command: go test ./pkg/executor -run '^(TestARunWaitsForTheDeviceThatHasItsWorkingCopy|TestADeviceThatDoesNotComeBackIsGivenUpInTheEnd|TestNobodyWaitsForAPoolsRunner)$'
+      - name: the hub follows the run through the wait, says what it waits for, and lets Stop end it
+        command: go test ./pkg/ui -run '^(TestARunWaitsForTheDeviceItsProjectIsOn|TestADeviceThatStaysAwayPausesTheProjectInTheEnd|TestStopEndsAWaitForADevice|TestARunInItsSecondDayIsStillARun)$'
+        timeout: 20m

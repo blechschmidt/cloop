@@ -134,6 +134,12 @@ func (k WorkspaceKind) Valid() bool {
 // package comment describes.
 func (k WorkspaceKind) KeepsWorkDir() bool { return k == WorkspaceExecutor }
 
+// OnlyOnExecutor reports whether the tree a workload works in exists on its
+// executor and nowhere the control plane could give another executor it from: a
+// directory of the executor's own, or a checkout a project move made the
+// project's working copy there (Keep). Such a run is not moved (hold.go).
+func (w Workspace) OnlyOnExecutor() bool { return w.Kind.KeepsWorkDir() || w.Keep }
+
 // Bounds on the fields, all of which arrive from outside this process.
 const (
 	// MaxWorkspaceRepoLen bounds the clone URL. Real ones are under 200 bytes;

@@ -190,6 +190,23 @@ func TestDashboard_DiskLowRendersAsAWaitingRun(t *testing.T) {
 		}
 	})
 
+	t.Run("a run waiting for its device offers Stop, not Start", func(t *testing.T) {
+		got := results["device_waiting"]
+		if !strings.Contains(got.Badge, "Paused: executor worker has not answered since") {
+			t.Errorf("badge = %q", got.Badge)
+		}
+		var ui struct{ Stop, Run, Bar string }
+		if err := json.Unmarshal([]byte(got.HTML), &ui); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		if ui.Stop == "none" || ui.Run != "none" {
+			t.Errorf("Stop display %q, Run display %q: a run waiting for its device may well be working", ui.Stop, ui.Run)
+		}
+		if !strings.Contains(ui.Bar, "Paused: executor worker has not answered") {
+			t.Errorf("the Tasks run bar says %q, want what it waits for, not Running", ui.Bar)
+		}
+	})
+
 	t.Run("a bare disk_low code renders its label", func(t *testing.T) {
 		got := results["disk_low_bare"]
 		if !strings.Contains(got.Badge, "disk space low") || strings.Contains(got.Badge, "disk_low") {

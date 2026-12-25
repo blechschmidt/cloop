@@ -506,12 +506,9 @@ func (s *Server) handleRequirementTask(w http.ResponseWriter, r *http.Request) {
 		ps.Plan = pm.NewPlan(ps.Goal)
 		ps.PMMode = true
 	}
-	maxID := 0
-	for _, t := range ps.Plan.Tasks {
-		maxID = max(maxID, t.ID)
-	}
+	newID, _ := s.newTaskPlace(workDir, ps)
 	task := &pm.Task{
-		ID: maxID + 1, Title: title, Description: desc, Priority: requirementTaskPriority(req.Priority),
+		ID: newID, Title: title, Description: desc, Priority: requirementTaskPriority(req.Priority),
 		Status: pm.TaskPending, Tags: []string{pm.TagRequirement, strings.ToLower(requirements.Key(req.ID))},
 		Requirements: links,
 	}

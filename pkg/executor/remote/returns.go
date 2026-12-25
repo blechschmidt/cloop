@@ -54,11 +54,18 @@ type resultAllowance struct {
 	// seeded reports that the run was dispatched with a project seed, so a
 	// project-state document may come back.
 	seeded bool
+	// helper reports that the workload is one of the hub's short commands on
+	// the project rather than a run of it (executor.LabelWorkload). Nobody
+	// collects what a helper changed, so what it reports is not kept beyond
+	// this process (Task 57). False for a handle whose row did not say, which
+	// is kept like a run's.
+	helper bool
 }
 
 // allowanceFor reads a handle's allowance off the spec it is dispatched with.
 func allowanceFor(spec executor.Spec) resultAllowance {
-	a := resultAllowance{known: true, mode: spec.WriteBack.Mode, seeded: len(spec.ProjectSeed) > 0}
+	a := resultAllowance{known: true, mode: spec.WriteBack.Mode, seeded: len(spec.ProjectSeed) > 0,
+		helper: spec.Labels[executor.LabelWorkload] == executor.WorkloadHelper}
 	if spec.WriteBack.Mode == executor.WriteBackBundle {
 		a.bundleCap = spec.WriteBack.BundleCap()
 	}
@@ -88,6 +95,7 @@ const (
 	metaWriteBackMode = "writeback_mode"
 	metaWriteBackCap  = "writeback_cap"
 	metaProjectSeeded = "project_seeded"
+	metaHelper        = "helper"
 )
 
 // metaNoWriteBack spells WriteBackNone in Meta, whose zero value — a missing
@@ -100,11 +108,15 @@ func (a resultAllowance) meta() map[string]string {
 	if a.mode == executor.WriteBackNone {
 		mode = metaNoWriteBack
 	}
-	return map[string]string{
+	m := map[string]string{
 		metaWriteBackMode: mode,
 		metaWriteBackCap:  strconv.FormatInt(a.bundleCap, 10),
 		metaProjectSeeded: strconv.FormatBool(a.seeded),
 	}
+	if a.helper {
+		m[metaHelper] = "true"
+	}
+	return m
 }
 
 // allowanceFromMeta reads a persisted allowance back. A row without one is an
@@ -116,7 +128,7 @@ func allowanceFromMeta(m map[string]string) (resultAllowance, error) {
 	if !ok {
 		return unknownAllowance(), nil
 	}
-	a := resultAllowance{known: true}
+	a := resultAllowance{known: true, helper: m[metaHelper] == "true"}
 	switch raw {
 	case metaNoWriteBack:
 		a.mode = executor.WriteBackNone

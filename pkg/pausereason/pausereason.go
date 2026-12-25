@@ -94,6 +94,14 @@ const (
 	// replacement could not be started. The detail names the lost executor and
 	// why the run stopped there. A human decides: bring the executor back or
 	// bind the project to another, then press Run.
+	//
+	// It is also a run that ended with the agent running it (Task 57): the
+	// device's agent was restarted by a system update, an upgrade or a crash, or
+	// the device was rebooted, and is back. Nothing the run did is known to be
+	// why, so the hub starts it again by itself: the pause carries ResumesAt, a
+	// little after the agent came back, and Restarts. Past
+	// executors.failover.max_attempts restarts in a row with no task finished
+	// in between it carries neither, and waits for a human like any other.
 	CodeExecutorLost Code = "executor_lost"
 	// CodeDiskLimit is a run whose executor stopped it because its workspace
 	// grew past its disk limit — .cloop/sandbox.yaml resources.disk, or an
@@ -147,6 +155,15 @@ const (
 	// hub also resumes it as soon as the hold lifts earlier, when a cap is
 	// raised, credit is added or the account is settled.
 	CodeCustomerBudget Code = "customer_budget"
+	// CodeExecutorUnreachable is a run on a device that is not answering, which
+	// the run waits for (Task 57): the project's working copy is on that device
+	// and nowhere else, so no other executor could go on with it. It is how the
+	// hub shows the run while that lasts, and is never stored: the run ends, or
+	// goes on, by what the device says when it is back, and may have been
+	// working all along — see RunWaits. The detail names the device and since
+	// when. Stop ends the wait, and so does a day of it, which makes the run one
+	// whose executor was lost.
+	CodeExecutorUnreachable Code = "executor_unreachable"
 )
 
 // ExitStateNotPersisted is the exit status of a `cloop run` that stopped for
@@ -160,27 +177,28 @@ const ExitStateNotPersisted = 74
 // codeLabels is the operator-facing noun for each code, used when a Reason
 // carries no detail of its own.
 var codeLabels = map[Code]string{
-	CodeUsageCap:           "subscription usage cap reached",
-	CodeBudget:             "budget limit reached",
-	CodeTokenBudget:        "token budget reached",
-	CodeStepLimit:          "step limit reached",
-	CodeApproval:           "waiting for approval",
-	CodeAbort:              "run aborted",
-	CodeCancelled:          "run interrupted",
-	CodePlanOnly:           "plan-only mode",
-	CodeIdle:               "no runnable tasks",
-	CodeOperator:           "stopped by operator",
-	CodeStale:              "previous run ended unexpectedly",
-	CodeStateNotPersisted:  "run progress could not be saved",
-	CodeUncommittedWork:    "work left uncommitted",
-	CodeDiskLow:            "disk space low",
-	CodeExecutorLost:       "executor lost",
-	CodeDiskLimit:          "workspace over its disk limit",
-	CodeStarterUnavailable: "starter's Claude account unavailable",
-	CodePoolCapacity:       "waiting for pool capacity",
-	CodeReadersChanged:     "a project it reads stopped listing it",
-	CodeWorkAdded:          "work was added while it ran",
-	CodeCustomerBudget:     "held by its customer's budget",
+	CodeUsageCap:            "subscription usage cap reached",
+	CodeBudget:              "budget limit reached",
+	CodeTokenBudget:         "token budget reached",
+	CodeStepLimit:           "step limit reached",
+	CodeApproval:            "waiting for approval",
+	CodeAbort:               "run aborted",
+	CodeCancelled:           "run interrupted",
+	CodePlanOnly:            "plan-only mode",
+	CodeIdle:                "no runnable tasks",
+	CodeOperator:            "stopped by operator",
+	CodeStale:               "previous run ended unexpectedly",
+	CodeStateNotPersisted:   "run progress could not be saved",
+	CodeUncommittedWork:     "work left uncommitted",
+	CodeDiskLow:             "disk space low",
+	CodeExecutorLost:        "executor lost",
+	CodeDiskLimit:           "workspace over its disk limit",
+	CodeStarterUnavailable:  "starter's Claude account unavailable",
+	CodePoolCapacity:        "waiting for pool capacity",
+	CodeReadersChanged:      "a project it reads stopped listing it",
+	CodeWorkAdded:           "work was added while it ran",
+	CodeCustomerBudget:      "held by its customer's budget",
+	CodeExecutorUnreachable: "waiting for its executor",
 }
 
 // Known reports whether c is a code this package defines. The persistence
@@ -200,7 +218,7 @@ func Codes() []Code {
 		CodeIdle, CodeOperator, CodeStale, CodeStateNotPersisted,
 		CodeUncommittedWork, CodeDiskLow, CodeExecutorLost, CodeDiskLimit,
 		CodeStarterUnavailable, CodePoolCapacity, CodeReadersChanged,
-		CodeWorkAdded, CodeCustomerBudget,
+		CodeWorkAdded, CodeCustomerBudget, CodeExecutorUnreachable,
 	}
 }
 
@@ -215,10 +233,16 @@ type Reason struct {
 	// ResumesAt is when the condition lifts on its own, for the pauses where
 	// that instant is actually known: CodeUsageCap, whose window's reset the
 	// OAuth usage API reports, CodeReadersChanged and CodeWorkAdded, which
-	// lift at once, and CodeCustomerBudget, whose hold of reached caps lifts
-	// when the budget period ends. The hub resumes each without a human. Nil
-	// means "nobody knows; a human decides".
+	// lift at once, CodeCustomerBudget, whose hold of reached caps lifts when
+	// the budget period ends, and CodeExecutorLost for a run whose agent was
+	// restarted and is back. The hub resumes each without a human. Nil means
+	// "nobody knows; a human decides".
 	ResumesAt *time.Time `json:"resumes_at,omitempty"`
+	// Restarts is, for a CodeExecutorLost pause the hub resumes, how many times
+	// in a row it will then have started the run again without a task being
+	// finished in between. The run it starts carries the count on, which is
+	// what bounds it.
+	Restarts int `json:"restarts,omitempty"`
 	// TaskID is the task the pause is about, when it is about one: the human
 	// review gate the run stopped at (Task 20477), or the task whose
 	// interactive approval was declined. It lets a reader go straight to the
@@ -292,29 +316,31 @@ func (r *Reason) Summary(loc *time.Location) string {
 // AutoResumable reports whether this pause has cleared by now and can be
 // restarted without asking a human.
 //
-// Only CodeUsageCap, CodeReadersChanged, CodeWorkAdded and CodeCustomerBudget
-// qualify. Every other code either needs a decision (a declined approval, a
-// raised budget) or describes a run that was not meant to continue at all
-// (plan-only, operator stop) — resuming those on a timer would override the
-// very intent that stopped them. A readers change stopped the run only so that
-// the next task starts in a run given what the readers lists name now, work
-// added while a run was out is work it would have carried on with had it seen
-// it, and a customer budget pause carries ResumesAt only when its hold lifts by
-// itself at the end of the budget period — the hub checks the hold again
-// before it resumes one.
+// Only CodeUsageCap, CodeReadersChanged, CodeWorkAdded, CodeCustomerBudget and
+// CodeExecutorLost qualify. Every other code either needs a decision (a
+// declined approval, a raised budget) or describes a run that was not meant to
+// continue at all (plan-only, operator stop) — resuming those on a timer would
+// override the very intent that stopped them. A readers change stopped the run
+// only so that the next task starts in a run given what the readers lists name
+// now, work added while a run was out is work it would have carried on with had
+// it seen it, and a customer budget pause carries ResumesAt only when its hold
+// lifts by itself at the end of the budget period — the hub checks the hold
+// again before it resumes one. A lost executor's pause carries ResumesAt only
+// when the executor is back and the run ended for no reason of its own.
 func (r *Reason) AutoResumable(now time.Time) bool {
 	return r.ResumedByHub() && !now.Before(*r.ResumesAt)
 }
 
 // ResumedByHub reports whether the hub restarts this pause by itself once its
 // ResumesAt has come: a usage cap, a readers change, work added while the run
-// was out or a customer budget hold, that knows when it lifts.
+// was out or a customer budget hold, that knows when it lifts, or a run whose
+// agent was restarted under it.
 func (r *Reason) ResumedByHub() bool {
 	if r == nil || r.ResumesAt == nil {
 		return false
 	}
 	switch r.Code {
-	case CodeUsageCap, CodeReadersChanged, CodeWorkAdded, CodeCustomerBudget:
+	case CodeUsageCap, CodeReadersChanged, CodeWorkAdded, CodeCustomerBudget, CodeExecutorLost:
 		return true
 	}
 	return false
@@ -323,29 +349,39 @@ func (r *Reason) ResumedByHub() bool {
 // ResumedAtOnce reports whether the hub restarts this pause as soon as the run
 // that recorded it has been settled, rather than at its next sweep: a readers
 // change or work added while the run was out, which lift the moment they are
-// recorded. Neither waits on anything the hub's auto-resume setting is about —
+// recorded, and a run whose agent was restarted under it, moments later. None
+// waits on anything the hub's auto-resume setting is about —
 // ui.auto_resume_on_cap_reset governs restarts after a usage cap — so the hub
 // restarts them whatever it says.
 func (r *Reason) ResumedAtOnce() bool {
-	return r.ResumedByHub() && (r.Code == CodeReadersChanged || r.Code == CodeWorkAdded)
+	if !r.ResumedByHub() {
+		return false
+	}
+	switch r.Code {
+	case CodeReadersChanged, CodeWorkAdded, CodeExecutorLost:
+		return true
+	}
+	return false
 }
 
 // RunWaits reports whether the run that recorded this pause is still alive,
 // waiting the condition out itself.
 //
-// Only CodeDiskLow qualifies (Task 20381). Every other pause ends the run that
-// wrote it, so "paused" means nothing is executing and a Start is in order. A
-// disk_low pause does not: the run holds its place, checks free space every
-// minute and carries on unprompted, and the operator's move is Stop. Whatever
-// shows a project as running, or decides that a run claiming to be alive has
-// died, has to count this pause as a live run — otherwise the dashboard offers
-// Start on a project that is executing, and a run killed while it waited keeps
-// saying it is waiting forever.
+// Only CodeDiskLow (Task 20381) and CodeExecutorUnreachable (Task 57) qualify.
+// Every other pause ends the run that wrote it, so "paused" means nothing is
+// executing and a Start is in order. A disk_low pause does not: the run holds
+// its place, checks free space every minute and carries on unprompted, and the
+// operator's move is Stop. Nor does a run whose device cannot be reached: it is
+// as alive as anybody knows, and a second one must not be started beside it.
+// Whatever shows a project as running, or decides that a run claiming to be
+// alive has died, has to count these as a live run — otherwise the dashboard
+// offers Start on a project that is executing, and a run killed while it waited
+// keeps saying it is waiting forever.
 //
 // Deliberately not AutoResumable: the hub restarting a run that is already
 // waiting would put a second harness in the same working tree.
 func (r *Reason) RunWaits() bool {
-	return r != nil && r.Code == CodeDiskLow
+	return r != nil && (r.Code == CodeDiskLow || r.Code == CodeExecutorUnreachable)
 }
 
 // Normalize returns the reason that should be stored against a run in the

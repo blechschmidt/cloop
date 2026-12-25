@@ -268,6 +268,9 @@ type runVerdict struct {
 	// chose and one that happened to them, and only the latter is worth
 	// flagging as something that went wrong (Task 20285).
 	Requested bool
+	// GivenUp reports that the hub let go of the run for a person who pressed
+	// Stop while its device was not answering (Task 57). Requested is set too.
+	GivenUp bool
 	// Unsaved reports that the run stopped itself because the project
 	// database refused its writes (Task 20362), and could not store even
 	// that: the hub records the same reason the run would have.
@@ -286,11 +289,24 @@ type runVerdict struct {
 	// workspace grew past its disk limit (Task 20405). The run is paused, not
 	// retried, and the task it was running goes back to pending saying so.
 	DiskLimit *executor.DiskLimitBreach
+	// AgentGone reports that the run ended because the agent running it on its
+	// device did (Task 57), and Restart what the hub does about it: starts the
+	// run again, or leaves it, saying why. Restart is set by whoever settles
+	// the run (agentGoneVerdict), who knows what it was sent and what came
+	// back.
+	AgentGone bool
+	Restart   *agentRestart
+	// Executor is the id of the executor the run ended on, for the verdicts
+	// whose journal row carries it as a field.
+	Executor string
 }
 
 // stop is what the verdict tells task recovery about why the run ended, or nil
 // when it was not stopped from outside.
 func (v runVerdict) stop() *taskrecover.Stop {
+	if v.Restart != nil {
+		return v.Restart.stop()
+	}
 	b := v.DiskLimit
 	if b == nil {
 		return nil
@@ -319,8 +335,16 @@ func deadRunPauseReason(v runVerdict) pausereason.Reason {
 	if b := v.DiskLimit; b != nil {
 		return diskLimitPause(*b)
 	}
+	if v.GivenUp {
+		return pausereason.New(pausereason.CodeOperator, "run stopped: "+v.Detail)
+	}
 	if v.Requested {
 		return pausereason.New(pausereason.CodeOperator, "run stopped")
+	}
+	if r := v.Restart; r != nil {
+		pr := pausereason.NewUntil(pausereason.CodeExecutorLost, r.detail(), r.At)
+		pr.Restarts = r.Count
+		return pr
 	}
 	if v.Unsaved {
 		return pausereason.New(pausereason.CodeStateNotPersisted, v.Detail)
@@ -373,6 +397,8 @@ func (s *Server) runEnded(workDir string, ex executor.Executor, handleID string)
 	if run, ok := s.trackedRun(workDir); ok && run.handleID == handleID && run.stopRequested {
 		stopAsked = true
 	}
+	// What the hub sent it, which collecting its result forgets.
+	sent, sentKnown := peekSeededDispatch(ex, handleID)
 	// First: a run on an executor that does not share this filesystem kept
 	// its outcomes in its own copy of the project, and everything below reads
 	// this hub's. Merging it before recovery means a task the run left in
@@ -411,6 +437,7 @@ func (s *Server) runEnded(workDir string, ex executor.Executor, handleID string)
 	// since when this member has been following it.
 	run, _ := s.trackedRun(workDir)
 	stopped := stopAsked || (run.handleID == handleID && run.stopRequested)
+	verdict = s.agentGoneVerdict(verdict, ex, sent, sentKnown, merged, stopped)
 	// A stop wins over any restart the hub would make by itself, and is
 	// recorded while this member still follows the run, so that nothing can
 	// start another for the project in between (Task 20516).
@@ -442,6 +469,9 @@ func (s *Server) runEnded(workDir string, ex executor.Executor, handleID string)
 	// before the stop reached it, and the stop stands.
 	if !stopped {
 		s.resumeAtOnceAfter(workDir, seeded, merged, run.tracked)
+		// Nor is a run that ended with its agent over: it is started again a
+		// little later (Task 57).
+		s.startAgainWhenDue(workDir, verdict.Restart)
 		// And a schedule's task that joined this run as it was ending, and
 		// that it never took, gets a run of its own (Task 20547). A run
 		// carried out as a seed is followed by another through its merge
@@ -583,6 +613,12 @@ func verdictFor(st executor.Status, err error) runVerdict {
 		return runVerdict{Detail: "its executor could not say how it ended"}
 	}
 
+	// Not a failure of the run's, whatever its state says: its agent went away
+	// and took it along (Task 57).
+	if st.Outcome == executor.OutcomeAgentRestarted {
+		return runVerdict{Detail: "the agent running it was restarted", AgentGone: true}
+	}
+
 	// Before the signal reading below, which would claim it: a container the
 	// driver stopped at its disk limit was SIGKILLed and exits 137, the very
 	// shape an out-of-memory kill has (Task 20405).
@@ -627,6 +663,28 @@ func verdictFor(st executor.Status, err error) runVerdict {
 	default:
 		return runVerdict{Detail: "it exited without recording an outcome"}
 	}
+}
+
+// agentGoneVerdict completes the verdict on a run that ended with its agent,
+// once its result is merged: with what the hub does about it, or with nothing
+// for a run that was over anyway. One the hub had been asked to stop has
+// stopped, and why it did so before the stop reached it makes no difference; one
+// whose own account says it had finished, or paused for a usage cap, had — its
+// agent went away between that and saying so. Every other verdict is returned as
+// it is.
+func (s *Server) agentGoneVerdict(v runVerdict, ex executor.Executor, d seededDispatch, known bool,
+	merged projectseed.MergeReport, stopped bool) runVerdict {
+	if !v.AgentGone {
+		return v
+	}
+	if stopped {
+		return runVerdict{Detail: v.Detail, Requested: true}
+	}
+	if merged.Ended {
+		return runVerdict{Detail: v.Detail}
+	}
+	v.Restart, v.Executor = s.planAgentRestart(ex, sessionProtocolOf(ex), d, known, merged), ex.ID()
+	return v
 }
 
 // unrequestedKill reports whether a status describes a SIGKILL that cloop did
@@ -734,8 +792,11 @@ func (s *Server) reconcileDeadRun(workDir string, verdict runVerdict) bool {
 	// that an executor was lost.
 	// So is one stopped at its disk limit (Task 20405), for the same reason:
 	// a device's run works on a copy of the project, and the stop has to be
-	// recorded as the project's pause whatever the hub's copy last said.
-	staleStatus := st.ClaimsLiveRun() || verdict.Lost || verdict.DiskLimit != nil
+	// recorded as the project's pause whatever the hub's copy last said. And so
+	// is one that ended with its agent (Task 57), whose pause is also what
+	// starts it again, and one a person gave up while its device was away.
+	staleStatus := st.ClaimsLiveRun() || verdict.Lost || verdict.DiskLimit != nil || verdict.Restart != nil ||
+		verdict.GivenUp
 	if staleStatus {
 		st.SetPaused(deadRunPauseReason(verdict))
 	}
@@ -762,6 +823,13 @@ func (s *Server) reconcileDeadRun(workDir string, verdict runVerdict) bool {
 	if staleStatus && verdict.DiskLimit != nil {
 		logDiskLimitStop(workDir, *verdict.DiskLimit, outcomes)
 		s.broadcastRunState(workDir, false, true)
+	} else if r := verdict.Restart; staleStatus && r != nil {
+		state.LogEventDetails(workDir, state.EventRow{
+			Type:    state.EventSessionFailed,
+			Step:    state.NoStep,
+			Message: r.journal(len(outcomes)),
+		}, r.details(verdict.Executor))
+		s.broadcastRunState(workDir, false, true)
 	} else if staleStatus {
 		logDeadRun(workDir, claimed, verdict, len(outcomes))
 		s.broadcastRunState(workDir, false, true)
@@ -780,9 +848,12 @@ func (s *Server) reconcileDeadRun(workDir string, verdict runVerdict) bool {
 // reason a repair fails.
 func logDeadRun(workDir, claimed string, verdict runVerdict, repaired int) {
 	var b strings.Builder
-	if verdict.Lost {
+	switch {
+	case verdict.Lost:
 		b.WriteString("The run stopped with its executor")
-	} else {
+	case verdict.GivenUp:
+		b.WriteString("The run was stopped")
+	default:
 		b.WriteString("The run ended without recording an outcome")
 	}
 	if verdict.Detail != "" {

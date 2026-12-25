@@ -1033,7 +1033,8 @@ var registry = []Entry{
 		Home:   HomeControlPlane,
 		Entity: "executor_session",
 		Trigger: "The hub member holding an edge agent's live session undoes a failover claim nothing replaced: the agent " +
-			"beat within its deadline and says the claimed workload is still running.",
+			"beat within its deadline and says the claimed workload is still running. Or the claim is on a run that waits " +
+			"for its device, which has the project's only working copy, and was made before the wait's time was up.",
 		Payload: []string{
 			"session_id", "executor_id", "handle_id", "claimed", "claimed_at", "attempt", "project_path", "reason",
 		},
@@ -1042,7 +1043,8 @@ var registry = []Entry{
 		Note: "`claimed` is the state the claim recorded (requeued or failover_exhausted) and `claimed_at` when. " +
 			"The session is running again and the run continues where it was. A claim like this comes from a process " +
 			"that could not see the agent: most often a hub serving the same database outside the cluster, such as an " +
-			"older build left running beside a newer one. Its executor.failover row precedes this one.",
+			"older build left running beside a newer one. `reason` says which of the two it was. Its executor.failover " +
+			"row precedes this one.",
 	},
 
 	// ── executor_pool ──────────────────────────────────────────────────────

@@ -288,9 +288,12 @@ On a graceful stop (SIGTERM, a rolling update), a member releases what it holds
 on the way out, so adoption starts at once. After a crash it starts when the
 member is judged dead: within a heartbeat on the same machine, after 20 seconds
 elsewhere. If the dead member was the leader, a run only the leader can adopt
-waits for a new leader. A run whose owner is gone and that no member can adopt
-yet (its agent hasn't reconnected) keeps its project busy for two minutes, then
-is recovered like any run whose process is gone.
+waits for a new leader. A run whose owner is gone and whose agent hasn't
+reconnected keeps its project busy meanwhile, and after a minute the leader
+adopts it, although it can't reach it either: the run then
+[waits for its device](executors.md#a-run-waits-for-the-device-its-project-is-on-task-57)
+or is failed over, like that of any device that stopped answering. The member
+the agent connects to in the end takes it over from the leader.
 
 An adopter that finds the workload gone or finished settles the run as the
 owner would have. A run that was claimed but never dispatched (the member died
@@ -503,6 +506,9 @@ own watcher finds the claim in the session store, within ten seconds. A run whos
 failover claimed is never adopted. If nothing replaces the run, the member that
 followed it pauses the project with the reason `executor_lost`. See
 [the replacement is the project's run](executors.md#the-replacement-is-the-projects-run-task-20396).
+A run whose project is on the lost device alone is not claimed:
+[it waits](executors.md#a-run-waits-for-the-device-its-project-is-on-task-57)
+for the device, on whichever member the device's agent connects to next.
 
 ---
 

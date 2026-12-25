@@ -99,6 +99,9 @@ func startExecutorSupervisor(dir string) {
 		executor.WithSessionStore(sched),
 		executor.WithEventSink(sched),
 		executor.WithFailoverHandler(failoverHandler(dir)),
+		// A run whose working copy is on its device waits for the device, and
+		// its project is told so (Task 57).
+		executor.WithHoldHandler(holdHandler(dir)),
 		// The cap is read from the hub's configuration at each claim (Task
 		// 20391): hub-scope, so a per-instance overlay applies.
 		executor.WithFailoverLimit(failoverLimit),
@@ -215,7 +218,15 @@ func closeSession(dir, sessionID, state string) {
 // other tests' watchers read it.
 var runProgressMinWrite atomic.Int64
 
-func init() { runProgressMinWrite.Store(int64(time.Second)) }
+// workloadWatchLimit is how long a workload is watched before its driver is asked
+// whether it is still there, by whoever waits for its end: its session here, its
+// leases in executor.go. Atomic for the same reason.
+var workloadWatchLimit atomic.Int64
+
+func init() {
+	runProgressMinWrite.Store(int64(time.Second))
+	workloadWatchLimit.Store(int64(24 * time.Hour))
+}
 
 // recordRunningTasks stores the tasks a session's run last announced, for the
 // failover that needs them if the node is lost. Best-effort: a write that
@@ -251,15 +262,26 @@ func recordedRunningTasks(dir, sessionID string) []int {
 // driver closing the channel is exactly the moment the workload is done — and
 // falls back to polling for drivers that cannot stream. Both paths are bounded
 // so a lost workload cannot leave a session "running" forever, which would make
-// the node look permanently busy and stop it draining.
+// the node look permanently busy and stop it draining: every workloadWatchLimit
+// the driver is asked, and one that cannot account for the workload ends the
+// session.
+//
+// It used to end there whatever the driver would have said. A run in its second
+// day then had no session: it was not failed over when its device was lost, nor
+// did its project say that it waits for the device (Task 57).
 func watchSessionExit(dir string, ex executor.Executor, handleID, sessionID string) {
 	defer recoverGoroutine("executor session watch: " + sessionID)
 	if sessionID == "" {
 		return
 	}
+	for !watchSession(dir, ex, handleID, sessionID) {
+	}
+}
 
-	const maxWatch = 24 * time.Hour
-	ctx, cancel := context.WithTimeout(context.Background(), maxWatch)
+// watchSession watches a workload for workloadWatchLimit at most, closes its
+// session if it is over, and reports whether it is.
+func watchSession(dir string, ex executor.Executor, handleID, sessionID string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(workloadWatchLimit.Load()))
 	defer cancel()
 
 	terminal := statedb.ExecutorSessionFinished
@@ -335,6 +357,11 @@ func watchSessionExit(dir string, ex executor.Executor, handleID, sessionID stri
 	statusCtx, statusCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer statusCancel()
 	if st, err := ex.Status(statusCtx, handleID); err == nil {
+		if ctx.Err() != nil && !st.State.Terminal() {
+			// Still at it, or on a device that is not answering, which the
+			// supervisor gives up when it is time to.
+			return false
+		}
 		if st.State == executor.StateExited && st.ExitCode == 0 {
 			terminal = statedb.ExecutorSessionFinished
 		} else {
@@ -342,6 +369,7 @@ func watchSessionExit(dir string, ex executor.Executor, handleID, sessionID stri
 		}
 	}
 	closeSession(dir, sessionID, terminal)
+	return true
 }
 
 // ----------------------------------------------------------------- failover

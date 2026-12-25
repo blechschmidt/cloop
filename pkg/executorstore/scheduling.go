@@ -397,6 +397,11 @@ type HandleLoss struct {
 	Successor         string
 	SuccessorExecutor string
 	SuccessorHandle   string
+	// OnlyCopy reports, for a claimed session, that its workload works in the
+	// only working copy of its project there is
+	// (executor.Workspace.OnlyOnExecutor): a session the supervisor leaves with
+	// its executor for executor.DefaultHoldLimit before it claims it.
+	OnlyCopy bool
 }
 
 // Claimed reports whether the failover claim took the session off its
@@ -429,6 +434,7 @@ func (s *Scheduler) LossOfHandle(executorID, handleID string) (HandleLoss, error
 		return out, nil
 	}
 	out.ClaimedAt = row.UpdatedAt
+	out.OnlyCopy = unmarshalSpec(row.SpecJSON).Workspace.OnlyOnExecutor()
 	next, ok, err := s.db.ExecutorSessionSuccessor(row.ID)
 	if err != nil {
 		return HandleLoss{}, fmt.Errorf("executorstore: %w", err)

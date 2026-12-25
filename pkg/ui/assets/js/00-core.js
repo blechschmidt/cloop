@@ -1203,6 +1203,7 @@ const pauseReasonLabels = {
   readers_changed: 'a project it reads stopped listing it',
   work_added: 'work was added while it ran',
   customer_budget: "held by its customer's budget",
+  executor_unreachable: 'waiting for its executor',
 };
 
 // pauseReasonText renders a pause reason as one line of prose:
@@ -1238,9 +1239,12 @@ function isActiveRunStatus(status) {
 }
 
 // runWaits: a disk_low pause is held by a live run that resumes by itself once
-// there is space again (Task 20381), so its project offers Stop, not Start.
+// there is space again (Task 20381), and executor_unreachable is how the hub
+// shows a run whose device is not answering and that waits for it (Task 57). The
+// project of either offers Stop, not Start.
 function runWaits(s) {
-  return !!s && s.status === 'paused' && !!s.pause_reason && s.pause_reason.code === 'disk_low';
+  return !!s && s.status === 'paused' && !!s.pause_reason &&
+    (s.pause_reason.code === 'disk_low' || s.pause_reason.code === 'executor_unreachable');
 }
 
 // statusParts is statusBadge's class and wording, for a caller that restyles

@@ -60,6 +60,15 @@ type Outcome string
 // past its disk limit. Status.DiskLimit carries the measurement.
 const OutcomeDiskLimit Outcome = "disk_limit"
 
+// OutcomeAgentRestarted: the workload ended because the agent that ran it did
+// (Task 57). Its service was restarted by a system update, an upgrade or a
+// crash, or its machine was rebooted, and the process went with it. Nothing the
+// workload did is why, which is what tells a run that may simply be carried on
+// from one that failed. Said by the agent that comes up afterwards, which finds
+// the workload in its predecessor's ledger, and concluded by the hub for one
+// that comes up knowing nothing of it.
+const OutcomeAgentRestarted Outcome = "agent_restarted"
+
 // Disk limit sources: where the limit a workload was held to came from, so the
 // message that stops it can say whom to ask for more.
 const (
@@ -257,6 +266,21 @@ const (
 	// the arithmetic on it overflows.
 	maxBreachBytes = int64(1) << 50
 )
+
+// SanitizeOutcome bounds the outcome a remote agent's status frame claims for a
+// workload that ended in state. A disk-limit stop is held to
+// SanitizeDiskOutcome. That its agent was restarted is taken from a workload
+// that failed and from no other: one that exited has an exit code to be judged
+// by, whatever else its frame says. Anything else is dropped.
+func SanitizeOutcome(state State, o Outcome, b *DiskLimitBreach) (Outcome, *DiskLimitBreach) {
+	if o == OutcomeAgentRestarted {
+		if state != StateFailed {
+			return "", nil
+		}
+		return OutcomeAgentRestarted, nil
+	}
+	return SanitizeDiskOutcome(o, b)
+}
 
 // SanitizeDiskOutcome bounds a status's disk-limit account where the hub did
 // not produce it — a remote agent's status frame. An outcome the hub does not

@@ -581,7 +581,9 @@ and leaves podman out, naming
 `sudo cloop executor agent install --upgrade --podman`, when it cannot.
 Because each sandbox's cgroup sits inside the agent's, stopping or restarting
 the agent (an upgrade does) ends its podman sandboxes, as it ends its host
-payloads. A daemon's containers belong to the daemon and outlive the agent.
+payloads. A daemon's containers belong to the daemon and outlive the agent; the
+agent that starts next stops them ([an agent restarted
+mid-run](#an-agent-restarted-mid-run-task-57)).
 Podman's containers also run under the unit's own syscall filter, so a
 debugger or `strace` inside one (ptrace is not in `@system-service`), or a
 32-bit image (`SystemCallArchitectures=native`), fails with EPERM where it
@@ -1878,14 +1880,16 @@ tree is sent. Three consequences:
 - **The directory is kept.** The name is deterministic and the agent doesn't
   wipe it, so a repository cloned by one task is still there for the next. This
   is the only kind for which `WorkspaceKind.KeepsWorkDir()` is true. The
-  previous dispatch's `.cloop/state.db` is not kept: writing the seed removes
-  it, so the run loads the plan as the hub has it now. A newer seed is not
-  enough on its own, because `cloop run` opens the project database before it
-  compares the two; without the removal, a task reset on the hub would stay
-  failed on the device. Removing the database loses nothing, because the run
-  that wrote it sent its outcome back when it ended
+  previous dispatch's `.cloop/state.db` is not left in place: writing the seed
+  moves it to `.cloop/previous-run/`, so the run loads the plan as the hub has
+  it now. A newer seed is not enough on its own, because `cloop run` opens the
+  project database before it compares the two; with the old database still
+  there, a task reset on the hub would stay failed on the device. The run that
+  wrote it has normally sent its outcome back
   ([below](#the-project-comes-back-task-20339)), and nothing prepares the
-  directory while a run is still working in it (next point).
+  directory while a run is still working in it (next point). When neither held,
+  the database was the only record of what the run had done, and it used to be
+  deleted. The last one is now kept until the next run replaces it.
 - **A run holds the directory until it ends.** The dashboard also runs short
   cloop commands on the project's executor: the Requirements tab reads the
   spec file when it opens, and Split, Revise, the blocker analysis, the plan
@@ -2413,6 +2417,11 @@ row, with its cost rows booked once), lands a feature's commits by fast-forward
 or keeps them on `cloop/returned/…`, and settles it. What the dispatching
 process held only in memory is taken over too:
 
+- **What the run had reported.** The run's last report is kept in
+  `executor_handle_reports` (migration `0124`) from the moment it arrives until
+  it is merged or the run is abandoned. The adopting process goes on showing the
+  plan, and has it to merge if the run ends without another word
+  ([an agent restarted mid-run](#an-agent-restarted-mid-run-task-57)).
 - **The run's secret lease.** Leases are recorded in `secret_leases` (ids and
   names, never values) under the hub process that holds them, and the owner row
   names the run's lease. The adopting process takes it over: the same lease id,
@@ -2479,7 +2488,9 @@ So while a seeded workload runs, the device also reports the plan as it stands.
 **A report is the plan and nothing else.** No steps, no journal rows, no cost
 rows, no attached files, and no project status: it is made every few seconds
 from a database the harness is still writing, and everything left out is
-reported in full by the run's own outcome. An unchanged plan is not sent twice.
+reported in full by the run's own outcome. An unchanged plan is not sent twice
+on one connection. It is sent once on every new one, because the hub at the
+other end may be a new process that has not heard it.
 
 **Whichever button started the run.** What decides that a seeded run is in
 flight is the handle this member tracks — recorded by every dispatch path,
@@ -2535,6 +2546,75 @@ v32 refuses any `project_result` for a handle it has not seen finish, so the
 agent sends no report on such a session and the run's plan appears when it
 settles, as before. A device too old to report leaves the dashboard exactly as
 it was.
+
+### An agent restarted mid-run (Task 57)
+
+A host payload ends with the agent's unit, so a run ends when its agent is
+restarted: by a system update, an upgrade, a crash or a reboot. The agent that
+came up next used to know nothing of it. It had the run's working copy in front
+of it, with the finished tasks, their steps, their cost and their files, and
+said nothing. The hub concluded a heartbeat later that the run was gone and
+merged the last progress report it held, which was none if the hub itself had
+been restarted since the plan last changed. The project then stood still, with
+no pause and no reason, and its next run would have deleted the device's
+database, the only record of the work.
+
+**The agent keeps a ledger of what it runs** (`pkg/executor/agent/runledger.go`):
+a directory `.cloop-runs/` under its work root, readable by its own user only,
+with a file per workload and one per process or container started for it. They
+name the hub's handle, the workload's directory, the project seed its changes
+are measured against and the directories its credential files are in, but hold
+no credential. Each is written before what it describes exists and removed when
+that is over and the hub knows. The next agent reads the ledger before it
+connects, and for each run whose agent is gone:
+
+1. offers the run in its hello, so the hub doesn't write it off;
+2. stops what is left of the payload. A host process normally died with the
+   unit, but a daemon's container is still working, unwatched, in the project's
+   directory. A process is recognised by its start time and boot, as in
+   [rehydration](#what-each-driver-can-and-cannot-recover), never by its pid
+   alone;
+3. destroys the credential files leased to it;
+4. reads the outcome back from the working copy and sends it, like any other
+   ([above](#the-project-comes-back-task-20339)), with the status failed and
+   the outcome `agent_restarted`.
+
+An entry whose agent is still running is left alone. An executor pool's runner
+keeps no ledger, because it is replaced and never restarted. For an agent from
+before the ledger, the hub draws the same conclusion from the agent's silence
+and merges the last report, so the plan survives but the run's steps, spend and
+files stay on the device.
+
+**The hub starts the run again** (`pkg/ui/agent_restart.go`). Nothing the run
+did is known to have ended it, so there is nothing for a person to decide. The
+task it was working on goes back to pending, without a failure counted against
+it, and the project is paused `executor_lost` with the time it resumes: 15
+seconds later the first time in a row, 10 minutes the second and 30 after that,
+because system updates come in batches that can restart the service again. The
+restart takes the automatic resume's path and acts for the person who started
+the run. Stop cancels it.
+
+A payload can also be what takes its agent down, so the hub counts the restarts
+in a row in which no task was finished, and stops at
+`executors.failover.max_attempts`, the limit it moves a run off a lost executor
+by; 0 turns the restart off. The count travels with the run's provenance, and a
+finished task sets it back. These are left to a person, and the pause says why:
+
+- a feature's run, or one whose work is pushed when it ends
+  (`executors.write_back: push`): its commits are on the device, and another run
+  would be given the repository without them;
+- a run on an executor pool, whose runs are queued only when somebody starts
+  them;
+- a run whose agent is older than protocol v32 and never said what it had done.
+
+A run somebody pressed Stop on is stopped, and one whose own account says it had
+finished, or had paused by itself, is settled as that.
+
+`tests/e2e/agentrestart_test.go` runs a project whose plan is made on the
+device, restarts the hub, kills the agent and its payload the way systemd stops
+a unit, starts the agent again, and checks that the finished task and its
+steps, cost and file are on the hub once, and that the run goes on with the next
+task by itself.
 
 ### Kubernetes: the seed in a Secret, the outcome in the log (Task 20402)
 
@@ -2939,7 +3019,7 @@ unit-tested without waiting for real time to pass.
 | --- | --- | --- |
 | `ready` | yes | continues |
 | `degraded` | yes, but ranked below ready | continues |
-| `unreachable` | no | **failed over** |
+| `unreachable` | no | **failed over**, or [waited for](#a-run-waits-for-the-device-its-project-is-on-task-57) when its project's working copy is on that executor alone |
 | `cordoned` | no | continues; an edge device's leases are taken back |
 | `draining` | no | continues; the node is being retired, and an edge device's leases are taken back |
 
@@ -3006,6 +3086,41 @@ operators to ignore the log.
 
 Sessions live in `executor_sessions` and health in `executor_health` (migrations
 `0013`, `0014`), so both survive a hub restart.
+
+### A run waits for the device its project is on (Task 57)
+
+Failover assumes that another executor can do the run's work. Any can when the
+tree is fetched from somewhere. A [project with no repository of its
+own](#projects-with-no-repository-of-their-own-task-20324) has its working copy
+on one device and nowhere else, and so does a project whose copy a move placed
+there (`Workspace.OnlyOnExecutor`). Moved to another executor, such a run
+started in an empty directory from the plan as the hub had it before the run,
+and the project had two working copies that knew nothing of each other. Given
+up without a replacement, it was killed when the device came back, although it
+had often worked on through the whole outage.
+
+So the supervisor doesn't claim such a session (`pkg/executor/hold.go`). The run
+waits for its device, and what the device says when it is back decides. Either
+the run was working all along, and the hub follows it on from where it stopped
+hearing, or the device was restarted, and the run is
+[started again](#an-agent-restarted-mid-run-task-57). In the meantime:
+
+- The project is shown as paused, "waiting for its executor"
+  (`executor_unreachable`), with **Stop** instead of Run. That is a view of a
+  live run, read from the device's link and health, and is never stored. The
+  event history gets a `failover` row when the wait begins and one when it ends.
+- The run keeps its leases, because it may be using them. Revoking the device,
+  or a grant, takes them back as usual.
+- The wait outlives the hub process. A hub that comes up while the device is
+  away adopts the run once the device has had a minute to connect, and waits on
+  ([hub cluster](hub-cluster.md#runs-agents-and-failover)).
+- **Stop** ends the wait. The hub lets go of the run, merges its last report,
+  and tells the device to end the run when it is back.
+- After 24 hours (`executor.DefaultHoldLimit`) the run is given up, and the
+  project is paused `executor_lost`. No replacement is looked for then either.
+
+An executor pool's runner is not waited for: whatever connects after it is
+another runner.
 
 ### The failover cap and the node-killer quarantine (Task 20391)
 
@@ -3148,7 +3263,12 @@ device is away.
   one unreachable whenever its probes run out. Without this check, every run on
   a device longer than that process's probe cycle was killed and its project
   paused, while the device was healthy. Any answer short of the agent's own
-  word leaves the claim standing.
+  word leaves the claim standing, with one exception: such a hub knows nothing
+  of a run that [waits for its
+  device](#a-run-waits-for-the-device-its-project-is-on-task-57), so a claim on
+  one from before the wait's time is up is undone although the device is away.
+  Its marks in `executor_health` are not taken over either: a supervisor fails
+  sessions over, or says that a device is back, on what its own probes found.
 - **Restricted executors and the hub's own host.** An executor with an access
   list is checked against the claims of the person starting a run, and a
   failover starts the run on nobody's behalf. So placement skips every
@@ -3926,6 +4046,8 @@ It writes these files and nothing else:
 | `/etc/systemd/system/cloop-executor.service` | `0644` | the unit, with **no credential** in it |
 | `/etc/systemd/system/cloop-executor.service.d/10-packet-filter.conf` | `0644` | the one relaxation: `CAP_NET_ADMIN` and `AF_NETLINK`, so the agent can install a sandbox's firewall (not written with `--packet-filter=false`) |
 | `/etc/systemd/system/cloop-executor.service.d/11-host-sandbox.conf` | `0644` | only on a device whose unit predates the Landlock grant: written by `--upgrade`, and removed by a full install, whose unit carries the grant itself |
+| `/etc/systemd/system/cloop-executor.service.d/13-restart-guard.conf` | `0644` | only on a device whose unit predates `OOMPolicy=continue`: written by `--upgrade`, and removed by a full install, whose unit has the line itself |
+| `/etc/needrestart/conf.d/cloop-executor.conf` | `0644` | only on a device with needrestart, and for a unit in `/etc/systemd/system`: tells it not to restart the agent after a package upgrade |
 | `/etc/systemd/system/cloop-executor.service.d/30-sandbox.conf` | `0644` | only with `--sandbox host` or `--sandbox container`: the device's own limit on where payloads run, which the hub cannot change (see [A limit set on the device itself](#a-limit-set-on-the-device-itself)) |
 | `/var/lib/cloop-executor/enrollment` | `0600` | the enrollment bundle, owned by the service user |
 
@@ -3958,6 +4080,17 @@ grant existed has the symptom, so `--upgrade` writes
 without being asked and whether or not the binary changes; the hub refuses
 such a device's runs with the same remedy in the message, and the Executors
 panel says so on the device's card.
+
+Two settings keep the device from ending its own runs, which live in the agent's
+unit and end with it (`pkg/executor/install/restartguard.go`). `needrestart`,
+which Debian and Ubuntu run after package upgrades, unattended ones included,
+restarts every service with a process that still maps a replaced library. The
+agent is a static binary, but its payloads are ordinary programs in the same
+unit, so a libc update restarted the agent exactly when it had a run.
+`/etc/needrestart/conf.d/cloop-executor.conf` takes it out; needrestart goes on
+listing the service. And `OOMPolicy=continue` keeps systemd from stopping the
+whole unit, its default, when the kernel kills one process of it for memory.
+Neither grants the agent anything. `--uninstall` removes both.
 
 The packet-filter drop-in is the installer's only relaxation. It is a separate
 file so that the unit is byte-identical with or without it, an upgrade can add
@@ -4256,7 +4389,7 @@ that an upgrade keeps and only an explicit flag changes:
   carries out upgrades the hub asks for (see below). `--channel edge` installs
   it too unless told otherwise, and a fresh install has it by default.
 
-The Landlock grant is the one exception to "only an explicit flag changes it".
+The Landlock grant is an exception to "only an explicit flag changes it".
 An upgrade writes `11-host-sandbox.conf` whenever the device's unit does not
 already allow the three Landlock calls, whether or not the binary changes, and
 restarts the agent — and rolls both back together if it does not come back.
@@ -4264,12 +4397,16 @@ There is no flag to withhold it, because withholding it makes the device refuse
 every payload the hub asks it to confine rather than making it safer: a
 ruleset's three syscalls can only take rights away from what the agent starts.
 A device whose unit was rendered by a release that already grants them sees no
-change.
+change. What keeps the device from restarting the agent under its runs
+(`13-restart-guard.conf` and needrestart's `cloop-executor.conf`, above) is the
+other exception, and is written the same way when it is missing. An `OOMPolicy=`
+or a needrestart file that is already there is left as it is.
 
-The helper that carries out an upgrade the hub asked for runs the *installed*
-binary, so a device installed before the grant picks it up on the upgrade after
-the one that lands a binary with this code. An operator who wants it in one
-step runs the new binary's own installer on the device:
+These reach a device only through an `--upgrade` run on it. The helper that
+carries out an upgrade the hub asked for sees `/etc` read-only: it replaces the
+binary, leaves the files out, and says so in its journal. (It used to fail the
+whole upgrade over the first of them.) Run the new binary's own installer on the
+device once:
 `/tmp/cloop-new executor agent install --upgrade --from /tmp/cloop-new`.
 
 #### Upgrades the hub asks for: the remote-upgrade helper

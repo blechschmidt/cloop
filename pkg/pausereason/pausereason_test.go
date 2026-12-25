@@ -68,6 +68,11 @@ func TestAutoResumableOnlyForARolledOverUsageCap(t *testing.T) {
 		// So does work added on the hub while a run was out (Task 20516).
 		{"work added", ptr(NewUntil(CodeWorkAdded, "task #4 was added here while the run was out", past)), true},
 		{"work added with no resume time", ptr(New(CodeWorkAdded, "added")), false},
+		// And a run whose agent was restarted under it and is back (Task 57),
+		// which is not a run whose executor is gone.
+		{"agent restarted", ptr(NewUntil(CodeExecutorLost, "the agent on edge-1 was restarted", past)), true},
+		{"agent restarted a moment ago", ptr(NewUntil(CodeExecutorLost, "the agent on edge-1 was restarted", future)), false},
+		{"executor lost", ptr(New(CodeExecutorLost, "edge-1 stopped answering")), false},
 
 		// Every other code needs a human. Resuming these on a timer would
 		// override the very decision that stopped the run — which is the
@@ -158,7 +163,7 @@ func TestCodesOrder(t *testing.T) {
 		"idle", "operator", "stale", "state_not_persisted",
 		"uncommitted_work", "disk_low", "executor_lost", "disk_limit",
 		"starter_unavailable", "pool_capacity", "readers_changed",
-		"work_added", "customer_budget",
+		"work_added", "customer_budget", "executor_unreachable",
 	}
 	got := Codes()
 	if len(got) != len(want) {
@@ -232,17 +237,18 @@ func TestDiskLimitWaitsForAHuman(t *testing.T) {
 	}
 }
 
-// TestRunWaitsOnlyForDiskLow: a disk_low pause is the one a live run holds.
+// TestRunWaitsOnlyForDiskAndDevice: a disk_low pause is one a live run holds,
+// and executor_unreachable is how a run is shown whose device is not answering.
 // Every other code is written by a run on its way out, and treating one of
 // them as live would keep a dead project showing Stop.
-func TestRunWaitsOnlyForDiskLow(t *testing.T) {
+func TestRunWaitsOnlyForDiskAndDevice(t *testing.T) {
 	var nilReason *Reason
 	if nilReason.RunWaits() {
 		t.Error("a nil reason claims a waiting run")
 	}
 	for _, c := range Codes() {
 		r := New(c, "")
-		if got, want := r.RunWaits(), c == CodeDiskLow; got != want {
+		if got, want := r.RunWaits(), c == CodeDiskLow || c == CodeExecutorUnreachable; got != want {
 			t.Errorf("Reason{%q}.RunWaits() = %v, want %v", c, got, want)
 		}
 	}
@@ -265,6 +271,8 @@ func TestResumedAtOnceIsTheHubsOwnRestarts(t *testing.T) {
 		{"work added", ptr(NewUntil(CodeWorkAdded, "task #4 was added", now)), true},
 		{"readers changed", ptr(NewUntil(CodeReadersChanged, "changed", now)), true},
 		{"work added with no resume time", ptr(New(CodeWorkAdded, "added")), false},
+		{"agent restarted", ptr(NewUntil(CodeExecutorLost, "the agent on edge-1 was restarted", now)), true},
+		{"executor lost", ptr(New(CodeExecutorLost, "edge-1 stopped answering")), false},
 		{"usage cap", ptr(NewUntil(CodeUsageCap, "5-hour cap reached", now)), false},
 		{"idle", ptr(NewUntil(CodeIdle, "every runnable task is finished", now)), false},
 	}

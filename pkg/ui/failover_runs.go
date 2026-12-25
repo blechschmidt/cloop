@@ -642,6 +642,10 @@ func lostRunDetail(ev executor.FailoverEvent, out failoverOutcome, cause error) 
 	switch {
 	case ev.Exhausted:
 		return exhaustedDetail(ev.From, redispatchCount(ev.Session))
+	case errors.Is(ev.Err, executor.ErrWorkingCopyOnExecutor):
+		// It waited for the device as long as runs do (Task 57).
+		return fmt.Sprintf("executor %s has not answered since %s, and the project's working copy is there and "+
+			"nowhere else; press Run once the device is back", ev.From, ev.Unreachable.UTC().Format("2006-01-02 15:04 MST"))
 	case len(out.Quarantined) > 0:
 		return fmt.Sprintf("executor %s stopped answering; task %s is quarantined as a suspected node killer",
 			ev.From, joinTaskIDs(out.Quarantined))
@@ -956,21 +960,20 @@ func agentBacked(ex executor.Executor) bool {
 // the runs on them. On that host it stopped one long run on the same device
 // four times in three hours.
 //
-// It reports whether the claim was refuted. Anything short of the agent's own
-// word — no session here, a beat past its deadline, a status that cannot be
+// Such a process is also wrong about a run that waits for a device that really
+// is away (executor_hold.go, Task 57): it knows nothing of waiting. A claim on
+// one from before its time is up is refuted without the agent.
+//
+// It reports whether the claim was refuted. Anything else short of the agent's
+// own word — no session here, a beat past its deadline, a status that cannot be
 // read or is not running, a replacement already recorded — leaves the claim
 // standing, and the caller gives the run up as before.
 func (s *Server) refuteLostRunClaim(run dispatchedRun, loss executorstore.HandleLoss) bool {
 	if loss.SessionID == "" || !loss.Claimed() || loss.Replaced() || run.handleID == "" || !agentBacked(run.ex) {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), claimCheckTimeout)
-	defer cancel()
-	if err := run.ex.HealthCheck(ctx); err != nil {
-		return false
-	}
-	st, err := run.ex.Status(ctx, run.handleID)
-	if err != nil || st.State.Terminal() || st.State == executor.StateUnknown {
+	reason, wrong := claimIsWrong(run, loss)
+	if !wrong {
 		return false
 	}
 	sched, db, err := newScheduler(controlPlaneDir())
@@ -978,8 +981,6 @@ func (s *Server) refuteLostRunClaim(run dispatchedRun, loss executorstore.Handle
 		return false
 	}
 	defer db.Close()
-	reason := fmt.Sprintf("agent %s is connected and beating, and says workload %s is %s",
-		run.ex.ID(), run.handleID, st.State)
 	refuter := sched.WithActor("ui")
 	// A restore that matches nothing is read back from the store: a
 	// replacement recorded first means the claim stands; a session running
@@ -996,10 +997,10 @@ func (s *Server) refuteLostRunClaim(run dispatchedRun, loss executorstore.Handle
 			return false
 		}
 		if restored {
-			s.log().Warn("executor", 0, "undid a failover claim on a run whose executor is answering: "+
-				"a process that cannot see the agent claimed it, most likely a hub outside this cluster sharing its database",
+			s.log().Warn("executor", 0, "undid a failover claim on a run that is not lost: "+
+				"most likely a hub outside this cluster sharing its database made it",
 				map[string]interface{}{"executor": run.ex.ID(), "handle": run.handleID, "session": loss.SessionID,
-					"claimed": loss.State, "claimed_at": loss.ClaimedAt.UTC().Format(time.RFC3339)})
+					"claimed": loss.State, "claimed_at": loss.ClaimedAt.UTC().Format(time.RFC3339), "reason": reason})
 			return true
 		}
 		now, err := sched.LossOfHandle(run.ex.ID(), run.handleID)
@@ -1011,6 +1012,30 @@ func (s *Server) refuteLostRunClaim(run dispatchedRun, loss executorstore.Handle
 		}
 	}
 	return false
+}
+
+// claimIsWrong reports whether the claim that took run off its executor is known
+// here to be wrong, and why: the agent says otherwise, or the run waits for it
+// and had not waited its time out when it was claimed.
+func claimIsWrong(run dispatchedRun, loss executorstore.HandleLoss) (string, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), claimCheckTimeout)
+	defer cancel()
+	if err := run.ex.HealthCheck(ctx); err != nil {
+		if !loss.OnlyCopy || executor.IsEphemeral(run.ex) {
+			return "", false
+		}
+		h := schedulingHealth(run.ex.ID())
+		if h.State == executor.NodeUnreachable && loss.ClaimedAt.Sub(h.StateChangedAt) >= executor.DefaultHoldLimit {
+			return "", false
+		}
+		return fmt.Sprintf("the project's only working copy is on agent %s, and the run waits for it", run.ex.ID()), true
+	}
+	st, err := run.ex.Status(ctx, run.handleID)
+	if err != nil || st.State.Terminal() || st.State == executor.StateUnknown {
+		return "", false
+	}
+	return fmt.Sprintf("agent %s is connected and beating, and says workload %s is %s",
+		run.ex.ID(), run.handleID, st.State), true
 }
 
 // maybeSweepLostRuns runs sweepLostRuns at most every lostRunSweepInterval.
@@ -1134,6 +1159,13 @@ func journalLost(projectPath string, ev executor.FailoverEvent, cause error, run
 	d := failoverDetails(ev)
 	msg := fmt.Sprintf("Executor %s was lost and the run was not re-dispatched: %s. The project is paused; "+
 		"bring the executor back or bind the project to another, then press Run.", ev.From, why)
+	if errors.Is(cause, executor.ErrWorkingCopyOnExecutor) {
+		// Bound elsewhere, the project would start in an empty directory.
+		msg = fmt.Sprintf("Executor %s was lost: it has not answered since %s, which is as long as a run waits for the "+
+			"device its project's working copy is on. The project is paused. Bring %s back, then press Run. Another "+
+			"executor would start the project in an empty directory.", ev.From,
+			ev.Unreachable.UTC().Format("2006-01-02 15:04 MST"), ev.From)
+	}
 	if su, ok := errStarterUnavailable(cause); ok {
 		// A replacement was there to take the run, and was refused because
 		// it could not act for its starter (Task 20443).

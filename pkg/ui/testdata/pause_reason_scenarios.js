@@ -204,6 +204,25 @@ const scenarios = {
     };
   },
 
+  // A run whose device is not answering waits for it (Task 57): as alive as
+  // anybody knows, so the button is Stop, which is also how a person ends the
+  // wait.
+  async device_waiting() {
+    const st = clone(PROJECT);
+    st.pause_reason = {code: 'executor_unreachable', detail: 'executor worker has not answered since 2026-12-25 06:12 UTC'};
+    await boot(st);
+    const badge = document.getElementById('statusBadge');
+    const runBar = document.getElementById('tasksRunStatus');
+    return {
+      badge: badge ? (badge.innerHTML || '') : '',
+      html: JSON.stringify({
+        stop: document.getElementById('ctrlStop').style.display,
+        run: document.getElementById('ctrlRun').style.display,
+        bar: runBar ? (runBar.innerHTML || '') : '',
+      }),
+    };
+  },
+
   // The same pause with no detail of its own still reads as prose.
   async disk_low_bare() {
     const st = clone(PROJECT);

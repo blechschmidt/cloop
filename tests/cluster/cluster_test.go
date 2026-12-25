@@ -118,6 +118,9 @@ type world struct {
 	// overlay, when set, is a member's instance configuration, written as
 	// .cloop/config.ui-<port>.yaml before the member starts.
 	overlay func(port int) string
+	// forgeCA is the certificate of the server the project's repository is on,
+	// when it has one (giveProjectARepository).
+	forgeCA string
 }
 
 type hub struct {

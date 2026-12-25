@@ -234,6 +234,9 @@ func (e *Executor) adopt(persisted executor.HandleRecord) {
 	e.pruneLocked()
 	e.mu.Unlock()
 
+	// What the run last said of its project (Task 57): see projectresult.go.
+	e.restoreReport(hs)
+
 	// Restore the lease→handle index from the persisted bindings, so a
 	// revocation issued after this restart still finds the workload. A row
 	// that did not record them marks the handle unresolved instead, and every

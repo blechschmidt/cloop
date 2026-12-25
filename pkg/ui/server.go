@@ -4379,6 +4379,11 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 	}
 	d := s.interruptRun(workDir)
 	if msg, failed := d.failure(); failed {
+		// A run on a device that is not answering is let go of (Task 57).
+		if answer, ok := s.giveUpUnreachableRun(workDir, d.ExecutorErr); ok {
+			jsonOK(w, map[string]interface{}{"ok": true, "message": answer})
+			return
+		}
 		jsonOK(w, map[string]interface{}{"ok": false, "message": msg})
 		return
 	}
@@ -4651,18 +4656,12 @@ func (s *Server) handleTaskAdd(w http.ResponseWriter, r *http.Request) {
 		ps.PMMode = true
 	}
 
-	maxID, maxPri := 0, 0
-	for _, t := range ps.Plan.Tasks {
-		if t.ID > maxID {
-			maxID = t.ID
-		}
-		if t.Priority > maxPri {
-			maxPri = t.Priority
-		}
-	}
+	// After everything the dashboard shows, which while a run works on a
+	// device is more than the hub's copy holds (task_numbers.go).
+	newID, last := s.newTaskPlace(s.resolveWorkDir(r), ps)
 	priority := req.Priority
 	if priority <= 0 {
-		priority = maxPri + 1
+		priority = last
 	}
 
 	// selfID is 0: the task does not exist yet, so it cannot be self-
@@ -4677,7 +4676,7 @@ func (s *Server) handleTaskAdd(w http.ResponseWriter, r *http.Request) {
 	}
 
 	task := &pm.Task{
-		ID:           maxID + 1,
+		ID:           newID,
 		Title:        req.Title,
 		Description:  req.Description,
 		Priority:     priority,
@@ -4991,7 +4990,8 @@ func (s *Server) handleTaskDecomposeApply(w http.ResponseWriter, r *http.Request
 		subTasks = append(subTasks, t)
 	}
 
-	added := decompose.InjectSubTasks(ps.Plan, &decompose.DecomposeResult{Parent: parent, SubTasks: subTasks})
+	firstID, _ := s.newTaskPlace(workDir, ps)
+	added := decompose.InjectSubTasksFrom(ps.Plan, &decompose.DecomposeResult{Parent: parent, SubTasks: subTasks}, firstID)
 	if err := ps.SaveDirect(); err != nil {
 		jsonErr(w, "save failed: "+err.Error(), statedb.HTTPStatus(err))
 		return
@@ -7798,6 +7798,12 @@ func (s *Server) handleProjectStop(w http.ResponseWriter, r *http.Request) {
 	// C, etc.
 	d := s.interruptRun(entry.Path)
 	if msg, failed := d.failure(); failed {
+		// A run on a device that is not answering is let go of, as /api/stop
+		// does (Task 57).
+		if answer, ok := s.giveUpUnreachableRun(entry.Path, d.ExecutorErr); ok {
+			jsonOK(w, map[string]interface{}{"ok": true, "project": entry.Name, "message": answer})
+			return
+		}
 		jsonOK(w, map[string]interface{}{"ok": false, "project": entry.Name, "message": msg})
 		return
 	}

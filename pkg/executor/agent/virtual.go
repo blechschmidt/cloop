@@ -333,6 +333,7 @@ func (c *driverCache) virtualDriverFor(s executor.SandboxSettings, v *remote.Vir
 		EgressFilter: filter,
 		GroupAdd:     groups,
 		StageDir:     stageDir,
+		HandleStore:  c.store,
 	}
 	ex, err := container.New(opts)
 	if err != nil {

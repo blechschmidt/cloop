@@ -178,6 +178,15 @@ func (a *Agent) handleAttachOpen(ctx context.Context, sess *deviceSession, frame
 		return
 	}
 
+	if wl.recovered {
+		// Taken over from an agent that is gone (Task 57): it is only being
+		// wound up, and how it was kept to its project is not known here any
+		// more, so neither could a terminal beside it be.
+		a.replyError(ctx, sess, frame.ID, remote.CodeUnknownHandle,
+			fmt.Sprintf("workload %s ended when this device's agent was restarted", frame.Handle))
+		return
+	}
+
 	// A terminal here is a process on this device's host, beside the
 	// workload rather than inside its container. A device whose operator
 	// limited payloads to containers runs nothing from the hub on its host

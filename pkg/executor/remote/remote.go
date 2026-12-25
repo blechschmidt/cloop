@@ -81,6 +81,9 @@ type handleState struct {
 	// the hub collects it. Nil until a project_result frame arrives; see
 	// projectresult.go.
 	projectResult *projectResultState
+	// reportMu orders the writes of projectResult to the handle store (Task
+	// 57). Taken before mu, never while holding it.
+	reportMu sync.Mutex
 	// releaseWorkspace gives back the workspace credential's lease, parked
 	// here when a push write-back will present that credential again once
 	// the workload finishes; run once, when the handle closes.
@@ -1529,6 +1532,7 @@ func (e *Executor) Abandon(ctx context.Context, handleID, reason string) error {
 	// collection: the run moved elsewhere, and nothing should land what this
 	// copy of it sent back.
 	e.releaseResults(hs, "the control plane abandoned this workload: "+reason)
+	executor.ForgetHandleReport(e.handleStore(), e.id, handleID)
 	return signalErr
 }
 
@@ -1901,6 +1905,10 @@ func (e *Executor) reconcileActive(active []string) {
 			HandleID:   hs.id,
 			ExecutorID: e.id,
 			State:      executor.StateFailed,
+			// An agent reports the end of every workload it saw end, and
+			// repeats itself until it is heard, so one it does not know is one
+			// whose agent went away with it (Task 57).
+			Outcome:    executor.OutcomeAgentRestarted,
 			StartedAt:  st.StartedAt,
 			FinishedAt: e.opts.now(),
 			Error:      "agent no longer reports this workload as running (device restarted or lost the process)",
@@ -1967,7 +1975,8 @@ func (e *Executor) applyStatus(handleID string, p StatusPayload) {
 	st.ExecutorID = e.id
 	// A disk-limit stop as the device tells it (Task 20405): bounded before it
 	// reaches the project's journal and pause, because it is the device's word.
-	st.Outcome, st.DiskLimit = executor.SanitizeDiskOutcome(st.Outcome, st.DiskLimit)
+	// So is a workload's having ended with its agent (Task 57).
+	st.Outcome, st.DiskLimit = executor.SanitizeOutcome(st.State, st.Outcome, st.DiskLimit)
 
 	hs.mu.Lock()
 	if hs.closed && !st.State.Terminal() {
@@ -2114,6 +2123,7 @@ func (e *Executor) failAllHandles(reason string) {
 	e.mu.RUnlock()
 
 	for _, hs := range tracked {
+		executor.ForgetHandleReport(e.handleStore(), e.id, hs.id)
 		hs.mu.Lock()
 		e.dropResultsLocked(hs, reason)
 		if hs.closed {

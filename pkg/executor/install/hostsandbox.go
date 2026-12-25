@@ -115,6 +115,9 @@ func (in *Installer) planHostSandbox(s Spec, out Output) (*dropInChange, error) 
 		// restart of a device that is working.
 		return nil, nil
 	}
+	if in.outOfReach(s.HostSandboxDropInPath(), "the agent refuses the payloads the hub asks it to confine") {
+		return nil, nil
+	}
 	return &dropInChange{
 		kind: changeHostSandbox, path: s.HostSandboxDropInPath(),
 		next: HostSandboxDropIn(s), previous: current, existed: exists,

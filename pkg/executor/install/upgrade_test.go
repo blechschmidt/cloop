@@ -46,7 +46,9 @@ func newUpgradeFixture(t *testing.T, out Output, installedBinary string) *upgrad
 		// as root they overwrite the host's own service script, and as the
 		// unprivileged user CI runs as they fail with permission denied.
 		InitDir: filepath.Join(dir, "etc", "init.d"),
-		Server:  "wss://hub.example:8888/api/executors/connect",
+		// Where a test puts one; without it the device has no needrestart.
+		NeedrestartDir: filepath.Join(dir, "etc", "needrestart"),
+		Server:         "wss://hub.example:8888/api/executors/connect",
 	}
 	norm, err := spec.Normalize()
 	if err != nil {

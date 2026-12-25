@@ -209,6 +209,9 @@ func SystemdUnit(s Spec) string {
 	// The agent finishes in-flight workloads on SIGTERM; give it room to.
 	b.WriteString("TimeoutStopSec=30s\n")
 	b.WriteString("KillMode=mixed\n")
+	// One payload the kernel kills for memory is not a reason to end the
+	// others, which systemd's default of stopping the unit does (Task 57).
+	b.WriteString(oomPolicy + "\n")
 	b.WriteString("\n")
 
 	// State. StateDirectory is preferred over a bare path because systemd

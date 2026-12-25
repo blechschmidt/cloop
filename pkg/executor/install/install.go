@@ -84,7 +84,10 @@ const (
 	DefaultStateRoot   = "/var/lib"
 	DefaultUnitDir     = "/etc/systemd/system"
 	DefaultInitDir     = "/etc/init.d"
-	DefaultImage       = "ghcr.io/blechschmidt/cloop:latest"
+	// DefaultNeedrestartDir is where needrestart(8) keeps its configuration on
+	// a device that has it (restartguard.go).
+	DefaultNeedrestartDir = "/etc/needrestart"
+	DefaultImage          = "ghcr.io/blechschmidt/cloop:latest"
 
 	// CredentialFileMode is the mode of the file holding enrollment
 	// material. It is the single most important number in this package:
@@ -156,6 +159,12 @@ type Spec struct {
 	// /etc/init.d: as root a test would overwrite the host's own service
 	// script, and as anyone else it failed outright.
 	InitDir string
+
+	// NeedrestartDir is needrestart's configuration directory (restartguard.go).
+	// Empty defaults to /etc/needrestart, for a unit that goes where units go; a
+	// UnitDir elsewhere is another machine's — an image being built, a test —
+	// and this machine's needrestart is not to be told about it.
+	NeedrestartDir string
 
 	// CredentialsFile is the 0600 file the enrollment material is written
 	// to. Empty defaults to <StateDir>/enrollment.
@@ -343,6 +352,9 @@ func (s Spec) normalize(requireServer bool) (Spec, error) {
 	if strings.TrimSpace(out.InitDir) == "" {
 		out.InitDir = DefaultInitDir
 	}
+	if strings.TrimSpace(out.NeedrestartDir) == "" && filepath.Clean(out.UnitDir) == DefaultUnitDir {
+		out.NeedrestartDir = DefaultNeedrestartDir
+	}
 	if strings.TrimSpace(out.CredentialsFile) == "" {
 		out.CredentialsFile = filepath.Join(out.StateDir, "enrollment")
 	}
@@ -520,6 +532,9 @@ type Artifact struct {
 	Secret bool
 	// Owned marks a file that should be chowned to the service user.
 	Owned bool
+	// IfDir, when set, has the file written only on a device that has this
+	// directory: configuration for a program not every device runs.
+	IfDir string
 }
 
 // Dir is a directory the install must exist, with the mode it must carry.
@@ -606,6 +621,13 @@ func BuildPlan(spec Spec, out Output) (Plan, error) {
 		// The unit above allows the Landlock calls itself, so the drop-in an
 		// upgrade wrote onto an older unit has nothing left to add (Task 49).
 		p.Remove = append(p.Remove, s.HostSandboxDropInPath())
+		// The same for what the unit says about running out of memory. That
+		// needrestart leaves the agent alone is a file of needrestart's own
+		// (restartguard.go).
+		p.Remove = append(p.Remove, s.RestartGuardDropInPath())
+		if s.NeedrestartDir != "" {
+			p.Artifacts = append(p.Artifacts, needrestartArtifact(s))
+		}
 		// The channel and the upgrade helper, the same way: present when
 		// asked for, removed when not, so the flags describe the device
 		// afterwards rather than adding to whatever an earlier install left.

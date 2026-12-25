@@ -1083,9 +1083,10 @@ type Status struct {
 	WriteBack *WriteBackResult `json:"write_back,omitempty"`
 	// Outcome classifies an ending State alone does not: OutcomeDiskLimit for
 	// a workload its driver stopped at its disk limit, with DiskLimit holding
-	// the measurement (Task 20405). Both cross the remote boundary in the
-	// status frame, so a device's stop reads the same on the hub as one on
-	// the hub's own host.
+	// the measurement (Task 20405), and OutcomeAgentRestarted for one that
+	// ended with the agent that ran it (Task 57). They cross the remote
+	// boundary in the status frame, so a device's stop reads the same on the
+	// hub as one on the hub's own host.
 	Outcome   Outcome          `json:"outcome,omitempty"`
 	DiskLimit *DiskLimitBreach `json:"disk_limit,omitempty"`
 }

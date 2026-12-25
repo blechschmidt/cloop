@@ -26,6 +26,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/artifact"
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/projectseed"
+	"github.com/blechschmidt/cloop/pkg/executor/remote"
 	"github.com/blechschmidt/cloop/pkg/executorstore"
 	"github.com/blechschmidt/cloop/pkg/pm"
 	"github.com/blechschmidt/cloop/pkg/state"
@@ -61,7 +62,9 @@ type seedWorkload struct {
 	state     executor.State
 	exitCode  int
 	errText   string
+	outcome   executor.Outcome
 	result    []byte
+	interim   []byte // what it last reported of its plan while it ran
 	abandoned string
 	signals   []executor.Signal
 }
@@ -86,6 +89,13 @@ func (n *seedNode) Kind() string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.kind
+}
+
+// Connected reports the device's link, as the driver of an edge device does.
+func (n *seedNode) Connected() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return !n.down
 }
 
 // setKind makes the node pose as another kind of executor — an edge agent,
@@ -157,7 +167,7 @@ func (n *seedNode) Signal(_ context.Context, handleID string, sig executor.Signa
 		return executor.ErrHandleNotFound
 	}
 	if down {
-		return fmt.Errorf("dial %s: connection refused", n.id)
+		return fmt.Errorf("%w: dial %s: connection refused", remote.ErrAgentUnreachable, n.id)
 	}
 	switch sig {
 	case executor.SignalInterrupt:
@@ -177,7 +187,8 @@ func (n *seedNode) Status(_ context.Context, handleID string) (executor.Status, 
 	if !ok {
 		return executor.Status{}, executor.ErrHandleNotFound
 	}
-	return executor.Status{HandleID: handleID, ExecutorID: n.id, State: w.state, ExitCode: w.exitCode, Error: w.errText}, nil
+	return executor.Status{HandleID: handleID, ExecutorID: n.id, State: w.state, ExitCode: w.exitCode,
+		Error: w.errText, Outcome: w.outcome}, nil
 }
 
 func (n *seedNode) Stream(ctx context.Context, handleID string) (<-chan executor.LogLine, error) {
@@ -241,9 +252,21 @@ func (n *seedNode) ProjectResult(handleID string) (executor.ProjectResult, error
 	return executor.ProjectResult{Data: data, Redact: func(s string) string { return s }}, nil
 }
 
+// InterimProjectResult implements executor.InterimProjectResultFetcher.
+func (n *seedNode) InterimProjectResult(handleID string) (executor.ProjectResult, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	w, ok := n.workloads[handleID]
+	if !ok || len(w.interim) == 0 {
+		return executor.ProjectResult{}, executor.ErrProjectResultUnavailable
+	}
+	return executor.ProjectResult{Data: w.interim, Interim: true, Redact: func(s string) string { return s }}, nil
+}
+
 var (
-	_ executor.Abandoner            = (*seedNode)(nil)
-	_ executor.ProjectResultFetcher = (*seedNode)(nil)
+	_ executor.Abandoner                   = (*seedNode)(nil)
+	_ executor.ProjectResultFetcher        = (*seedNode)(nil)
+	_ executor.InterimProjectResultFetcher = (*seedNode)(nil)
 )
 
 // finish ends a workload: its status, the result it sends back, and every
@@ -272,6 +295,17 @@ func (n *seedNode) finish(handleID string, st executor.State, code int, errText 
 // and it exits zero.
 func (n *seedNode) complete(t *testing.T, handleID string, edit func(st *state.ProjectState)) {
 	t.Helper()
+	w := n.edit(t, handleID, edit)
+	result, err := projectseed.Harvest(w.dir, w.spec.ProjectSeed, nil)
+	if err != nil {
+		t.Fatalf("harvest the device's copy of the project: %v", err)
+	}
+	n.finish(handleID, executor.StateExited, 0, "", result)
+}
+
+// edit marks what a run did in the device's copy of the project.
+func (n *seedNode) edit(t *testing.T, handleID string, edit func(st *state.ProjectState)) *seedWorkload {
+	t.Helper()
 	w, ok := n.workload(handleID)
 	if !ok || w.dir == "" {
 		t.Fatalf("%s has no seeded workload %s", n.id, handleID)
@@ -284,11 +318,37 @@ func (n *seedNode) complete(t *testing.T, handleID string, edit func(st *state.P
 	if err := st.SaveDirect(); err != nil {
 		t.Fatalf("save the device's copy of the project: %v", err)
 	}
+	return w
+}
+
+// reports has a run say how its plan stands while it goes on, as an agent does
+// for it.
+func (n *seedNode) reports(t *testing.T, handleID string, edit func(st *state.ProjectState)) {
+	t.Helper()
+	w := n.edit(t, handleID, edit)
+	data, err := projectseed.HarvestProgress(w.dir, w.spec.ProjectSeed, nil)
+	if err != nil {
+		t.Fatalf("harvest the device's progress: %v", err)
+	}
+	n.mu.Lock()
+	w.interim = data
+	n.mu.Unlock()
+}
+
+// agentRestarted ends a workload the way the agent that comes up after its own
+// does: edit marks how far the run had got when it was killed, the project goes
+// back as it was left, and the status says why.
+func (n *seedNode) agentRestarted(t *testing.T, handleID string, edit func(st *state.ProjectState)) {
+	t.Helper()
+	w := n.edit(t, handleID, edit)
 	result, err := projectseed.Harvest(w.dir, w.spec.ProjectSeed, nil)
 	if err != nil {
 		t.Fatalf("harvest the device's copy of the project: %v", err)
 	}
-	n.finish(handleID, executor.StateExited, 0, "", result)
+	n.mu.Lock()
+	w.outcome = executor.OutcomeAgentRestarted
+	n.mu.Unlock()
+	n.finish(handleID, executor.StateFailed, 0, "the agent was restarted while this workload was running", result)
 }
 
 // say writes one line of a workload's output and waits until every
@@ -398,6 +458,7 @@ func newTrackRig(t *testing.T, nodes int, tasks []*pm.Task) *trackRig {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("CLOOP_HOME", t.TempDir())
 	dir := setupProjectDir(t, "failed-over runs are tracked", tasks)
+	giveGitRemote(t, dir)
 	withControlPlaneDir(t, dir)
 	if err := os.WriteFile(filepath.Join(dir, ".cloop", "config.yaml"), []byte(failoverConfig("")), 0o600); err != nil {
 		t.Fatal(err)
@@ -442,6 +503,7 @@ func newTrackRig(t *testing.T, nodes int, tasks []*pm.Task) *trackRig {
 		executor.WithSessionStore(sched),
 		executor.WithEventSink(sched),
 		executor.WithFailoverHandler(failoverHandler(dir)),
+		executor.WithHoldHandler(holdHandler(dir)),
 		executor.WithFailoverLimit(failoverLimit),
 		executor.WithCandidateFilter(failoverPlaceable),
 	)
@@ -458,6 +520,25 @@ func newTrackRig(t *testing.T, nodes int, tasks []*pm.Task) *trackRig {
 		awaitQuietProject(t, r.dir)
 	})
 	return r
+}
+
+// giveGitRemote makes the project at dir one whose tree is fetched, which any
+// executor can do. A project without a repository of its own has its working
+// copy on its device alone, and its run waits for the device instead of being
+// failed over (Task 57; executor_hold_test.go).
+func giveGitRemote(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"config": "[remote \"origin\"]\n\turl = https://github.com/acme/widgets.git\n",
+		"HEAD":   "ref: refs/heads/main\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, ".git", name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // dispatch starts the project's run on its bound executor — the first node —

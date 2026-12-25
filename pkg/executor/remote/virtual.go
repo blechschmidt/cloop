@@ -201,6 +201,9 @@ func (v *Virtual) Stream(ctx context.Context, handleID string) (<-chan executor.
 	return v.parent.Stream(ctx, handleID)
 }
 
+// Connected reports whether the device under it holds a live session.
+func (v *Virtual) Connected() bool { return v.parent.Connected() }
+
 // HealthCheck implements executor.Executor. A virtual executor is exactly as
 // reachable as the device under it, plus one thing only it can get wrong: a
 // definition that no longer validates.

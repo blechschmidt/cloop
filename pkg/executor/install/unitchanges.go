@@ -2,23 +2,30 @@ package install
 
 // unitchanges.go is everything an upgrade may change beside the binary: the
 // packet-filter grant (Task 20352), the update channel and the remote-upgrade
-// helper (Task 20376), and the Landlock grant (Task 49). Each is a file next
-// to the unit — never the unit itself, which an upgrade cannot honestly
-// re-render (see upgrade.go) — and the first three are changed only when the
-// operator on the device asks for it, so a plain --upgrade keeps them as they
-// are. The Landlock grant is the exception, and hostsandbox.go says why: it
-// takes rights away rather than granting any, and without it the agent
-// refuses every payload the hub asks it to confine.
+// helper (Task 20376), the Landlock grant (Task 49), and what keeps the device
+// from restarting the agent under its runs (Task 57). Each is a file next to the
+// unit, or needrestart's — never the unit itself, which an upgrade cannot
+// honestly re-render (see upgrade.go) — and the first three are changed only
+// when the operator on the device asks for it, so a plain --upgrade keeps them
+// as they are. The last two are the exception, since neither grants the agent
+// anything, and hostsandbox.go and restartguard.go say what a device without
+// them suffers: an agent that refuses every payload the hub asks it to confine,
+// and runs that end with a system update.
 //
 // They are planned, applied and rolled back as one set: if the agent does not
 // come back after the upgrade, every file goes back to what it was, along with
 // the binary.
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/provenance"
@@ -40,6 +47,8 @@ const (
 const (
 	changePacketFilter  = "packet-filter"
 	changeHostSandbox   = "host-sandbox"
+	changeOOMPolicy     = "oom-policy"
+	changeNeedrestart   = "needrestart"
 	changePodman        = "podman"
 	changeChannel       = "channel"
 	changeSandbox       = "sandbox"
@@ -108,6 +117,14 @@ func (in *Installer) planUnitChanges(s Spec, out Output, opts UpgradeOptions) (*
 	if hs != nil {
 		u.files = append(u.files, hs)
 	}
+
+	// And what keeps the device from ending its runs, which nobody asks for
+	// either (restartguard.go).
+	guard, err := in.planRestartGuard(s, out)
+	if err != nil {
+		return nil, err
+	}
+	u.files = append(u.files, guard...)
 
 	// The device's own limit on where payloads run, planned before the
 	// podman grant below, which follows it.
@@ -190,6 +207,30 @@ func (in *Installer) planUnitChanges(s Spec, out Output, opts UpgradeOptions) (*
 		u.helperWithdraw = opts.RemoteUpgrade == RemoteUpgradeWithdraw
 	}
 	return u, nil
+}
+
+// access is access(2), replaced in tests.
+var access = unix.Access
+
+// outOfReach reports whether path is on a filesystem this process sees as
+// read-only, for a change nobody asked for: it is then left out, and said, not
+// tried. The remote-upgrade helper is such a process (remoteupgrade.go). It may
+// write the binary and nothing under /etc, and an upgrade the hub asked for was
+// refused altogether over a drop-in the device was only to have gained by the
+// way (Task 57). An --upgrade run on the device itself brings it.
+func (in *Installer) outOfReach(path, without string) bool {
+	dir := in.path(filepath.Dir(path))
+	err := access(dir, unix.W_OK)
+	for errors.Is(err, fs.ErrNotExist) && dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+		err = access(dir, unix.W_OK)
+	}
+	if !errors.Is(err, unix.EROFS) {
+		return false
+	}
+	in.logf("note: %s cannot be written from here, and without it %s; "+
+		"`cloop executor agent install --upgrade`, run as root on the device, writes it", path, without)
+	return true
 }
 
 // fileState reads one file of the set.
@@ -401,6 +442,8 @@ func (u *unitChanges) describe(dryRun bool) []string {
 			out = append(out, c.describe(dryRun))
 		case changeHostSandbox:
 			out = append(out, c.describeHostSandbox(dryRun))
+		case changeOOMPolicy, changeNeedrestart:
+			out = append(out, c.describeRestartGuard(dryRun))
 		case changePodman:
 			out = append(out, c.describePodman(dryRun))
 		case changeChannel:

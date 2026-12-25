@@ -150,7 +150,9 @@ func (s *Server) seededRunView(st multiui.ProjectStatus) (multiui.ProjectStatus,
 			}
 		}
 	}
-	if st.Status != "running" && st.Status != "evolving" {
+	if why, waits := s.waitingRun(st.Path); waits {
+		st.Status, st.PauseReason = "paused", &why
+	} else if st.Status != "running" && st.Status != "evolving" {
 		st.Status = "running"
 		st.PauseReason = nil
 	}

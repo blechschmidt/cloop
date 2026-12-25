@@ -37,6 +37,7 @@ func TestFailedOverRunIsFollowedByTheMemberHoldingItsReplacement(t *testing.T) {
 	dir := setupProjectDir(t, "a failover across hub members", []*pm.Task{
 		{ID: 1, Title: "only", Status: pm.TaskPending},
 	})
+	giveGitRemote(t, dir)
 	withControlPlaneDir(t, dir)
 	if err := os.WriteFile(filepath.Join(dir, ".cloop", "config.yaml"), []byte(failoverConfig("")), 0o600); err != nil {
 		t.Fatal(err)
@@ -207,4 +208,95 @@ func TestABindingChangeReachesEveryMember(t *testing.T) {
 		id, ok := executor.DefaultRegistry.Binding(dir)
 		return !ok || id != "stale-executor"
 	})
+}
+
+// TestARunWhoseDeviceIsAwayOutlivesItsHub: the hub that follows a run stops —
+// its nightly rebuild — while the run's device is away. The one that comes up
+// used to leave the run to nobody, and the project read as idle. It follows the
+// run, says what the run waits for, and carries on with it when the device is
+// back; in a cluster, on the member the device connects to (Task 57).
+func TestARunWhoseDeviceIsAwayOutlivesItsHub(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLOOP_HOME", t.TempDir())
+	dir := setupProjectDir(t, "a device away while its hub is rebuilt", []*pm.Task{
+		{ID: 1, Title: "only", Status: pm.TaskPending},
+	})
+	withControlPlaneDir(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, ".cloop", "config.yaml"), []byte(failoverConfig("")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := orphanRunGrace
+	orphanRunGrace = 600 * time.Millisecond
+	t.Cleanup(func() { orphanRunGrace = old })
+
+	a := newClusterMember(t, dir)
+	prevCluster := processCluster.Load()
+	processCluster.Store(a.node)
+	t.Cleanup(func() { processCluster.Store(prevCluster) })
+	dev := newSeedNode(t, "dev-"+strings.ReplaceAll(filepath.Base(dir), ".", "-"))
+	dev.setKind(executor.KindRemoteAgent)
+	if err := executor.DefaultRegistry.Register(dev); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { executor.DefaultRegistry.Unregister(dev.id) })
+	if err := a.node.Assert(ownerAgent, dev.id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := executor.Bind(dir, dev.id); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { executor.DefaultRegistry.Unbind(dir) })
+	ex, h, err := startWorkloadAs(nil, newHarnessClearance(dir, harnessWho{}, ""), "",
+		dir, []string{"cloop", "run"}, map[string]string{"handler": "run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	followTestRun(t, a.srv, dir, ex, h)
+
+	// The device goes, and then the hub.
+	dev.kill()
+	a.srv.detachRun(dir)
+	if err := a.node.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := newClusterMember(t, dir)
+	processCluster.Store(b.node)
+	t.Cleanup(func() {
+		dev.endAll()
+		waitCluster(t, "the hub to stop following the project", func() bool {
+			_, ok := b.srv.trackedRun(dir)
+			return !ok
+		})
+		awaitQuietProject(t, dir)
+	})
+	waitCluster(t, "the new hub to lead", func() bool { return b.node.LeadsAdoption() && !b.node.IsAlive(a.node.ID()) })
+	// Not at once: the device is expected to connect to somebody.
+	b.srv.adoptOrphanedRuns()
+	if _, ok := b.srv.trackedRun(dir); ok {
+		t.Error("the run was adopted before its device had time to connect")
+	}
+	quiet := false
+	waitCluster(t, "the new hub to follow the run", func() bool {
+		quiet = quiet || !b.srv.projectExecuting(dir)
+		b.srv.adoptOrphanedRuns()
+		run, ok := b.srv.trackedRun(dir)
+		return ok && run.handleID == h.ID
+	})
+	if quiet {
+		t.Error("for a moment nobody counted the run, and another could have been started beside it")
+	}
+
+	// It goes on when the device is back.
+	dev.revive()
+	dev.complete(t, h.ID, func(st *state.ProjectState) {
+		st.Plan.TaskByID(1).Status = pm.TaskDone
+		st.Status = "complete"
+	})
+	waitCluster(t, "the run to be settled", func() bool {
+		st, err := state.Load(dir)
+		return err == nil && st.Status == "complete" && st.Plan.TaskByID(1).Status == pm.TaskDone
+	})
+	if got := dev.startCount(); got != 1 {
+		t.Errorf("%d runs were started, want the one", got)
+	}
 }

@@ -360,9 +360,15 @@ type Task struct {
 // because the workspace grew past its disk limit.
 const StopDiskLimit = "disk_limit"
 
+// StopAgentRestarted is TaskStop.Cause for an execution that ended with the
+// agent running it on its device: the agent was restarted, or the device was
+// (Task 57).
+const StopAgentRestarted = "agent_restarted"
+
 // TaskStop is why an execution was ended from outside its run.
 type TaskStop struct {
-	// Cause is the machine-readable reason: StopDiskLimit.
+	// Cause is the machine-readable reason: StopDiskLimit or
+	// StopAgentRestarted.
 	Cause string
 	// Detail is the sentence naming it, with its numbers.
 	Detail string

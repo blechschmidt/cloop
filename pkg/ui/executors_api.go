@@ -2323,6 +2323,13 @@ func (s *Server) makeExecutorStatusBroadcaster(inner func(string, string, time.T
 			inner(executorID, status, at)
 		}
 		s.broadcastExecutorUpdate("status:"+status, executorID)
+		// And the projects running on it: a run waits for a device that is
+		// not answering, and goes on when it is back (Task 57). Not in the
+		// way of the device's handshake, which this is part of.
+		go func() {
+			defer recoverGoroutine("show a device's runs")
+			s.showDeviceAgain(executorID)
+		}()
 	}
 }
 

@@ -133,6 +133,9 @@ func (in *Installer) Apply(p Plan) error {
 	}
 
 	for _, a := range p.Artifacts {
+		if a.IfDir != "" && !in.hasDir(a.IfDir) {
+			continue
+		}
 		if err := in.writeArtifact(s, a); err != nil {
 			return err
 		}
@@ -428,6 +431,9 @@ func (in *Installer) Uninstall(spec Spec, out Output, purgeState bool) error {
 		// Drop-ins live in a sibling directory and would otherwise survive
 		// as an orphan that confuses the next install.
 		remove(s.UnitPath() + ".d")
+		if conf := s.NeedrestartConfPath(); conf != "" {
+			remove(conf)
+		}
 		remove(s.UpgradeHelperPathUnitPath())
 		remove(s.UpgradeHelperServicePath())
 		// The helper's StateDirectory holds only cosign's cached trust root,
@@ -454,6 +460,9 @@ func (in *Installer) Uninstall(spec Spec, out Output, purgeState bool) error {
 	switch out {
 	case OutputSystemd:
 		leftovers = append(leftovers, s.UnitPath(), s.UpgradeHelperPathUnitPath(), s.UpgradeHelperServicePath())
+		if conf := s.NeedrestartConfPath(); conf != "" {
+			leftovers = append(leftovers, conf)
+		}
 	case OutputShell:
 		leftovers = append(leftovers, s.InitScriptPath())
 	}

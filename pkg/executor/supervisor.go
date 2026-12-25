@@ -226,6 +226,10 @@ type SupervisorConfig struct {
 	MaxConcurrentProbes int
 	// Policy sets the degrade/unreachable thresholds.
 	Policy HealthPolicy
+	// HoldLimit is how long a session whose project's working copy is on its
+	// executor alone waits for that executor once it is unreachable, before it
+	// is given up. Zero is DefaultHoldLimit. See hold.go.
+	HoldLimit time.Duration
 	// Rand returns a value in [0,1) for jitter. Nil uses a package-level
 	// source; tests inject a deterministic one.
 	Rand func() float64
@@ -267,6 +271,9 @@ func (c SupervisorConfig) normalize() SupervisorConfig {
 	if c.MaxConcurrentProbes <= 0 {
 		c.MaxConcurrentProbes = 8
 	}
+	if c.HoldLimit <= 0 {
+		c.HoldLimit = DefaultHoldLimit
+	}
 	c.Policy = c.Policy.normalize()
 	return c
 }
@@ -299,11 +306,20 @@ type Supervisor struct {
 	// DefaultMaxFailoverAttempts. See WithFailoverLimit.
 	failoverLimit func() int
 
+	// onHold is told of the sessions that wait for their executor instead of
+	// being failed over. See hold.go.
+	onHold HoldHandler
+
 	mu        sync.Mutex
 	nextProbe map[string]time.Time // executor ID → earliest next probe
-	running   bool
-	stop      context.CancelFunc
-	done      chan struct{}
+	// seen is what this supervisor's own probes found of each executor, which
+	// the stored health does not say: another process can have written that
+	// (hold.go, ownView).
+	seen    map[string]ownView
+	started time.Time
+	running bool
+	stop    context.CancelFunc
+	done    chan struct{}
 }
 
 // SupervisorOption configures a Supervisor.
@@ -405,12 +421,14 @@ func NewSupervisor(reg *Registry, cfg SupervisorConfig, opts ...SupervisorOption
 		cfg:       cfg.normalize(),
 		clock:     SystemClock,
 		nextProbe: make(map[string]time.Time),
+		seen:      make(map[string]ownView),
 	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(sv)
 		}
 	}
+	sv.started = sv.clock.Now()
 	return sv
 }
 
@@ -532,6 +550,7 @@ func (sv *Supervisor) ProbeOnce(ctx context.Context) []Transition {
 	for id := range sv.nextProbe {
 		if !live[id] {
 			delete(sv.nextProbe, id)
+			delete(sv.seen, id)
 		}
 	}
 	sv.mu.Unlock()
@@ -604,15 +623,18 @@ func (sv *Supervisor) probe(ctx context.Context, ex Executor) *Transition {
 	updated, tr := ObserveProbe(current, err, now, sv.cfg.Policy)
 	sv.scheduleNext(id, updated, err != nil, now)
 	sv.saveHealth(updated)
+	gone, back := sv.noteProbe(updated, err != nil, tr)
 
-	if tr == nil {
-		return nil
-	}
-	if sv.sink != nil {
+	if tr != nil && sv.sink != nil {
 		sv.sink.ExecutorTransition(*tr)
 	}
-	if tr.To == NodeUnreachable {
-		sv.failOver(ctx, *tr)
+	switch {
+	case gone:
+		sv.failOver(ctx, updated)
+	case back:
+		sv.noteHold(ctx, updated, true)
+	case updated.State == NodeUnreachable:
+		sv.giveUpHeld(ctx, updated, now)
 	}
 	return tr
 }
@@ -669,25 +691,30 @@ func (sv *Supervisor) jitter(d time.Duration) time.Duration {
 	return out
 }
 
-// failOver moves every in-flight session off a node that just went unreachable.
+// failOver moves every in-flight session off a node that just went unreachable,
+// bar those whose work is on that node and nowhere else, which wait for it
+// (hold.go).
 //
 // The ordering is the important part: the claim happens *before* the handler
 // runs. If it were the other way round, two supervisors racing on the same dead
 // node would both re-dispatch the task and only afterwards discover that one of
 // them should not have — and by then the task is running twice, which for a
 // cloop task means two agents editing the same repository.
-func (sv *Supervisor) failOver(ctx context.Context, tr Transition) {
+func (sv *Supervisor) failOver(ctx context.Context, h Health) {
 	if sv.sessions == nil {
 		return
 	}
-	sessions, err := sv.sessions.RunningSessions(tr.ExecutorID)
+	sessions, err := sv.sessions.RunningSessions(h.ExecutorID)
 	if err != nil {
-		fmt.Printf("executor: list sessions for %s: %v\n", tr.ExecutorID, err)
+		fmt.Printf("executor: list sessions for %s: %v\n", h.ExecutorID, err)
 		return
 	}
 	for _, sess := range sessions {
-		sv.failOverSession(ctx, tr, sess)
+		if !sv.waitsForExecutor(sess) {
+			sv.failOverSession(ctx, lossOf(h), sess)
+		}
 	}
+	sv.noteHold(ctx, h, false)
 }
 
 // failOverSession claims one stranded session and settles it.
@@ -756,6 +783,11 @@ func redispatchesOf(s Session) int {
 // placeReplacement picks a healthy node for a requeued session, excluding the
 // one that just died.
 func (sv *Supervisor) placeReplacement(deadID string, sess Session) (Candidate, error) {
+	// However it comes to be asked for one: a run moved away from its project's
+	// only working copy starts in an empty directory (hold.go).
+	if sess.Spec.Workspace.OnlyOnExecutor() {
+		return Candidate{}, fmt.Errorf("%w (%s)", ErrWorkingCopyOnExecutor, deadID)
+	}
 	pool := sv.candidatePool()
 	filtered := make([]Candidate, 0, len(pool))
 	for _, c := range pool {

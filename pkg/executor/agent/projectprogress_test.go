@@ -205,15 +205,35 @@ func TestAgentSendsNoProgressReportToAnOlderHub(t *testing.T) {
 // the hub hold and decode it for nothing.
 func TestUnchangedPlanIsNotReportedTwice(t *testing.T) {
 	wl := &workload{}
+	sess := &deviceSession{}
 	first := [32]byte{1, 2, 3}
-	if !wl.sentProgress(first) {
+	if !wl.sentProgress(sess, first) {
 		t.Fatal("the first report must be sent")
 	}
-	if wl.sentProgress(first) {
+	if wl.sentProgress(sess, first) {
 		t.Error("an unchanged plan was reported again")
 	}
-	if !wl.sentProgress([32]byte{9}) {
+	if !wl.sentProgress(sess, [32]byte{9}) {
 		t.Error("a changed plan must be reported")
+	}
+}
+
+// TestUnchangedPlanIsReportedToTheNextConnection: a hub that restarted knows of
+// the run and not what it has done, and nothing about the plan changes for that
+// (Task 57). It used to be told at the next change, which on one night was
+// never.
+func TestUnchangedPlanIsReportedToTheNextConnection(t *testing.T) {
+	wl := &workload{}
+	before, after := &deviceSession{}, &deviceSession{}
+	sum := [32]byte{1, 2, 3}
+	if !wl.sentProgress(before, sum) {
+		t.Fatal("the first report must be sent")
+	}
+	if !wl.sentProgress(after, sum) {
+		t.Error("the hub on a new connection was not told the plan, because it had not changed")
+	}
+	if wl.sentProgress(after, sum) {
+		t.Error("and once told, it was told again")
 	}
 }
 

@@ -39,6 +39,7 @@ import (
 	"github.com/blechschmidt/cloop/pkg/executor"
 	"github.com/blechschmidt/cloop/pkg/executor/projectseed"
 	"github.com/blechschmidt/cloop/pkg/executor/remote"
+	"github.com/blechschmidt/cloop/pkg/redact"
 )
 
 // maxProjectResultErrLen bounds the reason sent when there is no result. The
@@ -110,6 +111,8 @@ func (a *Agent) returnProjectState(ctx context.Context, wl *workload, sess *devi
 		}
 	}()
 
+	wl.returning.Lock()
+	defer wl.returning.Unlock()
 	seed, dir, cached, pending := wl.projectReturn()
 	if !pending || sess == nil {
 		return
@@ -126,11 +129,17 @@ func (a *Agent) returnProjectState(ctx context.Context, wl *workload, sess *devi
 	payload := cached
 	if payload == nil {
 		started := a.cfg.now()
-		redact := wl.redactor()
+		scrub := wl.redactor().String
+		if wl.recovered {
+			// What the run was leased went with the agent that leased it (Task
+			// 57). The hub, which issued it, scrubs what it is sent; what this
+			// device can still do is find what looks like a credential.
+			scrub = redact.Scrub
+		}
 		p := remote.ProjectResultPayload{}
-		data, err := projectseed.Harvest(dir, seed, redact.String)
+		data, err := projectseed.Harvest(dir, seed, scrub)
 		if err != nil {
-			reason := redact.String(err.Error())
+			reason := scrub(err.Error())
 			if len(reason) > maxProjectResultErrLen {
 				reason = reason[:maxProjectResultErrLen]
 			}
@@ -207,17 +216,25 @@ func (w *workload) projectProgress() (seed []byte, dir string, ok bool) {
 	return w.seed, w.workDir, true
 }
 
-// sentProgress records the digest of the report just sent and reports whether
-// it differs from the last one. An unchanged plan is not sent again: a run
-// spends minutes per task, and re-sending the same document would make the hub
-// hold and decode it for nothing.
-func (w *workload) sentProgress(sum [sha256.Size]byte) bool {
+// sentProgress records the digest of the report about to be sent on sess and
+// reports whether that connection has not had it yet. An unchanged plan is not
+// sent again: a run spends minutes per task, and re-sending the same document
+// would make the hub hold and decode it for nothing.
+//
+// Unchanged since when is a question about the connection, not about the run
+// (Task 57). The digest used to be the run's alone, so a plan reported once was
+// reported for good: a hub that restarted took the run over with no idea what it
+// had done, and this device kept quiet until the plan next changed — an hour and
+// a half on the night that mattered, and then the run was killed. A report
+// written into a link that had already died is lost the same way, and looks sent.
+// Every connection is told once, whatever the one before it was told.
+func (w *workload) sentProgress(sess *deviceSession, sum [sha256.Size]byte) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.progressSum == sum {
+	if w.progressTo == sess && w.progressSum == sum {
 		return false
 	}
-	w.progressSum = sum
+	w.progressTo, w.progressSum = sess, sum
 	return true
 }
 
@@ -226,7 +243,7 @@ func (w *workload) sentProgress(sum [sha256.Size]byte) bool {
 func (w *workload) forgetProgress() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.progressSum = [sha256.Size]byte{}
+	w.progressTo, w.progressSum = nil, [sha256.Size]byte{}
 }
 
 // followProjectProgress reports wl's plan to the control plane every
@@ -301,7 +318,7 @@ func (a *Agent) reportProjectProgress(ctx context.Context, wl *workload) error {
 	if err != nil {
 		return err
 	}
-	if len(data) == 0 || !wl.sentProgress(sha256.Sum256(data)) {
+	if len(data) == 0 || !wl.sentProgress(sess, sha256.Sum256(data)) {
 		return nil
 	}
 	frame, err := sess.frame(remote.TypeProjectResult, "", wl.handleID,

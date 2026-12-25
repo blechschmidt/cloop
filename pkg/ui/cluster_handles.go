@@ -177,6 +177,36 @@ func (c *clusterHandleStore) DeleteHandle(handleID string) error {
 	return c.inner.DeleteHandle(handleID)
 }
 
+// The reports a run's device sent (executor.HandleReportStore, Task 57) are the
+// agent's, like its rows, and are never hidden: whichever member the agent is
+// connected to writes them, and the member that follows the run next reads what
+// the last one was told.
+var _ executor.HandleReportStore = (*clusterHandleStore)(nil)
+
+// PutHandleReport records what a workload's device last said of its project.
+func (c *clusterHandleStore) PutHandleReport(rep executor.HandleReport) error {
+	if rs, ok := c.inner.(executor.HandleReportStore); ok {
+		return rs.PutHandleReport(rep)
+	}
+	return nil
+}
+
+// HandleReportFor returns it, whichever member it was sent to.
+func (c *clusterHandleStore) HandleReportFor(executorID, handleID string) (executor.HandleReport, bool, error) {
+	if rs, ok := c.inner.(executor.HandleReportStore); ok {
+		return rs.HandleReportFor(executorID, handleID)
+	}
+	return executor.HandleReport{}, false, nil
+}
+
+// DeleteHandleReport forgets it.
+func (c *clusterHandleStore) DeleteHandleReport(executorID, handleID string) error {
+	if rs, ok := c.inner.(executor.HandleReportStore); ok {
+		return rs.DeleteHandleReport(executorID, handleID)
+	}
+	return nil
+}
+
 // clusterScopedHandleStore returns the member-scoped handle store for the
 // control plane at dir, or nil — the reconcile package's default — for a
 // standalone hub. Opened for the process's life, like the default store.

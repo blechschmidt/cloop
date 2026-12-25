@@ -111,6 +111,11 @@ type driverCache struct {
 	// keyed by virtualDriverKey. Separate from drivers because the key is not
 	// the sandbox settings alone: see virtual.go.
 	virtual map[string]payloadDriver
+	// store records what the drivers start, for the agent process that comes
+	// after this one (Task 57; runledger.go). Set once, before any driver is
+	// built; nil records nothing. It lists nothing back: see the note above on
+	// two drivers of one name.
+	store executor.HandleStore
 }
 
 func newDriverCache() *driverCache {
@@ -172,7 +177,8 @@ func (c *driverCache) driverFor(s executor.SandboxSettings, host payloadDriver) 
 		// payload resolves none of them, so a credential the hub brokered
 		// correctly failed inside the sandbox as "Could not resolve host",
 		// with nothing on the control plane saying why.
-		Network: s.Network,
+		Network:     s.Network,
+		HandleStore: c.store,
 	}
 	ex, err := container.New(opts)
 	if err != nil {

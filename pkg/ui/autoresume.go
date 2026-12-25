@@ -124,8 +124,9 @@ func (s *Server) runAutoResumeSweep(ctx context.Context) {
 	// says: it stopped only so that its next task would start in a run given
 	// what the readers lists name now, not because anything ran out. So is
 	// one that finished the plan it was sent while work was added on the hub
-	// (Task 20516): it stopped only because it could not see that work. The
-	// sweep restarts either one runEnded could not hand to its resumer.
+	// (Task 20516): it stopped only because it could not see that work. And so
+	// is one whose agent was restarted under it (Task 57). The sweep restarts
+	// any of them runEnded could not hand to its resumer.
 	caps := s.autoResumeEnabled()
 	for _, e := range s.allProjectEntries() {
 		if ctx.Err() != nil {
@@ -189,6 +190,9 @@ func (s *Server) maybeAutoResumeFor(workDir string, caps bool) bool {
 		what = "auto-resume: work was added on the hub while the run was out, run restarted with the plan as it stands now"
 	case reason != nil && reason.Code == pausereason.CodeCustomerBudget:
 		what = "auto-resume: the customer's budget hold lifted, run restarted"
+	case reason != nil && reason.Code == pausereason.CodeExecutorLost:
+		what = "auto-resume: the agent running it had been restarted, run started again"
+		fields["restarts"] = reason.Restarts
 	}
 	s.log().Info(logger.EventSessionStart, 0, what, fields)
 	s.auditAutoResume(workDir, reason, resumesAt, acct)
@@ -590,9 +594,12 @@ func (s *Server) startAutoResumeRun(workDir string) error {
 	// may have settled the pause since the sweep or the resumer read it
 	// (Task 20516), and nothing can change it from here until the run is
 	// tracked.
+	restarts := 0
 	if st, err := state.LoadLite(workDir); err != nil || !resumablePause(st, s.clock()) {
 		s.releaseRunClaim(workDir)
 		return errResumeDeclined
+	} else if st.PausedFor(pausereason.CodeExecutorLost) {
+		restarts = st.PauseReason.Restarts
 	}
 
 	exe := s.selfExe()
@@ -606,13 +613,18 @@ func (s *Server) startAutoResumeRun(workDir string) error {
 	payer := s.resumePayer(workDir, acct)
 	s.openSpendCursor(workDir, payer)
 	ex, handle, err := startWorkloadAs(acct.envFor, newResumeClearance(acct), payer, workDir,
-		[]string{exe, "run"}, map[string]string{"handler": "auto_resume"}, s.recordingRun(workDir, "auto_resume"))
+		[]string{exe, "run"}, map[string]string{"handler": "auto_resume"}, s.recordingRun(workDir, "auto_resume"),
+		afterAgentRestarts(restarts))
 	if err != nil {
 		s.releaseRunClaim(workDir)
 		return err
 	}
 
 	s.liveLogStartRun(workDir)
+	if restarts > 0 {
+		s.broadcastLog(workDir, fmt.Sprintf("[cloop] the agent on executor %s was restarted, and the run with it; "+
+			"the hub started the run again\n\n", executorDisplayName(ex)))
+	}
 	streamCtx, cancelStream := context.WithCancel(context.Background())
 	s.trackRunWithCancel(workDir, ex, handle.ID, cancelStream)
 	s.broadcastRunState(workDir, true, true)

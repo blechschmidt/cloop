@@ -78,7 +78,7 @@ func (s *Server) handleTaskGateCreate(w http.ResponseWriter, r *http.Request) {
 		ps.PMMode = true
 	}
 	gate := pm.NewHumanGate(req.Title, req.Description)
-	gate.ID = ps.Plan.NextTaskID()
+	gate.ID, _ = s.newTaskPlace(workDir, ps)
 	if err := ps.Plan.InsertInQueue(gate, req.After, req.Before); err != nil {
 		code := http.StatusBadRequest
 		if errors.Is(err, pm.ErrNotQueued) {

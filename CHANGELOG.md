@@ -27,6 +27,46 @@ schema and the hub's HTTP API may change in any release.
   is not a git repository but holds files: a move carries a working copy as a
   git bundle, so such a tree travelled no further than its `.cloop` files —
   also in silence.
+- **A device's run survives a restart of its agent, and of the hub.** A run on a
+  device ends when the agent's service is restarted, and an unattended system
+  update does that. Two projects then stood idle with no pause and no reason,
+  and one had lost every task it had finished: its plan had been made on the
+  device, the hub held it only in memory and had been restarted since, and the
+  device had not repeated a plan that had not changed. Now the agent keeps a
+  ledger of its runs on disk, and the next agent process stops what is left of
+  each, destroys its credential files and returns what it had done; the hub
+  stores every run's last report (migration `0124`), and the device repeats its
+  plan on every new connection. The hub records why the run ended and starts it
+  again by itself, at most `executors.failover.max_attempts` times in a row
+  without a finished task (Task 57).
+- **A project's next run no longer deletes the device's record of the last one.**
+  The database a run left on its device is moved to `.cloop/previous-run/`
+  instead of being removed, so work that never reached the hub can still be
+  recovered from it (Task 57).
+- **A run waits for the device its project is on.** When a device stopped
+  answering for about two minutes, the run of a project without a repository of
+  its own was moved to another executor, where it started over in an empty
+  directory, or was given up and killed when the device came back. It now waits
+  for the device, shown as "waiting for its executor", for a day at most, and
+  Stop ends the wait (Task 57).
+- **Package upgrades no longer restart an agent under its runs.** The installer
+  tells `needrestart` to leave the agent's service alone and sets
+  `OOMPolicy=continue`, so that one process killed for memory does not stop the
+  unit and every run in it. Run `cloop executor agent install --upgrade` once on
+  a device installed before; an upgrade the hub asks for cannot write there
+  (Task 57).
+- **An upgrade the hub asks for no longer fails on an older device.** The
+  device's upgrade helper may not write under `/etc`, and gave the whole upgrade
+  up when the installer had a missing drop-in to add. It now leaves the drop-in
+  out and says so in its journal (Task 57).
+- **A run longer than a day keeps its credentials.** After 24 hours the hub took
+  a run for over: it revoked the run's leases, closed its way through the egress
+  proxy and recorded its session as failed while it was still working
+  (Task 57).
+- **A task added while a run works on a device goes after the tasks shown.** It
+  was numbered from the hub's own copy of the plan, which is empty for a project
+  whose run planned its tasks, so it became task #1 at the front of the queue
+  and the run's own tasks were renumbered (Task 57).
 
 ### Added
 

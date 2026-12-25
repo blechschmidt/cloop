@@ -26,9 +26,9 @@
 //   - It is also the cure for a reused workspace. A workspace kept on an edge
 //     device holds the *previous* dispatch's state.db, and a run that read it
 //     reported "all tasks complete", or a reset task still failed, without
-//     running anything. Write removes that database, so state.Load has nothing
-//     to prefer over the seed; see staleDatabaseFiles for why being newer than
-//     it was not enough.
+//     running anything. Write moves that database out of the way, so state.Load
+//     has nothing to prefer over the seed; see staleDatabaseFiles for why being
+//     newer than it was not enough.
 //
 // # What is deliberately not in a seed
 //
@@ -302,7 +302,7 @@ func Write(dir string, seed []byte) error {
 	// workspace is that dispatch's copy — a task the hub has since reset still
 	// failed in it, a plan the operator has since edited still unedited — and
 	// it has to go rather than be left to compete. See staleDatabaseFiles.
-	if err := removeStaleDatabase(target); err != nil {
+	if err := setAsideDatabase(target); err != nil {
 		return err
 	}
 
@@ -359,22 +359,63 @@ func Write(dir string, seed []byte) error {
 // nothing has recreated the database yet, trigger 3 ("a database with no
 // project state in it") if PersistentPreRunE got there first.
 //
-// Nothing of value goes with them, but only because of result.go. This
-// comment used to say the hub already held everything the database did — the
-// plan, and every transcript as it streamed. It held the transcripts; it did
-// not hold the *outcomes*, which lived only here, and deleting them at the next
-// dispatch was the end of a run whose finished tasks the dashboard still showed
-// pending (Task 20339). The run that wrote this database now sends what it
-// changed back before its workload reports its final status, so by the time the
-// next seed lands the hub has it.
+// # Why they are kept, once, out of the way
+//
+// Nothing of value should go with them, and twice this comment gave a reason
+// that did not hold. First it said the hub already had everything the database
+// did; it had the transcripts, and not the outcomes, which lived only here
+// (Task 20339). Then it said that a run sends what it changed back before its
+// workload reports its final status, so that by the time the next seed lands the
+// hub has it. A run whose agent dies with it reports nothing. On 2026-12-25 seven
+// finished tasks were in a database in exactly this place, on a device whose
+// agent had been restarted by a system update, one press of Run away from being
+// deleted (Task 57).
+//
+// The agent now delivers such a run's outcome when it comes back
+// (pkg/executor/agent, runledger.go), which is what is supposed to make this
+// unnecessary. That is also what the sentence before it said. So the database is
+// moved to previousRunDir instead of deleted: one generation of it, a few
+// megabytes, that nothing reads unless a person has to.
 var staleDatabaseFiles = []string{"state.db", "state.db-wal", "state.db-shm", "state.db-journal"}
 
-// removeStaleDatabase deletes staleDatabaseFiles from dir, which the caller has
-// already made a real directory. A symbolic link among them is removed as a
-// link — os.Remove does not follow it — so nothing outside dir is touched.
-func removeStaleDatabase(dir string) error {
+// previousRunDir is where, beneath .cloop, the database of the dispatch before
+// this one is kept until the next takes its place.
+const previousRunDir = "previous-run"
+
+// setAsideDatabase moves staleDatabaseFiles from dir, which the caller has
+// already made a real directory, into previousRunDir, in place of what was there.
+// With no database to move it leaves the last one it kept. A symbolic link among
+// the files is removed as a link, and one in the way of the directory likewise —
+// neither call follows it — so nothing outside dir is touched. What cannot be
+// moved is deleted: the one thing it may not do is stay.
+func setAsideDatabase(dir string) error {
+	var files []string
 	for _, name := range staleDatabaseFiles {
 		p := filepath.Join(dir, name)
+		info, err := os.Lstat(p)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
+			return fmt.Errorf("projectseed: inspect the previous dispatch's %s: %w", p, err)
+		case info.Mode().IsRegular():
+			files = append(files, name)
+		default:
+			if err := os.Remove(p); err != nil {
+				return fmt.Errorf("projectseed: remove the previous dispatch's %s: %w", p, err)
+			}
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	prev := filepath.Join(dir, previousRunDir)
+	keep := os.RemoveAll(prev) == nil && os.Mkdir(prev, 0o700) == nil
+	for _, name := range files {
+		p := filepath.Join(dir, name)
+		if keep && os.Rename(p, filepath.Join(prev, name)) == nil {
+			continue
+		}
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("projectseed: remove the previous dispatch's %s: %w", p, err)
 		}

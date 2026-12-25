@@ -858,6 +858,10 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 		// A pool runner's run: what it leaves waiting is queued for a runner
 		// only when someone starts it.
 		prov.Pooled = opts.poolRun
+		// How often in a row the hub has started this run again after its
+		// agent was restarted under it (Task 57).
+		prov.Restarts = opts.restarts
+		prov.Pushes = spec.WriteBack.Mode == executor.WriteBackPush
 		rememberSeededRun(ex, handle.ID, workDir, prov, spec.SeedTasks)
 		// And for a feature, where its work is landed when it comes back.
 		rememberFeatureReturn(ex, handle.ID, featureReturnFor(spec))
@@ -914,6 +918,16 @@ type dispatchOptions struct {
 	// poolRun says target is the executor pool runner a queued run was
 	// assigned (Task 20482): the one dispatch a runner takes.
 	poolRun bool
+	// restarts is how many times in a row, this one included, the hub has
+	// started the run again because its agent was restarted under it, no task
+	// finished in between (Task 57; agent_restart.go).
+	restarts int
+}
+
+// afterAgentRestarts records that the dispatch is the hub's n-th in a row to
+// start a run again after its agent was restarted.
+func afterAgentRestarts(n int) dispatchOption {
+	return func(o *dispatchOptions) { o.restarts = n }
 }
 
 // recordingRun has the dispatch record the project's run as handler started
@@ -983,9 +997,9 @@ func (o dispatchOptions) openSession(dir string, ex executor.Executor, handle ex
 // Streaming is the signal rather than polling Status: the driver closes the
 // output channel when the workload is finished and its output drained, which
 // is precisely the moment the credentials stop being needed. A driver that
-// cannot stream falls back to polling, and either way the wipe is bounded by
-// maxLeaseWatch so a lost workload cannot strand a credential directory for
-// the lifetime of the server.
+// cannot stream falls back to polling, and either way the driver is asked every
+// workloadWatchLimit, so a workload it has lost cannot strand a credential
+// directory for the lifetime of the server.
 func wipeLeaseOnExit(ex executor.Executor, handleID string, lease *secretLease, egress *runEgress) {
 	defer recoverGoroutine("secret lease wipe: " + handleID)
 	if lease == nil && egress == nil {
@@ -1020,10 +1034,20 @@ func workloadAlive(ex executor.Executor, handleID string) func(context.Context) 
 }
 
 // watchWorkloadExit returns once the workload with handleID reaches a
-// terminal state, or after maxLeaseWatch, whichever is first.
+// terminal state, or its driver knows nothing of it any more.
+//
+// It used to return after a day whatever the workload was doing, and what
+// follows it takes the run's credentials and its way out of the sandbox away
+// with "the run ended" (Task 57). A plan of a dozen tasks can take longer.
 func watchWorkloadExit(ex executor.Executor, handleID string) {
-	const maxLeaseWatch = 24 * time.Hour
-	ctx, cancel := context.WithTimeout(context.Background(), maxLeaseWatch)
+	for !watchWorkload(ex, handleID) {
+	}
+}
+
+// watchWorkload watches the workload for workloadWatchLimit at most, and reports
+// whether it is over.
+func watchWorkload(ex executor.Executor, handleID string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(workloadWatchLimit.Load()))
 	defer cancel()
 
 	if lines, err := ex.Stream(ctx, handleID); err == nil {
@@ -1031,7 +1055,7 @@ func watchWorkloadExit(ex executor.Executor, handleID string) {
 			// Drain without buffering: another subscriber (drainToStderr,
 			// the live log panel) is the one that cares about the content.
 		}
-		return
+		return ctx.Err() == nil || !stillThere(ex, handleID)
 	}
 
 	ticker := time.NewTicker(5 * time.Second)
@@ -1039,14 +1063,22 @@ func watchWorkloadExit(ex executor.Executor, handleID string) {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return !stillThere(ex, handleID)
 		case <-ticker.C:
 			st, err := ex.Status(ctx, handleID)
 			if err != nil || st.State.Terminal() {
-				return
+				return true
 			}
 		}
 	}
+}
+
+// stillThere asks ex, after a watch has run its time, whether the workload is
+// still running, by the rule its lease is extended by (workloadAlive).
+func stillThere(ex executor.Executor, handleID string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), workloadStatusTimeout)
+	defer cancel()
+	return workloadAlive(ex, handleID)(ctx)
 }
 
 // runWorkload resolves the executor bound to workDir and runs argv to

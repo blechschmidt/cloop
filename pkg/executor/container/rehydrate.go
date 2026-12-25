@@ -55,6 +55,10 @@ import (
 // that into one legible warning — see adopt.
 const metaRuntime = "runtime"
 
+// MetaRuntime is metaRuntime for a caller that stops a container by its row
+// alone (RemoveLeftover).
+const MetaRuntime = metaRuntime
+
 // AttachHandleStore installs the durable handle store after construction and
 // immediately reattaches to whatever it describes.
 //

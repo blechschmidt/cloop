@@ -1137,6 +1137,9 @@ func (a *Agent) handleStart(ctx context.Context, sess *deviceSession, frame remo
 		}
 	}
 
+	// On the ledger before it exists, so that there is no moment at which it
+	// runs and an agent started after this one would not know of it (Task 57).
+	a.recordRun(wl, "")
 	handle, err := runner.Start(context.WithoutCancel(ctx), spec)
 	if err != nil {
 		// Said on the device as well as answered to the hub (Task 49). The
@@ -1179,6 +1182,7 @@ func (a *Agent) handleStart(ctx context.Context, sess *deviceSession, frame remo
 		StartedAt: handle.StartedAt,
 	}
 	wl.mu.Unlock()
+	a.recordRun(wl, handle.ID)
 
 	a.reply(ctx, sess, remote.TypeStarted, frame.ID, handleID, remote.StartedPayload{
 		HandleID:  handleID,
@@ -1498,6 +1502,13 @@ func (a *Agent) handleSignal(ctx context.Context, sess *deviceSession, frame rem
 		})
 		return
 	}
+	if wl.recovered {
+		// Already being stopped: that is all this agent does with it.
+		st := wl.snapshot()
+		st.HandleID = frame.Handle
+		a.reply(ctx, sess, remote.TypeStatus, frame.ID, frame.Handle, remote.StatusPayload{Status: st})
+		return
+	}
 	runner := wl.runner()
 	if err := runner.Signal(ctx, localID, payload.Signal); err != nil {
 		a.replyError(ctx, sess, frame.ID, remote.CodeProtocol, err.Error())
@@ -1690,6 +1701,7 @@ func (a *Agent) forget(handleID string) {
 	}
 	a.noteForgottenLocked()
 	a.mu.Unlock()
+	a.runs.dropRun(handleID)
 	// The workload's forwarded devices go back with it (Task 20430); a
 	// workload that ended normally has given them back already, below in
 	// pumpOutput, and this covers every other exit.

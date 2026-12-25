@@ -223,6 +223,95 @@ func TestWriteRemovesOnlyTheDatabase(t *testing.T) {
 	}
 }
 
+// TestWriteKeepsTheLastRunsDatabase: the database a seed replaces is a run's
+// only record of what it did when the run could not send it — its agent was
+// killed with it (Task 57). It is moved, not deleted: one generation, whole.
+func TestWriteKeepsTheLastRunsDatabase(t *testing.T) {
+	sandbox := t.TempDir()
+	dir := filepath.Join(sandbox, ".cloop")
+	first := sampleState(t)
+	first.Plan.Tasks[0].Status, first.Plan.Tasks[0].Result = pm.TaskPending, ""
+	seed, err := Build(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(sandbox, seed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, previousRunDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a first dispatch set something aside (err=%v)", err)
+	}
+	// The run opens its project and finishes a task nobody will hear of.
+	st, err := state.Load(sandbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Plan.Tasks[0].Status, st.Plan.Tasks[0].Result = pm.TaskDone, "known only here"
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Write(sandbox, seed); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = state.Load(sandbox); err != nil || st.Plan.Tasks[0].Status == pm.TaskDone {
+		t.Fatalf("the next dispatch read the last one's database: %v", err)
+	}
+	kept, err := state.LoadDatabase(filepath.Join(dir, previousRunDir, "state.db"))
+	if err != nil {
+		t.Fatalf("the last run's database is not where it was set aside: %v", err)
+	}
+	if got := kept.Plan.Tasks[0]; got.Status != pm.TaskDone || got.Result != "known only here" {
+		t.Errorf("the kept database says %s %q, want what the run left", got.Status, got.Result)
+	}
+
+	// One generation: the next replaces it, and a dispatch that found no
+	// database — a run that never opened its project — leaves it be.
+	st.Plan.Tasks[0].Result = "the second run's"
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := Write(sandbox, seed); err != nil {
+			t.Fatal(err)
+		}
+		if kept, err = state.LoadDatabase(filepath.Join(dir, previousRunDir, "state.db")); err != nil || kept.Plan.Tasks[0].Result != "the second run's" {
+			t.Fatalf("after dispatch %d the kept database is %v (%v), want the second run's", i+3, kept, err)
+		}
+	}
+}
+
+// The directory it is moved to is one the last workload could write to as well.
+func TestSettingADatabaseAsideDoesNotFollowAPlantedSymlink(t *testing.T) {
+	sandbox, victim := t.TempDir(), t.TempDir()
+	dir := filepath.Join(sandbox, ".cloop")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(victim, "state.db"), []byte("another project's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.db"), []byte("planted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(dir, previousRunDir)); err != nil {
+		t.Fatal(err)
+	}
+	seed, err := Build(sampleState(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(sandbox, seed); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(victim, "state.db")); string(b) != "another project's" {
+		t.Errorf("the other project's database now reads %q", b)
+	}
+	if info, err := os.Lstat(filepath.Join(dir, previousRunDir)); err != nil || !info.IsDir() {
+		t.Errorf("the link was not replaced by a directory: %v, %v", info, err)
+	}
+}
+
 // TestWriteDoesNotFollowAPlantedSymlink: a kept workspace was writable by the
 // previous workload. Had it replaced `.cloop` with a link to another project's
 // state directory, following the link would delete that project's database —

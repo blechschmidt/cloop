@@ -45,7 +45,8 @@ import (
 // SetPaused is the sanctioned funnel and must be able to perform the
 // assignment itself; everything else is a hole in the gate.
 var pausedStatusExempt = map[string]string{
-	"pkg/state/state.go:SetPaused": "the funnel itself — it is what every other site is required to call",
+	"pkg/state/state.go:SetPaused":        "the funnel itself — it is what every other site is required to call",
+	"pkg/ui/seeded_list.go:seededRunView": "a row of the projects list, not a stored state: it shows a live run that waits for its device, with the reason set in the same assignment (Task 57)",
 }
 
 // TestPausedStatusAlwaysCarriesAReason fails when a non-test file assigns the

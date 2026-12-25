@@ -387,6 +387,11 @@ func TestUninstallIsIdempotentAndComplete(t *testing.T) {
 		t.Run(string(out), func(t *testing.T) {
 			root := t.TempDir()
 			inst := &Installer{Root: root}
+			// A device with needrestart, so that every file of the plan is
+			// written.
+			if err := os.MkdirAll(filepath.Join(root, DefaultNeedrestartDir), 0o755); err != nil {
+				t.Fatal(err)
+			}
 
 			spec := baseSpec(t)
 			plan, err := BuildPlan(spec, out)

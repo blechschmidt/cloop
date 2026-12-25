@@ -129,8 +129,16 @@ func (l *Ledger) Pending(all []*Suggestion) []*Suggestion {
 // added, in the order added. A suggestion that already became a task still in
 // the plan is skipped, so repeating a request is harmless.
 func (l *Ledger) Apply(plan *pm.Plan, picked []*Suggestion) []*pm.Task {
+	return l.ApplyFrom(plan, picked, 1, 1)
+}
+
+// ApplyFrom is Apply for a plan that is not all there is: the tasks it adds are
+// numbered from id on, and a plan's take priorities from priority on, or from
+// one past what plan holds where that is higher. While a run works on a device,
+// the dashboard shows tasks the hub's own copy does not have yet (Task 57).
+func (l *Ledger) ApplyFrom(plan *pm.Plan, picked []*Suggestion, id, priority int) []*pm.Task {
 	byID := make(map[int]*pm.Task, len(plan.Tasks))
-	maxID, maxPri := 0, 0
+	maxID, maxPri := id-1, priority-1
 	for _, t := range plan.Tasks {
 		byID[t.ID] = t
 		maxID = max(maxID, t.ID)

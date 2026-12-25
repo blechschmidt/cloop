@@ -149,6 +149,16 @@ type Provenance struct {
 	// person starts them, so work found when the run comes back waits for
 	// that person (Task 20516).
 	Pooled bool `json:",omitempty"`
+	// Restarts is how many times in a row the hub has started the run again
+	// because its agent was restarted under it, without a task being finished
+	// in between (Task 57): 0 for a run a person started. It is what stops the
+	// hub from restarting a run that takes its agent down every time.
+	Restarts int `json:",omitempty"`
+	// Pushes reports that the run's device pushes the run's commits when it
+	// ends (executors.write_back: push, Task 20390). A run that ends with its
+	// agent does not get to that, and its commits are on the device only (Task
+	// 57).
+	Pushes bool `json:",omitempty"`
 }
 
 // MergeReport says what folding a Result into the hub's project did.
@@ -159,6 +169,16 @@ type MergeReport struct {
 	Outcomes map[int]pm.TaskStatus
 	// Added are the tasks the run created, as numbered on the hub.
 	Added []int
+	// Finished counts the tasks, sent or created, that came back with an
+	// outcome they did not have when they went out: what the run got done. A
+	// run that ended with its agent is started again as long as there was some
+	// (Task 57).
+	Finished int
+	// Ended reports that the run's own account of the project says it had come
+	// to an end by itself: complete, failed, or paused for a reason of its own.
+	// A run that says it was going, or that it was interrupted, was cut off, and
+	// so was one that left only a progress report (Task 57).
+	Ended bool
 	// Renumbered maps a created task's ID on the device to the one it was
 	// given here, for the tasks whose ID the hub had already used.
 	Renumbered map[int]int
@@ -509,6 +529,9 @@ func merge(st *state.ProjectState, r *Result, prov Provenance, scrub func(string
 			stamp(h, prov)
 			rep.Dispatched = append(rep.Dispatched, id)
 		}
+		if hasOutcome(h.Status) && !hasOutcome(tc.Before.Status) {
+			rep.Finished++
+		}
 		// A project with the review gate on expects every task that finished
 		// to carry a verdict. A device whose cloop predates the gate ignores
 		// the setting and runs the task unreviewed — its pushes included — so
@@ -569,6 +592,9 @@ func merge(st *state.ProjectState, r *Result, prov Provenance, scrub func(string
 		if t.StartedAt != nil || t.Status != pm.TaskPending {
 			stamp(t, prov)
 			rep.Dispatched = append(rep.Dispatched, newID)
+		}
+		if hasOutcome(t.Status) {
+			rep.Finished++
 		}
 		st.Plan.Tasks = append(st.Plan.Tasks, t)
 		byID[newID] = t
@@ -664,6 +690,15 @@ func merge(st *state.ProjectState, r *Result, prov Provenance, scrub func(string
 
 	mergeStatus(st, r, prov, scrub, &rep, now, opt)
 	return rep, rec
+}
+
+// hasOutcome reports whether a task in status s is over, however it went.
+func hasOutcome(s pm.TaskStatus) bool {
+	switch s {
+	case pm.TaskDone, pm.TaskFailed, pm.TaskSkipped, pm.TaskTimedOut:
+		return true
+	}
+	return false
 }
 
 // Apply loads the hub's copy of the project at workDir, merges r into it, and
@@ -1192,6 +1227,7 @@ func mergeStatus(st *state.ProjectState, r *Result, prov Provenance, scrub func(
 		return
 	}
 	from, fromPause := st.Status, st.PauseReason
+	rep.Ended = endedItself(r)
 	switch r.Status {
 	case "complete":
 		// The run finished the plan it was sent. The hub's plan may have
@@ -1237,6 +1273,20 @@ func mergeStatus(st *state.ProjectState, r *Result, prov Provenance, scrub func(
 	// Decided by this run's outcome, so the hub follows this run, and only
 	// this one, with another.
 	rep.ResumesAtOnce = st.Status == "paused" && st.PauseReason.ResumedAtOnce()
+}
+
+// endedItself reports whether a run's outcome says the run had ended before its
+// workload did (MergeReport.Ended). "Interrupted" is what a run records when it
+// is told to stop from outside, which an agent winding up its predecessor's
+// workload does too; a pause the run waits out is a live run's.
+func endedItself(r *Result) bool {
+	switch r.Status {
+	case "complete", "failed":
+		return true
+	case "paused":
+		return r.PauseReason == nil || (r.PauseReason.Code != pausereason.CodeCancelled && !r.PauseReason.RunWaits())
+	}
+	return false
 }
 
 // samePause reports whether two pause reasons say the same thing.

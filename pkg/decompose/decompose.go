@@ -284,8 +284,16 @@ func ApprovedLinks(task *pm.Task, reqs []requirements.Requirement) []requirement
 //
 // Returns the assigned sub-tasks.
 func InjectSubTasks(plan *pm.Plan, res *DecomposeResult) []*pm.Task {
+	return InjectSubTasksFrom(plan, res, 1)
+}
+
+// InjectSubTasksFrom is InjectSubTasks for a plan that is not all there is: the
+// sub-tasks are numbered from id on, or from one past what plan holds where that
+// is higher. While a run works on a device, the dashboard shows tasks the hub's
+// own copy does not have yet (Task 57).
+func InjectSubTasksFrom(plan *pm.Plan, res *DecomposeResult, id int) []*pm.Task {
 	// Find the highest existing ID.
-	maxID := 0
+	maxID := id - 1
 	for _, t := range plan.Tasks {
 		if t.ID > maxID {
 			maxID = t.ID

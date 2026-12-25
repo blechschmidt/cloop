@@ -272,8 +272,9 @@ func TrackedElsewhere(store HandleStore, executorID string) []HandleRecord {
 // everything on process exit — which makes it useful for asserting that a
 // driver *writes* the right rows, and useless for surviving a restart.
 type MemoryHandleStore struct {
-	mu   sync.Mutex
-	rows map[string]HandleRecord
+	mu      sync.Mutex
+	rows    map[string]HandleRecord
+	reports map[string]HandleReport
 }
 
 // NewMemoryHandleStore returns an empty store.
@@ -337,6 +338,35 @@ func (m *MemoryHandleStore) DeleteHandle(handleID string) error {
 	return nil
 }
 
+// PutHandleReport implements HandleReportStore.
+func (m *MemoryHandleStore) PutHandleReport(rep HandleReport) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.reports == nil {
+		m.reports = make(map[string]HandleReport)
+	}
+	rep.Data = append([]byte(nil), rep.Data...)
+	m.reports[rep.ExecutorID+"\x00"+rep.HandleID] = rep
+	return nil
+}
+
+// HandleReportFor implements HandleReportStore.
+func (m *MemoryHandleStore) HandleReportFor(executorID, handleID string) (HandleReport, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rep, ok := m.reports[executorID+"\x00"+handleID]
+	rep.Data = append([]byte(nil), rep.Data...)
+	return rep, ok, nil
+}
+
+// DeleteHandleReport implements HandleReportStore.
+func (m *MemoryHandleStore) DeleteHandleReport(executorID, handleID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.reports, executorID+"\x00"+handleID)
+	return nil
+}
+
 // Len reports how many rows are stored, for test assertions.
 func (m *MemoryHandleStore) Len() int {
 	m.mu.Lock()
@@ -376,6 +406,93 @@ func ClaimHandle(store HandleStore, rec HandleRecord) bool {
 		return true
 	}
 	return claimed
+}
+
+// HandleReport is what the executor of a workload last sent back of the
+// project the workload was started with: the plan as it stood while the run was
+// going, or the run's outcome (Task 57).
+type HandleReport struct {
+	// HandleID and ExecutorID name the workload, as in its HandleRecord.
+	HandleID   string
+	ExecutorID string
+	// Data is the document, exactly as it arrived. Nothing here parses it.
+	Data []byte
+	// Interim marks a report sent while the run was still going: what stands
+	// in for the outcome should the outcome never come.
+	Interim bool
+	// Err is why the executor could not read the project back, when that is
+	// what it sent instead of a document.
+	Err string
+	// ReceivedAt is when it arrived, in the control plane's clock.
+	ReceivedAt time.Time
+}
+
+// HandleReportStore is implemented by a HandleStore that also keeps each
+// workload's latest report.
+//
+// The row that lets a restarted hub find a workload again says nothing about
+// what the workload has done. For a run on another machine that is not a small
+// omission: until the run ends, the plan it made, and every task it finished,
+// exist on the hub only as the last report its device sent, which this process
+// held in memory. A hub restarted for its nightly build came back following the
+// run and knowing none of it. The device had no reason to say it again, since
+// nothing in its plan had changed, and when the run was killed an hour later the
+// hub had nothing to merge.
+//
+// Optional, like HandleClaimer: a store without it loses what every store lost
+// before, and an in-process driver, whose project the hub reads directly, has
+// nothing to keep.
+type HandleReportStore interface {
+	// PutHandleReport records rep, replacing the workload's previous report.
+	PutHandleReport(rep HandleReport) error
+	// HandleReportFor returns the latest report of a workload, and whether
+	// there is one.
+	HandleReportFor(executorID, handleID string) (HandleReport, bool, error)
+	// DeleteHandleReport forgets it. Deleting one that is not there is not an
+	// error.
+	DeleteHandleReport(executorID, handleID string) error
+}
+
+// RecordHandleReport persists rep under RecordHandle's contract: best-effort,
+// because the report is in the process's memory either way and a store that
+// cannot take it costs the run nothing until this process ends.
+func RecordHandleReport(store HandleStore, rep HandleReport) {
+	rs, ok := store.(HandleReportStore)
+	if !ok || rs == nil || strings.TrimSpace(rep.HandleID) == "" || strings.TrimSpace(rep.ExecutorID) == "" {
+		return
+	}
+	if err := rs.PutHandleReport(rep); err != nil {
+		fmt.Fprintf(os.Stderr, "executor: could not persist what %s last reported of handle %s: %v\n",
+			rep.ExecutorID, rep.HandleID, err)
+	}
+}
+
+// LoadHandleReport reads a workload's latest report, and whether there is one.
+func LoadHandleReport(store HandleStore, executorID, handleID string) (HandleReport, bool) {
+	rs, ok := store.(HandleReportStore)
+	if !ok || rs == nil {
+		return HandleReport{}, false
+	}
+	rep, found, err := rs.HandleReportFor(executorID, handleID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "executor: could not load what %s last reported of handle %s: %v\n",
+			executorID, handleID, err)
+		return HandleReport{}, false
+	}
+	return rep, found
+}
+
+// ForgetHandleReport drops a workload's report: it was collected, or nobody is
+// going to collect it.
+func ForgetHandleReport(store HandleStore, executorID, handleID string) {
+	rs, ok := store.(HandleReportStore)
+	if !ok || rs == nil || strings.TrimSpace(handleID) == "" {
+		return
+	}
+	if err := rs.DeleteHandleReport(executorID, handleID); err != nil {
+		fmt.Fprintf(os.Stderr, "executor: could not forget what %s last reported of handle %s: %v\n",
+			executorID, handleID, err)
+	}
 }
 
 // MetaRunID is the HandleRecord.Meta key carrying the run id the hub minted

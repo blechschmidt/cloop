@@ -42,7 +42,10 @@ type Handles struct {
 // Compile-time proof the adapter satisfies the interface drivers are written
 // against; a signature drift in pkg/executor should be a build error here and
 // not a nil-interface panic at wiring time.
-var _ executor.HandleStore = (*Handles)(nil)
+var (
+	_ executor.HandleStore       = (*Handles)(nil)
+	_ executor.HandleReportStore = (*Handles)(nil)
+)
 
 // NewHandles wraps a database handle.
 func NewHandles(db *statedb.DB) (*Handles, error) {
@@ -165,6 +168,48 @@ func (h *Handles) DeleteHandle(handleID string) error {
 		return err
 	}
 	return nil
+}
+
+// PutHandleReport implements executor.HandleReportStore (Task 57).
+func (h *Handles) PutHandleReport(rep executor.HandleReport) error {
+	if h == nil || h.db == nil {
+		return fmt.Errorf("executorstore: nil handle store")
+	}
+	return h.db.PutExecutorHandleReport(statedb.ExecutorHandleReportRow{
+		ExecutorID: rep.ExecutorID,
+		HandleID:   rep.HandleID,
+		Interim:    rep.Interim,
+		Data:       rep.Data,
+		Error:      rep.Err,
+		ReceivedAt: rep.ReceivedAt,
+	})
+}
+
+// HandleReportFor implements executor.HandleReportStore.
+func (h *Handles) HandleReportFor(executorID, handleID string) (executor.HandleReport, bool, error) {
+	if h == nil || h.db == nil {
+		return executor.HandleReport{}, false, fmt.Errorf("executorstore: nil handle store")
+	}
+	row, ok, err := h.db.ExecutorHandleReport(executorID, handleID)
+	if err != nil || !ok {
+		return executor.HandleReport{}, false, err
+	}
+	return executor.HandleReport{
+		HandleID:   row.HandleID,
+		ExecutorID: row.ExecutorID,
+		Data:       row.Data,
+		Interim:    row.Interim,
+		Err:        row.Error,
+		ReceivedAt: row.ReceivedAt,
+	}, true, nil
+}
+
+// DeleteHandleReport implements executor.HandleReportStore.
+func (h *Handles) DeleteHandleReport(executorID, handleID string) error {
+	if h == nil || h.db == nil {
+		return fmt.Errorf("executorstore: nil handle store")
+	}
+	return h.db.DeleteExecutorHandleReport(executorID, handleID)
 }
 
 // ClaimHandleMeta sets one meta key of a handle's row from expect to value,

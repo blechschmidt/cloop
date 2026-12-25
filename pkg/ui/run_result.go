@@ -150,7 +150,16 @@ func (s *Server) overlaySeededRun(workDir string, ps *state.ProjectState) {
 // Only a seeded run: a run on this filesystem writes its own status, and
 // overriding it would misreport one that is already pausing or finishing.
 func (s *Server) overlaySeededRunStatus(workDir string, ps *state.ProjectState) {
-	if ps == nil || workDir == "" || ps.Status == "running" || ps.Status == "evolving" {
+	if ps == nil || workDir == "" {
+		return
+	}
+	if why, waits := s.waitingRun(workDir); waits {
+		// Nobody can say it is running: its device is not answering, and the
+		// run waits for it (Task 57).
+		ps.SetPaused(why)
+		return
+	}
+	if ps.Status == "running" || ps.Status == "evolving" {
 		return
 	}
 	if _, live := s.seededRunLive(workDir); !live {

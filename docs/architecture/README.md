@@ -926,6 +926,11 @@ out without them, which is audited as
   after starting a workload but before recording it, the dispatch intent it
   wrote first lets the next member find the workload and stop it, so it doesn't
   run unsupervised.
+- **A device's runs outlive its agent.** An agent keeps a ledger of what it runs,
+  so the one started after a system update or a reboot reports what each run had
+  finished, stops what is left of it and destroys its credentials; the hub then
+  starts the run again
+  ([an agent restarted mid-run](executors.md#an-agent-restarted-mid-run-task-57)).
 - **A workload can't take down the fleet one node at a time.** Failover is
   capped (`executors.failover.max_attempts`), and a task that more than one
   executor died under is quarantined until someone resets it

@@ -3286,16 +3286,39 @@ ls` and fix the reachability. `--force` stops *waiting* instead of failing: the
 node stays draining, and the sessions it reports are still running and
 untouched.
 
+### A project is waiting for its executor
+
+The status badge reads "executor X has not answered since …; the run waits for
+it", and the project offers **Stop** instead of Run. The device stopped
+answering while it was working on the project, and the project's working copy is
+on that device and nowhere else, as it is for a project without a git repository
+of its own. No other executor could go on with it, so the hub waits. The run may
+well be working: the hub only knows that it can't reach the device.
+
+Bring the device back, or fix its connection to the hub. If the run was working
+all along, the hub follows it on from there. If the device was restarted, the hub
+starts the run again by itself, usually within a minute of the agent
+connecting, with the finished tasks kept. The Event History has a `failover` row
+for the start and the end of the wait.
+
+**Stop** gives the run up: the hub keeps what the run last reported, and tells
+the device to end it when it is back. After 24 hours the hub does the same by
+itself, and the project is paused as in the next section.
+
 ### A project is paused because its executor was lost
 
 The project's status badge reads "executor lost", with the executor named in
-the reason. Its executor stopped answering mid-run (after about 1½–3 minutes of
-failed probes) and the hub failed the run over: the tasks it was running went
-back to pending (or failed; see below), and nothing continued the run, for the
-reason the badge gives:
+the reason. Either the agent running the project's run was restarted, or the
+executor stopped answering mid-run (after about 1½–3 minutes of failed probes)
+and the hub failed the run over: the tasks it was running went back to pending
+(or failed; see below), and nothing continued the run. The badge gives the
+reason:
 
 | The reason says | What it means |
 | --- | --- |
+| the agent on X was restarted while the run was going, resumes 06:12 | A system update, an upgrade of the agent, a crash or a reboot of the device ended the run. What it had finished is kept, and the hub starts it again at that time. Nothing to do; Stop cancels it. |
+| the agent on X was restarted …; the hub does not start it again: … | The same, but the hub leaves it to you: the run ended this way `executors.failover.max_attempts` times in a row without finishing a task, so it may be what takes the agent down (look at the device's journal for an out-of-memory kill), or another reason the badge gives. Press Run to go on. |
+| X has not answered since …; press Run once the device is back | The run waited a day for the device its project is on (previous section). Bound to another executor, the project would start in an empty directory. |
 | no executor could take the run | No other healthy executor could take it: a single-device project, or every other executor is down, cordoned, or restricted to an access list. (A failover never moves a run onto such an executor, and never moves an isolated run onto the hub's own host.) |
 | failover gave up after N re-dispatches | The run had already been failed over as often as `executors.failover.max_attempts` allows. The task it was on failed, naming every node it was lost on. |
 | task N is quarantined as a suspected node killer | Two executors went down under that task; see below. |
@@ -3310,6 +3333,12 @@ full reason. To continue, bring the executor back or bind the project to
 another one, and press Run for an ordinary dispatch. If the device does come
 back, it is told to terminate the run it was carrying: that run's tasks are
 already back in the plan, and its credentials were released when it was lost.
+
+If an agent on Debian or Ubuntu keeps being restarted at night, it is probably
+`needrestart` acting on unattended upgrades, which `journalctl -u
+unattended-upgrades` and `/var/log/apt/history.log` on the device show. Devices
+installed since Task 57 tell needrestart to leave the agent alone. On an older
+one, run `sudo cloop executor agent install --upgrade` once.
 
 A project whose run *was* failed over keeps running on the replacement. Its
 Event History says "Run failed over from executor X to Y", the live log marks

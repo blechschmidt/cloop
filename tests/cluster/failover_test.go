@@ -2,7 +2,8 @@ package cluster_test
 
 // A run whose device dies, on real processes (Task 20396): two `cloop ui`
 // members serving one control plane, two enrolled edge agents — one connected
-// to each member — and the stub harness. The run starts on the first agent,
+// to each member — and the stub harness. The project is a checkout whose origin
+// both agents can fetch. The run starts on the first agent,
 // through the member holding its socket; that agent is killed mid-task. The
 // supervisor declares it lost, and the run starts again on the second agent,
 // which only the other member can reach: that member follows it as the
@@ -11,14 +12,20 @@ package cluster_test
 // second agent is killed too, with nothing left to fail over to: the project
 // leaves "running" paused with an executor_lost reason naming it.
 //
+// And a run whose project is on its device alone, which waits for the device
+// instead (Task 57): TestARunWaitsForTheDeviceItIsOnAcrossAHubCluster.
+//
 // Opt in as for TestHubClusterEndToEnd (CLOOP_CLUSTER_E2E=1). The supervisor
 // probes on its production timing — a lost agent is noticed within about a
 // minute — so this takes a few minutes.
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +54,7 @@ func TestFailedOverRunOnAHubCluster(t *testing.T) {
 	}
 	w := newWorld(t)
 	w.initProjects()
+	w.giveProjectARepository()
 	a := w.startHub()
 	b := w.startHub()
 	w.startLoadBalancer()
@@ -168,6 +176,136 @@ func TestFailedOverRunOnAHubCluster(t *testing.T) {
 	}
 }
 
+// TestARunWaitsForTheDeviceItIsOnAcrossAHubCluster: a project without a
+// repository, on an agent that goes quiet mid-task — stopped, as a device whose
+// link is down looks to the hub, while the harness it started works on. The
+// second member's idle agent is not given the run. The project says what it
+// waits for, and when the agent is heard of again the run is followed to its
+// end, started once.
+func TestARunWaitsForTheDeviceItIsOnAcrossAHubCluster(t *testing.T) {
+	if os.Getenv(enableEnv) == "" {
+		t.Skipf("%s is not set; this builds cloop and runs hub processes and agents", enableEnv)
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is required for the stub harness")
+	}
+	w := newWorld(t)
+	w.initProjects()
+	a := w.startHub()
+	b := w.startHub()
+	w.startLoadBalancer()
+	st := w.waitCluster("two live members and a leader", func(s clusterStatus) bool {
+		return s.live() == 2 && s.Leader != ""
+	})
+	a.id, b.id = w.memberFor(st, a.port), w.memberFor(st, b.port)
+	dev := w.enrollAgentVia(a, "edge-one")
+	spare := w.enrollAgentVia(b, "edge-two")
+	w.waitCluster("each agent's socket to be held by its own member", func(s clusterStatus) bool {
+		return s.owner("agent", dev.id) == a.id && s.owner("agent", spare.id) == b.id
+	})
+	idx := w.projectIndex()
+	w.bindProjectVia(a, idx, dev.id)
+	if r := w.post(a, fmt.Sprintf("/api/run?project_idx=%d", idx)); r.status != http.StatusOK {
+		t.Fatalf("POST /api/run = %d: %s", r.status, r.body)
+	}
+	w.waitStubStarts(1)
+
+	shown := func() (status, code string) {
+		var body struct {
+			Status      string `json:"status"`
+			PauseReason struct {
+				Code string `json:"code"`
+			} `json:"pause_reason"`
+		}
+		r := w.do(http.MethodGet, a.url(), fmt.Sprintf("/api/state?project_idx=%d", idx), nil)
+		_ = json.Unmarshal([]byte(r.body), &body)
+		return body.Status, body.PauseReason.Code
+	}
+
+	// ── The agent goes quiet; the harness does not ─────────────────────────
+	if err := syscall.Kill(dev.cmd.Process.Pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(dev.cmd.Process.Pid, syscall.SIGCONT) })
+	t.Logf("stopped %s at %s; waiting for the supervisor to miss it", dev.id, time.Now().Format(time.TimeOnly))
+	w.eventually("the project to say that its run waits for edge-one", 4*time.Minute, func() bool {
+		status, code := shown()
+		return status == "paused" && code == "executor_unreachable"
+	})
+	if got, err := w.queryProject(`SELECT COUNT(*) FROM events WHERE type = 'failover' AND message LIKE '%The run waits for it%'`); err != nil || got != "1" {
+		t.Errorf("the event history says %s times that the run waits (%v), want once", got, err)
+	}
+	// Long enough for a failover to have moved it, had one been going to.
+	time.Sleep(20 * time.Second)
+	if n := w.stubStarts(); n != 1 {
+		t.Fatalf("the harness was started %d times, want the run on edge-one left alone", n)
+	}
+	if left, _ := filepath.Glob(filepath.Join(spare.work, "[^.]*")); len(left) != 0 {
+		t.Errorf("edge-two was given the project: %v", left)
+	}
+	if r := w.post(a, fmt.Sprintf("/api/run?project_idx=%d", idx)); r.status != http.StatusConflict {
+		t.Errorf("a second run beside the waiting one = %d: %s; want it refused", r.status, r.body)
+	}
+
+	// ── The agent is back, and so is the run ───────────────────────────────
+	if err := syscall.Kill(dev.cmd.Process.Pid, syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	w.eventually("the project to be shown running again", 2*time.Minute, func() bool {
+		status, _ := shown()
+		return status == "running"
+	})
+	if err := os.WriteFile(w.release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.waitTaskStatus(1, "done")
+	w.waitProjectStatus("complete")
+	if n := w.stubStarts(); n != 1 {
+		t.Errorf("the harness was started %d times for one task", n)
+	}
+	if got, err := w.queryProject(`SELECT executor_id || ' ' || fail_count FROM plan_tasks WHERE id = 1`); err != nil || got != dev.id+" 0" {
+		t.Errorf("task 1 is recorded as %q (%v), want done on edge-one with nothing held against it", got, err)
+	}
+}
+
+// giveProjectARepository makes the project a checkout of a repository every
+// agent can fetch, served over HTTPS from this process: what lets another
+// executor carry its run on. Its path is not owner/name, so fetching it takes
+// no grant.
+func (w *world) giveProjectARepository() {
+	t := w.t
+	t.Helper()
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	root := filepath.Join(w.root, "forge")
+	srv := httptest.NewUnstartedServer(&cgi.Handler{
+		Path: gitBin, Args: []string{"http-backend"}, InheritEnv: []string{"PATH"},
+		Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"},
+	})
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	w.forgeCA = filepath.Join(w.root, "forge-ca.pem")
+	if err := os.WriteFile(w.forgeCA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bare := filepath.Join(root, "e2e", "cluster", "project.git")
+	for _, args := range [][]string{
+		{"init", "-q", "--bare", "-b", "main", bare},
+		{"init", "-q", "-b", "main", w.projDir},
+		{"-C", w.projDir, "-c", "user.name=E2E", "-c", "user.email=e2e@example.com", "commit", "-q", "--allow-empty", "-m", "start"},
+		{"-C", w.projDir, "push", "-q", bare, "main"},
+		{"-C", w.projDir, "remote", "add", "origin", srv.URL + "/e2e/cluster/project.git"},
+	} {
+		cmd := exec.Command(gitBin, args...)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + w.home, "GIT_CONFIG_NOSYSTEM=1"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
+
 // enrollAgentVia enrolls an agent named name and connects it straight to h,
 // rather than through the load balancer, so the test knows which member holds
 // its socket.
@@ -187,6 +325,9 @@ func (w *world) enrollAgentVia(h *hub, name string) *failoverAgent {
 		"HOME=" + home,
 		"PATH=" + w.binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"NO_COLOR=1",
+	}
+	if w.forgeCA != "" {
+		env = append(env, "GIT_SSL_CAINFO="+w.forgeCA)
 	}
 	ag := &failoverAgent{name: name, work: work, log: filepath.Join(w.root, "agent-"+name+".log")}
 	ag.cmd, _ = w.spawn(w.root, ag.log, env,
