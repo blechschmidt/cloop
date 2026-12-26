@@ -196,6 +196,10 @@ Seven pages, best read in order. They are also listed on the
   done only once its changes are committed, and optionally pushed, instead of
   taking the agent's word for it. Changes that were already there and files
   under `.cloop/` are never held against a task.
+- **[Watching an agent think](guides/watching-an-agent.md)**: following a task
+  while its agent works on it: what it thinks, what it says and which tools it
+  calls, in the dashboard or a terminal. How to turn it on for a project, what
+  each provider shows, and who can see it.
 - **[Secrets and egress](guides/secrets.md)**: giving tasks access to a GitHub
   repository or token, a kubeconfig, a registry login, environment variables
   or the Internet, with expiry times and limits, and real command output.

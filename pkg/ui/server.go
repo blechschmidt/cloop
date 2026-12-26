@@ -25,6 +25,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/blechschmidt/cloop/pkg/activity"
 	"github.com/blechschmidt/cloop/pkg/apierror"
 	"github.com/blechschmidt/cloop/pkg/apitoken"
 	"github.com/blechschmidt/cloop/pkg/artifact"
@@ -4314,15 +4315,20 @@ func (s *Server) consumeRunOutput(workDir string, ex executor.Executor, handleID
 	defer stopDrain()
 	defer func() { _, _ = s.drainSpend(workDir) }()
 
+	// The output is in the server's own log as well, without what an agent
+	// thinks and does while it works (Task 20559): that is for the people who
+	// may see its project, and it would bury everything else here.
+	serverLog := activity.NewFilter(os.Stderr)
 	// The driver closes the channel only after the workload has been
 	// reaped, so falling out of this loop means the run is over.
 	for line := range lines {
 		if line.Text == "" {
 			continue
 		}
-		os.Stderr.WriteString(line.Text) // also echo to server's stderr
+		_, _ = io.WriteString(serverLog, line.Text)
 		s.broadcastLog(workDir, line.Text)
 	}
+	serverLog.Flush()
 	// Another hub member adopted this run while it was streaming here (its
 	// agent reconnected there, Task 20354). That member settles it; doing so
 	// here as well would record its end twice and merge its result twice.
@@ -9571,7 +9577,7 @@ func (s *Server) handleClaudeCodeAuthLogout(w http.ResponseWriter, r *http.Reque
 // handleOptionsToggle flips a persistent CLI-mode flag in project state so that
 // the running orchestrator (which re-reads s.AutoEvolve / s.InnovateMode each
 // loop iteration) picks up the change, and so the next `cloop run` honors it.
-// POST /api/options/toggle  body: {"flag":"auto_evolve"|"innovate_mode"|"skip_clarify"|"parallel"|"plan_only"|"retry_failed"|"dry_run"|"require_committed"|"require_pushed"|"follow_builds","value":bool}
+// POST /api/options/toggle  body: {"flag":"auto_evolve"|"innovate_mode"|"skip_clarify"|"parallel"|"plan_only"|"retry_failed"|"dry_run"|"require_committed"|"require_pushed"|"follow_builds"|"expose_thinking","value":bool}
 func (s *Server) handleOptionsToggle(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Flag  string `json:"flag"`
@@ -9625,6 +9631,23 @@ func (s *Server) handleOptionsToggle(w http.ResponseWriter, r *http.Request) {
 			s.broadcastStateDiff(workDir, fresh)
 		}
 		jsonOK(w, map[string]interface{}{"ok": true, "follow_builds": req.Value})
+		return
+	}
+	// And so is expose thinking (Task 20559), which a run asks for at every call
+	// to a model. It decides what everyone who may see the project is shown of
+	// its agent, so the audit trail says who switched it.
+	if req.Flag == "expose_thinking" {
+		if err := state.SetExposeThinking(workDir, req.Value); err != nil {
+			jsonErr(w, "save failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if ps.ExposeThinking != req.Value {
+			s.auditProjectLifecycle(r, auditaction.ActionProjectExposeThinking, workDir, map[string]any{"enabled": req.Value})
+		}
+		if fresh, err := state.LoadLite(workDir); err == nil {
+			s.broadcastStateDiff(workDir, fresh)
+		}
+		jsonOK(w, map[string]interface{}{"ok": true, "expose_thinking": req.Value})
 		return
 	}
 	// PM mode is always on (Task 20067 removed non-PM mode); force-true on every save.

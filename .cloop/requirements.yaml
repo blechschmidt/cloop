@@ -1447,3 +1447,35 @@ requirements:
       - name: the hub follows the run through the wait, says what it waits for, and lets Stop end it
         command: go test ./pkg/ui -run '^(TestARunWaitsForTheDeviceItsProjectIsOn|TestADeviceThatStaysAwayPausesTheProjectInTheEnd|TestStopEndsAWaitForADevice|TestARunInItsSecondDayIsStillARun)$'
         timeout: 20m
+  - id: R-58
+    title: What an agent thinks and does while it works shall be shown live to those who may see its project, and only once someone has asked for it.
+    status: approved
+    priority: must
+    tags: [dashboard, security]
+    details: |-
+      Exposing thinking is an option of the project, off until somebody who
+      may change its options switches it on. While it is on, a run's output
+      has what the model thinks and says and the tools it calls as they
+      happen, under the task and the sub-agent they belong to, wherever the
+      run executes, and the dashboard shows it in Live Output, on the running
+      task and in its details. Watching a call changes neither what it
+      returns nor what it costs. Switched off, a run on the hub's host stops
+      in the middle of a call. Every line is scrubbed of the credentials the
+      run was lent and of known credential shapes, and reaches the project's
+      own viewers alone. A hub that restarts goes on showing the runs of its
+      host. TestE2EThinkingIsWatchedLiveAcrossAHubRestart and
+      TestE2EThinkingIsWatchedLiveOnADevice do this to a real hub. Promised in
+      docs/guides/watching-an-agent.md.
+    tests:
+      - name: a run shows it only while the option is on, for every call and under the right task, and masks credentials
+        command: go test ./pkg/orchestrator -run '^(TestExposeThinkingIsOptIn|TestExposeThinkingShowsTheWorkAsItHappens|TestExposeThinkingSwitchedWhileACallRuns|TestExposeThinkingCoversEveryCallOfATask|TestExposeThinkingInParallelRounds|TestExposureMasksWhatNobodyLentTheRun)$'
+        timeout: 20m
+      - name: watching a Claude Code call changes nothing about what it returns
+        command: go test ./pkg/provider/claudecode -run '^(TestOnlyAWatchedCallAsksForEvents|TestThinkingIsShownPieceByPieceAndOnce|TestSubAgentsAreNamed|TestOutputIsWhatTheTextFormatPrints|TestAWatchedCallFailsLikeAnUnwatchedOne|TestFlagsAnOlderCLIRejectsAreGivenUp)$'
+      - name: the option travels to an executor of its own, and no save of a run undoes it
+        command: go test ./pkg/state ./pkg/executor/projectseed -run '^(TestSetExposeThinkingReachesARunningProcess|TestLegacyStateCarriesExposeThinking|TestSeedCarriesExposeThinking)$'
+      - name: the hub follows every run in its project, records who switched the option, and draws what a model wrote as text
+        command: go test ./pkg/ui -run '^(TestOptionsToggle_ExposeThinking|TestRunsAreFollowedWhereverTheyAreStarted|TestTheHubsOwnLogLeavesTheAgentsThoughtsOut|TestThinking_DashboardInBrowser)$'
+        timeout: 20m
+      - name: a run of the hub's host is heard again after a restart, scrubbed, and nothing but its own pipe is read
+        command: go test ./pkg/executor/localprocess -run '^(TestAnAdoptedProcessIsHeardAgain|TestAdoptingTakesNoOutputAway|TestOutputThatCannotBePickedUpIsSaidToBeLost)$'

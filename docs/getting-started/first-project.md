@@ -174,6 +174,11 @@ steps, `--lines 20` to shorten each step's output, `--step 3` for one step in
 full, `--grep <text>` to find the steps that mention something, and `--json`
 for machine-readable output.
 
+Both tell you about steps that are over. To see what the agent is thinking and
+which tools it calls while it works, start the run with `--expose-thinking`. The
+project remembers it. See
+[Watching an agent think](../guides/watching-an-agent.md).
+
 For anything longer than a few tasks, start the dashboard in a second terminal:
 
 ```console

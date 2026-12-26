@@ -3177,6 +3177,18 @@ var registry = []Entry{
 			"tightened a device or a virtual executor, against the identity that saved it, and `reason` names " +
 			"the executor and what had to be taken away. Stored in the control plane, where the rule set is.",
 	},
+	{
+		Action:    ActionProjectExposeThinking,
+		Home:      HomeControlPlane,
+		Entity:    "project",
+		Trigger:   "A project's *Expose Thinking* option is switched on or off through the hub.",
+		Payload:   []string{"path", "enabled"},
+		Stability: StabilityBeta,
+		Read:      authz.PermAuditRead,
+		Note: "While `enabled` is true, everyone who may see the project sees in its live output what the agent thinks, says " +
+			"and does. Switching it to what it already was writes no row, and neither does `cloop run --expose-thinking`, " +
+			"which is run on the project's own machine.",
+	},
 
 	// ── project.move ───────────────────────────────────────────────────────
 	// A project moving from one executor to another (Task 20494). The move's

@@ -102,6 +102,10 @@ type State struct {
 	FollowBuilds bool
 	RunOwner     *runbuild.Owner
 	AdoptRequest *runbuild.Request
+	// ExposeThinking is the project's "expose thinking" option (Task 20559),
+	// under the expose_thinking meta key: written only through
+	// SaveExposeThinking, and never by SaveState.
+	ExposeThinking bool
 }
 
 // StepRow represents one recorded step result.
@@ -741,6 +745,7 @@ func (d *DB) loadStateMetaTx() (*State, error) {
 	}
 
 	s.FollowBuilds = metaMap[metaFollowBuilds] == "1"
+	s.ExposeThinking = metaMap[metaExposeThinking] == "1"
 	if v := metaMap[metaRunOwner]; v != "" {
 		var o runbuild.Owner
 		if err := json.Unmarshal([]byte(v), &o); err == nil {

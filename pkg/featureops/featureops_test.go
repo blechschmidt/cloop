@@ -224,6 +224,29 @@ func TestCreate_WorktreeBranchLockStateAndConfig(t *testing.T) {
 	}
 }
 
+// TestCreate_ExposesThinkingLikeTheParent (Task 20559): the people who watch a
+// project's agent think watch the agents on its features as well, and a feature
+// of a project that never asked for it is not exposed.
+func TestCreate_ExposesThinkingLikeTheParent(t *testing.T) {
+	project, _ := newProject(t)
+	for i, on := range []bool{false, true} {
+		if err := state.SetExposeThinking(project, on); err != nil {
+			t.Fatal(err)
+		}
+		info, err := Create(context.Background(), CreateOptions{ProjectDir: project, Name: "feature " + itoa(i)})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		st, err := state.Load(info.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.ExposeThinking != on {
+			t.Errorf("the parent's option is %v, the feature's %v", on, st.ExposeThinking)
+		}
+	}
+}
+
 func TestCreate_Refusals(t *testing.T) {
 	project, _ := newProject(t)
 	ctx := context.Background()

@@ -14,6 +14,7 @@ import (
 
 	goOtelAttr "go.opentelemetry.io/otel/attribute"
 
+	"github.com/blechschmidt/cloop/pkg/activity"
 	"github.com/blechschmidt/cloop/pkg/alert"
 	"github.com/blechschmidt/cloop/pkg/approvalgate"
 	"github.com/blechschmidt/cloop/pkg/artifact"
@@ -533,6 +534,10 @@ type Orchestrator struct {
 	killMu       sync.Mutex
 	killObserved map[int]string
 
+	// expose shows what the model thinks and does while the project asks for it
+	// (Task 20559). See expose.go; nil-safe.
+	expose *exposure
+
 	// liveDeadlines tracks per-task cancellable budgets so changes to
 	// task.MaxMinutes / state.DefaultMaxMinutes made via the Web UI take
 	// effect on the currently-running task within a few seconds rather
@@ -620,6 +625,11 @@ func New(cfg Config, prov provider.Provider) (*Orchestrator, error) {
 	if cfg.TracingEnabled {
 		prov = clooptracing.WrapProvider(prov)
 	}
+	// And with what shows the model at work, for a project that asks for it
+	// (Task 20559).
+	expose := newExposure()
+	expose.on.Store(s.ExposeThinking)
+	prov = expose.wrap(prov, "")
 
 	r := router.New(prov)
 	// Bind project + provider as default attributes on every emitted entry so
@@ -665,7 +675,13 @@ func New(cfg Config, prov provider.Provider) (*Orchestrator, error) {
 	// The watchdog is a plain per-task cancel registry: the kill-request
 	// poller fires the registered cancel when an operator aborts a running
 	// task from the UI (Task 20140).
-	o := &Orchestrator{config: cfg, state: s, provider: prov, router: r, memory: mem, webhook: wh, metrics: cfg.Metrics, envVars: envVars, secretStore: secretStore, log: log, queue: queue, statedb: sdb, watchdog: &watchdog.Watchdog{}, liveDeadlines: newLiveDeadlineRegistry(),
+	if sdb != nil {
+		expose.read = sdb.ExposeThinking
+	}
+	if log.IsJSON() {
+		expose.write = func(lines []activity.Line) { logActivity(log, lines) }
+	}
+	o := &Orchestrator{config: cfg, state: s, provider: prov, router: r, memory: mem, webhook: wh, metrics: cfg.Metrics, envVars: envVars, secretStore: secretStore, log: log, queue: queue, statedb: sdb, watchdog: &watchdog.Watchdog{}, liveDeadlines: newLiveDeadlineRegistry(), expose: expose,
 		// The run's knowledge session, when the hub gave it one (Task 20472).
 		knowledge: newKnowledgeAccess(os.Getenv),
 		// The other projects it may read, when it was given any (Task 20501).
@@ -1111,7 +1127,7 @@ func fireViolationNotification(v alert.Violation, dimColor *color.Color) {
 // RegisterRoute adds a role→provider binding to the orchestrator's router.
 // Must be called before Run().
 func (o *Orchestrator) RegisterRoute(role pm.AgentRole, prov provider.Provider) {
-	o.router.Register(role, prov)
+	o.router.Register(role, o.expose.wrap(prov, ""))
 }
 
 func (o *Orchestrator) AddSteps(n int) {
@@ -2091,6 +2107,10 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 		// (e.g. invoked from the Web UI middleware) and mints a fresh one
 		// otherwise. Logs keyed off `request_id` can then be grouped per task.
 		ctx, taskRequestID := reqid.EnsureContext(ctx)
+		// Every call made for the task from here on is the task's, its risk
+		// check, diagnosis and verification included: in the provider audit log,
+		// and in what the project exposes while they run (Task 20559).
+		ctx = provideraudit.WithTaskContext(ctx, task.ID, task.Title)
 		if !o.log.IsJSON() {
 			stepColor.Printf("━━━ Task %d/%d: %s ━━━\n", task.ID, len(s.Plan.Tasks), task.Title)
 			dimColor.Printf("       %s\n\n", truncate(task.Description, 150))
@@ -2632,6 +2652,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 					dimColor.Printf("  live artifact open error (ignored): %v\n", liveErr)
 					liveFile = nil
 				}
+				liveWritten := false
 				if liveFile != nil {
 					prevOnToken := opts.OnToken
 					opts.OnToken = func(token string) {
@@ -2639,6 +2660,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 							prevOnToken(token)
 						}
 						_, _ = liveFile.WriteString(token)
+						liveWritten = true
 					}
 				}
 				// task_execute span: covers the provider call, giving the hierarchy
@@ -2663,7 +2685,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 					pm.AddAnnotation(task, "cloop", uncommittedTurnNote(turns.uncommitted, commit.pushed()))
 				}
 				if liveFile != nil {
-					if err == nil && !wasStreamed() {
+					if err == nil && !liveWritten {
 						// Non-streaming provider: write full output so watchers can read it.
 						_, _ = liveFile.WriteString(result.Output)
 					}
@@ -2733,11 +2755,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 				// Before the first line about the result (Task 20365).
 				o.noteEarlyVerdict(task.ID, task.StartedAt, taskOutput, taskBackground, true)
 
-				if wasStreamed() {
-					fmt.Println()
-				} else {
-					printOutput(result.Output, dimColor, o.config.Verbose)
-				}
+				o.printAnswer(result, wasStreamed(), dimColor)
 			}
 		}
 
@@ -2942,11 +2960,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 					pm.AddAnnotation(task, "ai", fmt.Sprintf("[HEAL %d/%d] Skipped — provider returned empty output", healAttempt, maxHealRetries))
 					continue
 				}
-				if healWasStreamed() {
-					fmt.Println()
-				} else {
-					printOutput(healResult.Output, dimColor, o.config.Verbose)
-				}
+				o.printAnswer(healResult, healWasStreamed(), dimColor)
 				taskOutput = healResult.Output
 				taskBackground = healResult.Background
 				taskSessionID = healResult.SessionID
@@ -3037,11 +3051,7 @@ func (o *Orchestrator) runPMSequential(ctx context.Context) error {
 						clarifyOutcome = fmt.Sprintf("Clarification auto-resolve aborted on attempt %d/%d: provider returned empty output.", clarifyAttempt, maxClarifyRetries)
 						break
 					}
-					if clarifyWasStreamed() {
-						fmt.Println()
-					} else {
-						printOutput(clarifyResult.Output, dimColor, o.config.Verbose)
-					}
+					o.printAnswer(clarifyResult, clarifyWasStreamed(), dimColor)
 					taskOutput = clarifyResult.Output
 					taskBackground = clarifyResult.Background
 					taskSessionID = clarifyResult.SessionID
@@ -5234,7 +5244,7 @@ func (o *Orchestrator) runPMParallel(ctx context.Context) error {
 				}
 			}
 
-			printOutput(result.Output, dimColor, o.config.Verbose)
+			o.printAnswer(result, false, dimColor)
 			dimColor.Printf("  [%s, provider: %s]\n\n", res.duration.Round(time.Second), result.Provider)
 
 			if o.config.TokenBudget > 0 && s.TotalInputTokens+s.TotalOutputTokens >= o.config.TokenBudget {
@@ -5877,7 +5887,7 @@ func (o *Orchestrator) buildConsensusProviders(primary provider.Provider) []prov
 			continue
 		}
 		seen[c.Name] = true
-		ps = append(ps, p)
+		ps = append(ps, o.expose.wrap(p, c.Name))
 	}
 	return ps
 }
@@ -5885,8 +5895,9 @@ func (o *Orchestrator) buildConsensusProviders(primary provider.Provider) []prov
 // makeOpts builds provider.Options for a completion call.
 // When o.config.Streaming is true it attaches an OnToken callback that prints
 // each token immediately to stdout; wasStreamed() returns true if at least one
-// token was received that way.  Callers should call printOutput() only when
-// wasStreamed() is false to avoid double-printing.
+// token was received that way, which printAnswer wants to know to avoid
+// double-printing. While the project exposes thinking (Task 20559) the tokens
+// are not printed: what the model says is shown with what it thinks.
 // For parallel execution pass streaming=false to avoid interleaved output.
 func (o *Orchestrator) makeOpts(model, effort string, streaming bool) (provider.Options, func() bool) {
 	var streamed bool
@@ -5904,6 +5915,9 @@ func (o *Orchestrator) makeOpts(model, effort string, streaming bool) (provider.
 	}
 	if streaming && o.config.Streaming {
 		opts.OnToken = func(token string) {
+			if o.expose.shows() {
+				return
+			}
 			fmt.Print(token)
 			streamed = true
 		}

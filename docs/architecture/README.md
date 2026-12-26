@@ -1073,6 +1073,7 @@ each one is for.
 | `pkg/feature` | parallel features in one project |
 | `pkg/featureops` | creating, removing and publishing a feature |
 | `pkg/knowledgerun` | a run's access to its project's knowledge |
+| `pkg/activity` | what an agent thinks, says and does while it works, as lines of a run's output |
 | `pkg/provideraudit` | the per-project log of provider calls |
 | `pkg/cost` | pricing token usage |
 | `pkg/budget` | a project's daily budget |

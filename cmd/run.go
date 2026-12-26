@@ -103,6 +103,7 @@ var (
 	coachMode                bool
 	requireCommitted         string
 	followBuilds             bool
+	exposeThinking           bool
 	requirementsGate         string
 )
 
@@ -199,6 +200,19 @@ Press Ctrl+C to pause gracefully.`,
 				return fmt.Errorf("--follow-builds: %w", err)
 			}
 			projectState.FollowBuilds = followBuilds
+		}
+
+		// Expose thinking (Task 20559) is the project's own setting as well:
+		// this run and every later one, wherever it executes, shows what the
+		// model thinks and does while it works.
+		if cmd.Flags().Changed("expose-thinking") && !resume.active {
+			if projectState == nil {
+				return fmt.Errorf("--expose-thinking: no cloop project in %s (run 'cloop init' first)", workdir)
+			}
+			if err := state.SetExposeThinking(workdir, exposeThinking); err != nil {
+				return fmt.Errorf("--expose-thinking: %w", err)
+			}
+			projectState.ExposeThinking = exposeThinking
 		}
 
 		// Requirements gate (Task 20461): config.yaml's declaration, then
@@ -912,6 +926,7 @@ func init() {
 	runCmd.Flags().Lookup("require-committed").NoOptDefVal = pm.CommitRequireCommitted
 	runCmd.Flags().StringVar(&requirementsGate, "requirements-gate", "", "A task is done only once its requirements pass: linked (the ones it implements), linked+must (and every approved must requirement), or off. Stored with the project (see cloop requirements gate)")
 	runCmd.Flags().BoolVar(&followBuilds, "follow-builds", false, "Adopt a newly deployed cloop build at the next task boundary instead of running the build this run started with until it ends (host-process runs on Linux; --follow-builds=false turns it off). Stored with the project")
+	runCmd.Flags().BoolVar(&exposeThinking, "expose-thinking", false, "Show what the model thinks and does while it works: its thinking, what it says, the tools it calls and the same of its sub-agents, in this output and in the dashboard's Live Output (--expose-thinking=false turns it off). Stored with the project")
 	runCmd.Flags().BoolVar(&coachMode, "coach", false, "Before each task, run an AI coaching session with 3-5 actionable tips, a key clarifying question, and success criteria (sequential only)")
 	acceptRemovedPMFlag(runCmd)
 	rootCmd.AddCommand(runCmd)

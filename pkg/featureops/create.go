@@ -489,6 +489,14 @@ func seedState(project, dest string, meta *feature.Meta, opts CreateOptions, tas
 	if err := st.Save(); err != nil {
 		return fmt.Errorf("initialise the feature's state: %w", err)
 	}
+	// A project that exposes its agent's thinking (Task 20559) exposes that of
+	// the agents on its features, whom the same people watch; each feature's own
+	// options switch it off. Stored on its own, as Save does not write it.
+	if parent != nil && parent.ExposeThinking {
+		if err := state.SetExposeThinking(dest, true); err != nil {
+			return fmt.Errorf("initialise the feature's state: %w", err)
+		}
+	}
 	return nil
 }
 

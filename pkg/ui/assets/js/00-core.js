@@ -645,6 +645,7 @@ function renderActiveOptions(s) {
     [!!cp.enabled, '📌', 'Done = Committed', '--require-committed', 'Click to toggle. A task is done only once the changes it made are committed; otherwise its turn is handed back', 'require_committed'],
     [!!(cp.enabled && cp.pushed), '🚀', '…and Pushed', '--require-committed=pushed', 'Click to toggle. Also require its commits on the branch upstream', 'require_pushed'],
     [!!s.follow_builds, '🔄', 'Follow New Builds', '--follow-builds', 'Click to toggle. A run on this host adopts a newly deployed cloop build at its next task boundary. Device and container runs keep their own upgrade paths', 'follow_builds'],
+    [!!s.expose_thinking, '💭', 'Expose Thinking', '--expose-thinking', 'Click to toggle. Show live what the agent thinks and does: in Live Output, on its task, to everyone who can see this project', 'expose_thinking'],
     [rgm !== 'off', '🧾', 'Requirements: ' + rgm, '--requirements-gate', 'Click to cycle off, linked, linked+must. A task is done only once its requirements pass', {off: 'linked', linked: 'linked+must'}[rgm] || 'off', 1],
     [rgm !== 'off' && !!rg.assess, '🤖', 'Assess Untested', 'gate --assess', 'Click to toggle. The model assesses linked requirements that have no tests', 'assess', 1],
   ];
@@ -821,7 +822,7 @@ act('toggleOption', function(flag, value) {
   }
   apiMethod('POST', pUrl('/api/options/toggle'), {flag: flag, value: value}).then(d => {
     if (d && d.ok) {
-      const labels = {auto_evolve: 'Evolve Mode', innovate_mode: 'Innovate Mode', skip_clarify: 'Skip Clarify', parallel: 'Parallel Mode', plan_only: 'Plan Only', retry_failed: 'Retry Failed', dry_run: 'Dry Run', require_committed: 'Done = Committed', require_pushed: 'Done = Pushed', follow_builds: 'Follow New Builds'};
+      const labels = {auto_evolve: 'Evolve Mode', innovate_mode: 'Innovate Mode', skip_clarify: 'Skip Clarify', parallel: 'Parallel Mode', plan_only: 'Plan Only', retry_failed: 'Retry Failed', dry_run: 'Dry Run', require_committed: 'Done = Committed', require_pushed: 'Done = Pushed', follow_builds: 'Follow New Builds', expose_thinking: 'Expose Thinking'};
       toast((labels[flag] || flag) + (value ? ' enabled' : ' disabled'), 'success');
       if (d.commit_policy && appState) { appState.commit_policy = d.commit_policy; renderActiveOptions(appState); }
       // No explicit /api/state refetch — the backend's task_update WebSocket

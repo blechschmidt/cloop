@@ -80,9 +80,25 @@ schema and the hub's HTTP API may change in any release.
   reconnects.** The hub sends what a page has missed as the connection opens,
   and the page asked for it as well; whichever came last was added to the other
   (Task 20559).
+- **A model's answer is in `.cloop/artifacts/<id>_output.txt` once.** With the
+  `anthropic`, `openai`, `openrouter` and `ollama` providers, `cloop task watch`
+  showed it a second time when it was complete (Task 20559).
+- **An answer that breaks off is an error.** With `--stream`, the `anthropic` and
+  `ollama` providers took the part that had arrived for the whole of it when the
+  server closed the connection early (Task 20559).
 
 ### Added
 
+- **Watch an agent think.** With *Expose Thinking* on, a project shows what its
+  agent thinks, what it says and which tools it calls while it works, and the
+  same of its sub-agents: in Live Output, under the running task in the task
+  list, in that task's details, and in the terminal. Off by default and set per
+  project, with the badge under *Active Options* or `cloop run
+  --expose-thinking`; everyone who may see the project then sees it, with
+  credentials masked. `claudecode` and `anthropic` show Claude's summary of its
+  thinking, which costs nothing extra, and `openrouter` and `ollama` what the
+  model returns. See
+  [Watching an agent think](docs/guides/watching-an-agent.md) (Task 20559).
 - **Claude Opus 5.6 can be selected.** The dashboard's model pickers and `cloop
   init --interactive` offer Claude Opus 5.6 (`claude-opus-5-6`), which
   Anthropic released on 2026-12-21, and the wizard's OpenRouter list offers

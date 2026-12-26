@@ -100,3 +100,15 @@ func acceptsSampling(model string) bool {
 	}
 	return major < 4 || (major == 4 && minor <= 6)
 }
+
+// thinksByDefault reports whether a model thinks when a request does not say
+// so: every one from the Claude 5 generation on.
+func thinksByDefault(model string) bool {
+	line, major, _, ok := claudeGeneration(model)
+	return ok && (alwaysModern(line) || major >= 5)
+}
+
+// omitsThinkingText reports whether a model returns its thinking blocks empty
+// unless the request asks for a summary with thinking.display. That default
+// changed with the same models that stopped taking sampling parameters.
+func omitsThinkingText(model string) bool { return !acceptsSampling(model) }

@@ -236,6 +236,10 @@ much to think. Only older models accept a fixed budget, so `--think-budget` is
 sent to them alone. The Fable models and Claude Opus 5.5 and 5.6 think on every
 call, with or without `--think`.
 
+To see the thinking while a task runs, turn on *Expose Thinking* for the
+project. [Watching an agent think](../guides/watching-an-agent.md#what-the-thinking-is)
+lists what each provider shows.
+
 ---
 
 ## GitHub Copilot

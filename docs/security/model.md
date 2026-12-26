@@ -2126,6 +2126,12 @@ them by their minted prefix and replaces only a candidate that hashes to one
 of them (`TestTokensReplaceOnlyWhatTheirHashConfirms`). Other runs' streams
 pay nothing for it.
 
+What a project [shows of its agent's thinking](../guides/watching-an-agent.md)
+is the exception. Those lines are few, only people read them, and an agent that
+opens a `.env` nobody leased to it may quote it while it thinks. So each one goes
+through the registry as well before it is printed
+(`TestExposureMasksWhatNobodyLentTheRun`), on top of the exact values.
+
 The scan's cost is linear in its input. A candidate rejected for its value is
 not read again from inside, and the three detectors whose body can contain
 their own prefix resume after a rejected candidate instead of one byte into it,
@@ -6214,6 +6220,7 @@ of the **workload's** output (see
 | The driver scrubs `LogLine.Text` and `RunResult.Output` before the hub broadcasts a frame or stores them, tested with a real child process that echoes its own environment | `TestExecutorScrubsTheFramesItBroadcasts` |
 | A credential split across two writes is still matched, and a trailing fragment that never becomes one is released instead of being swallowed | `pkg/redact`: `TestWriter_CatchesASecretSplitAcrossWrites`, `TestWriter_FlushReleasesATrailingPartial` |
 | The marker proves delivery of a credential file into a container and onto an edge device: the same run checks that the sandbox read the file and that the value didn't come back out | `pkg/executor/container`: `TestSecretFilesReachTheContainer`; `pkg/executor/remote`: `TestLoopbackWorkloadReadsItsPlacedCredential` |
+| What a watched agent thinks is scrubbed before it is shown, also of a credential that is split over two pieces while two agents speak at once, and of one nobody lent it | `pkg/provider`: `TestLiveActivityIsScrubbedOfLentCredentials`; `pkg/orchestrator`: `TestExposureMasksWhatNobodyLentTheRun` |
 | A host run picked up again after a hub restart is scrubbed of the credentials it was started with, and is not shown when they can't be read | `pkg/executor/localprocess`: `TestAnAdoptedProcessIsHeardAgain`, `TestOutputThatCannotBePickedUpIsSaidToBeLost` |
 
 ### Credential shapes — `credentialpatterns_test.go` and the package suites

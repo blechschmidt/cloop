@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,7 +124,10 @@ func findClaude() string {
 // Split out from Complete so the flag mapping is unit-testable without
 // spawning the real binary.
 func buildArgs(opts provider.Options) []string {
-	args := []string{"--print", "--output-format", "text", "--permission-mode", "bypassPermissions"}
+	// The final text, or — when somebody is watching the call (Task 20559) —
+	// events as they happen; see stream.go.
+	args := append([]string{"--print"}, outputArgs(opts.OnActivity != nil)...)
+	args = append(args, "--permission-mode", "bypassPermissions")
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
 	}
@@ -336,6 +340,14 @@ func (p *Provider) runCLI(ctx context.Context, prompt string, opts provider.Opti
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	// A watched call prints events instead of its answer (Task 20559). Asked
+	// of the arguments rather than of the options, so the reader always matches
+	// the format this call was started with.
+	var events *eventStream
+	if slices.Contains(args, "stream-json") {
+		events = newEventStream(opts.OnActivity, opts.WorkDir)
+		cmd.Stdout = events
+	}
 
 	start := time.Now()
 
@@ -372,6 +384,10 @@ func (p *Provider) runCLI(ctx context.Context, prompt string, opts provider.Opti
 	duration := time.Since(start)
 
 	output := stdout.String()
+	if events != nil {
+		events.close()
+		output = events.output(err == nil)
+	}
 	if output == "" && stderr.String() != "" {
 		output = stderr.String()
 	}
@@ -396,6 +412,12 @@ func (p *Provider) runCLI(ctx context.Context, prompt string, opts provider.Opti
 			// A CLI that predates --session-id. Stop asking, and run this call
 			// again without it: the conversation simply cannot be resumed.
 			sessionIDUnsupported.Store(true)
+			return p.runCLI(ctx, prompt, opts, tokenOverride)
+		}
+		if events != nil && events.events == 0 && rejectStreamFlag(output) {
+			// Nor do older ones know every flag a watched call adds. The call
+			// runs again without the one it was refused for; each is given up
+			// at most once, so this ends.
 			return p.runCLI(ctx, prompt, opts, tokenOverride)
 		}
 		// Distinguish fatal auth/API errors from benign non-zero exits.

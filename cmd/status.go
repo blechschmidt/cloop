@@ -76,6 +76,11 @@ var statusCmd = &cobra.Command{
 
 		printRunBuild(s, workdir)
 
+		// Expose thinking (Task 20559), while it is on.
+		if s.ExposeThinking {
+			fmt.Printf("Thinking: shown live while the agent works (cloop run --expose-thinking=false)\n")
+		}
+
 		if s.PMMode {
 			fmt.Printf("Mode:     Software Factory\n")
 			// Done means committed (Task 20370), shown once it has been set.

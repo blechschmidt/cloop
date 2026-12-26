@@ -15,6 +15,9 @@ package provider
 //	                 ├─> .cloop/replay                    (the replay log)
 //	                 └─> stdout ──> the executor ──> the live-log room
 //
+// and, for a project that exposes thinking (Task 20559), what the model thinks
+// and does while the call runs, which reaches the live-log room the same way.
+//
 // pkg/audit already scans artifacts for leaked credentials after the fact,
 // which is the admission that this was expected rather than prevented. Removing
 // the value here is what makes that scan find nothing.
@@ -92,19 +95,26 @@ var processRedactor = sync.OnceValue(func() *redact.Live {
 func (p *redactingProvider) Name() string         { return p.inner.Name() }
 func (p *redactingProvider) DefaultModel() string { return p.inner.DefaultModel() }
 
-// Complete scrubs both the streamed tokens and the final output.
+// Complete scrubs the streamed tokens, the live activity and the final output.
 //
-// Both, not either: OnToken feeds the live artifact that `cloop task watch`
-// tails, and Result.Output feeds everything that outlives the run. A harness
-// that streams is covered by the first and one that does not by the second.
+// All of them, not one: OnToken feeds the live artifact that `cloop task watch`
+// tails, OnActivity what people watching the run are shown, and Result.Output
+// everything that outlives the run. A harness that streams is covered by the
+// first two and one that does not by the last.
 func (p *redactingProvider) Complete(ctx context.Context, prompt string, opts Options) (*Result, error) {
-	var flush func()
+	var flush, flushActivity func()
 	if opts.OnToken != nil {
 		opts.OnToken, flush = p.streamFilter(opts.OnToken)
+	}
+	if opts.OnActivity != nil {
+		opts.OnActivity, flushActivity = p.activityFilter(opts.OnActivity)
 	}
 	res, err := p.inner.Complete(ctx, prompt, opts)
 	if flush != nil {
 		flush()
+	}
+	if flushActivity != nil {
+		flushActivity()
 	}
 	if res != nil {
 		res.Output = p.set().String(res.Output)
@@ -149,6 +159,56 @@ func (p *redactingProvider) streamFilter(next func(string)) (func(string), func(
 		mu.Unlock()
 		if tail != "" {
 			next(p.set().String(tail))
+		}
+	}
+	return emit, flush
+}
+
+// activityFilter is streamFilter for OnActivity. An agent's thinking and each
+// of its sub-agents' are texts of their own that arrive interleaved, so a tail
+// that could begin a credential is withheld per text: joined to another's, it
+// would neither be recognised nor belong there. A text's last piece releases
+// its tail; the returned flush releases what a call that ended early left.
+func (p *redactingProvider) activityFilter(next func(Activity)) (func(Activity), func()) {
+	type text struct {
+		kind  ActivityKind
+		agent string
+	}
+	var (
+		mu      sync.Mutex
+		pending = map[text]string{}
+	)
+	emit := func(a Activity) {
+		mu.Lock()
+		set := p.set()
+		key := text{a.Kind, a.Agent}
+		a.Agent, a.Tool = set.String(a.Agent), set.String(a.Tool)
+		if !a.Kind.Streams() {
+			mu.Unlock()
+			a.Text = set.String(a.Text)
+			next(a)
+			return
+		}
+		a.Text = set.String(pending[key] + a.Text)
+		delete(pending, key)
+		if !a.End {
+			if hold := set.Holdback(a.Text); hold > 0 {
+				pending[key] = a.Text[len(a.Text)-hold:]
+				a.Text = a.Text[:len(a.Text)-hold]
+			}
+		}
+		mu.Unlock()
+		if a.Text != "" || a.End {
+			next(a)
+		}
+	}
+	flush := func() {
+		mu.Lock()
+		set, left := p.set(), pending
+		pending = map[text]string{}
+		mu.Unlock()
+		for key, tail := range left {
+			next(Activity{Kind: key.kind, Agent: set.String(key.agent), Text: set.String(tail), End: true})
 		}
 	}
 	return emit, flush

@@ -59,7 +59,9 @@ func WithTaskContext(ctx context.Context, id int, title string) context.Context 
 	return context.WithValue(ctx, taskCtxKey{}, taskContext{ID: id, Title: title})
 }
 
-func taskFromContext(ctx context.Context) (int, string) {
+// TaskFromContext returns the task WithTaskContext bound to ctx: 0 and "" when
+// none is.
+func TaskFromContext(ctx context.Context) (int, string) {
 	if ctx == nil {
 		return 0, ""
 	}
@@ -150,7 +152,7 @@ func (a *auditWrapper) Complete(ctx context.Context, prompt string, opts provide
 // All redaction has already happened by the time the row is built — the
 // headers blob is JSON, with API keys masked.
 func buildRow(workDir string, ctx context.Context, prompt string, opts provider.Options, res *provider.Result, err error, latency time.Duration) statedb.ProviderCallRow {
-	taskID, taskTitle := taskFromContext(ctx)
+	taskID, taskTitle := TaskFromContext(ctx)
 
 	headersJSON := buildHeadersJSON(opts)
 	status := "ok"

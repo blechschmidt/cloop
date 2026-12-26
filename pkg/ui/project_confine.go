@@ -632,7 +632,9 @@ func (s *Server) auditProjectCreate(r *http.Request, p projectPlace, detail map[
 	s.auditProjectLifecycle(r, auditaction.ActionProjectCreate, path, detail)
 }
 
-// auditProjectLifecycle appends one project.create or project.delete row.
+// auditProjectLifecycle appends one row about the project at path to the control
+// plane's trail: that it was made or deleted, or that its agent's thinking is
+// shown from now on or no longer is.
 func (s *Server) auditProjectLifecycle(r *http.Request, action auditaction.Action, path string, detail map[string]any) {
 	db, err := s.controlPlaneDB()
 	if err != nil {

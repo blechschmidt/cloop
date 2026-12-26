@@ -366,7 +366,7 @@ func (o *Orchestrator) reviewerFor(g *pm.ReviewGate, projectModel string) (*revi
 	}
 	r := &reviewgate.Reviewer{ProviderName: name, Model: model, Effort: g.Effort, Timeout: o.config.StepTimeout}
 	if o.config.ReviewProvider != nil {
-		r.Provider = o.config.ReviewProvider
+		r.Provider = o.expose.wrap(o.config.ReviewProvider, "reviewer")
 		if r.ProviderName == "" {
 			r.ProviderName = o.config.ReviewProvider.Name()
 		}
@@ -390,6 +390,7 @@ func (o *Orchestrator) reviewerFor(g *pm.ReviewGate, projectModel string) (*revi
 	if o.reviewers == nil {
 		o.reviewers = map[string]provider.Provider{}
 	}
+	p = o.expose.wrap(p, "reviewer")
 	o.reviewers[name] = p
 	r.Provider = p
 	return r, nil

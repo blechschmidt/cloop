@@ -229,6 +229,14 @@ type ProjectState struct {
 	// sync. Off by default.
 	FollowBuilds bool `json:"follow_builds,omitempty"`
 
+	// ExposeThinking is the "expose thinking" option (Task 20559): while the
+	// project's run works, its live output shows what the model thinks and
+	// says, the tools it calls and the same of its sub-agents. Set from the
+	// dashboard or `cloop run --expose-thinking`, stored only by
+	// SetExposeThinking; a run asks for it at every call to a model. Off by
+	// default: whoever may see the project then sees what its agent thinks.
+	ExposeThinking bool `json:"expose_thinking,omitempty"`
+
 	// RunOwner is the record the project's run keeps of its own process and
 	// build (Task 20389), written only by the run; AdoptRequest a pending
 	// "adopt the hub's build at the next task boundary", filed by
@@ -762,6 +770,8 @@ func (s *ProjectState) mergeExternalTasks(adoptOrder bool) error {
 	// Task 20389: and "follow new builds", a pending request to adopt one, and
 	// the run's own record, which only the run writes.
 	s.FollowBuilds = disk.FollowBuilds
+	// Task 20559: and "expose thinking".
+	s.ExposeThinking = disk.ExposeThinking
 	s.AdoptRequest = disk.AdoptRequest
 	s.RunOwner = disk.RunOwner
 	s.RunBuild = disk.RunBuild
@@ -792,6 +802,19 @@ func SetFollowBuilds(workDir string, on bool) error {
 	}
 	defer db.Close()
 	return db.SaveFollowBuilds(on)
+}
+
+// SetExposeThinking stores a project's "expose thinking" option (Task 20559)
+// without rewriting anything else in its state. A run in progress on this host
+// shows its next call to a model once it is on, and stops within seconds of its
+// being switched off.
+func SetExposeThinking(workDir string, on bool) error {
+	db, err := openExisting(workDir)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.SaveExposeThinking(on)
 }
 
 // RequestAdoption files a one-shot request for the project's run to adopt a
@@ -1095,6 +1118,7 @@ func fromRaw(r *statedb.State) *ProjectState {
 		RequirementsGate:   r.RequirementsGate,
 		KnowledgeRetrieval: r.KnowledgeRetrieval,
 		FollowBuilds:       r.FollowBuilds,
+		ExposeThinking:     r.ExposeThinking,
 		RunOwner:           r.RunOwner,
 		AdoptRequest:       r.AdoptRequest,
 		RunBuild:           runbuild.Assess(r.RunOwner, SelfBuild()),
@@ -1273,6 +1297,9 @@ type legacyState struct {
 	// KnowledgeRetrieval travels the same way, so a run on an isolating
 	// executor builds its prompts as the project set it (Task 20472).
 	KnowledgeRetrieval *pm.KnowledgeRetrieval `json:"knowledge_retrieval,omitempty"`
+	// ExposeThinking travels the same way, so a run on an isolating executor
+	// shows what its agent thinks when the project asked for that (Task 20559).
+	ExposeThinking bool `json:"expose_thinking,omitempty"`
 	// Requirements are not project state but its requirements table's rows
 	// that the plan's unfinished tasks implement: a seed carries them
 	// (projectseed.BuildWith) so the run on an isolating executor gives its
@@ -1344,6 +1371,12 @@ func migrateFromJSON(dir, jsonPath, dbPath string) error {
 	defer db.Close()
 
 	if err := db.SaveState(toRaw(s)); err != nil {
+		return err
+	}
+	// Not one of the fields SaveState writes (statedb/exposethinking.go), and
+	// stored when it is off as well: a workspace that served an earlier run
+	// must not go on exposing what the project no longer does.
+	if err := db.SaveExposeThinking(legacy.ExposeThinking); err != nil {
 		return err
 	}
 	if err := db.SeedRequirements(legacy.Requirements); err != nil {

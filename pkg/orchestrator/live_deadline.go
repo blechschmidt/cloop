@@ -259,6 +259,9 @@ func (o *Orchestrator) refreshLiveDeadlines() {
 	if o == nil || o.liveDeadlines == nil || o.state == nil {
 		return
 	}
+	// "Expose thinking" switched off (Task 20559) stops the calls already being
+	// shown, not only the ones after them.
+	o.expose.refresh()
 	// LoadLite skips the per-step rows so we don't allocate megabytes of
 	// step history on every tick. We only need the plan tasks and the
 	// project-level default budget.

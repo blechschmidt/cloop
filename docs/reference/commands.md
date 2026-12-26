@@ -117,6 +117,7 @@ cloop run --retry-failed      # retry previously failed tasks
 cloop run --replan            # discard plan and re-decompose
 cloop run --require-committed=pushed   # done means committed and pushed (stored with the project)
 cloop run --follow-builds     # adopt newly deployed builds at task boundaries (stored with the project)
+cloop run --expose-thinking   # show what the agent thinks and does while it works (stored with the project)
 ```
 
 | Flag | Default | Description |
@@ -143,6 +144,7 @@ cloop run --follow-builds     # adopt newly deployed builds at task boundaries (
 | `--require-committed[=VALUE]` | | Set [done means committed](../guides/done-means-committed.md) for the project, then run: `committed` (the bare flag), `pushed`, or `off`. Stored with the project, like `cloop require-committed` |
 | `--requirements-gate=MODE` | | Set the [requirements gate](../guides/requirements.md#requirement-gated-completion) for the project, then run: `linked`, `linked+must` or `off`. Stored with the project, like `cloop requirements gate`; a `requirements.gate` declared in `config.yaml` is applied first |
 | `--follow-builds[=false]` | off | When a newer cloop build is deployed at the path this run was started from, adopt it at the next task boundary, in the same process and with the same live log, instead of running the old build until the run ends. Host-process runs on Linux only. Stored with the project, like the Overview's *Follow New Builds* badge; see [Following new builds](configuration.md#following-new-builds) |
+| `--expose-thinking[=false]` | off | Show what the agent thinks, says and does while it works, and the same of its sub-agents, in this output and in the dashboard. Stored with the project, like the Overview's *Expose Thinking* badge; see [Watching an agent think](../guides/watching-an-agent.md) |
 | `-v, --verbose` | `false` | Show full step output (no truncation) |
 
 **Stopping:** Press `Ctrl+C` to pause gracefully. Run `cloop run` again to resume.
@@ -188,7 +190,9 @@ shows which build that run is on, compared with the build of the `cloop` you ran
 (`Build:    running dev+g4e35bf6 (sequence 831 on main) (pid 4242), 132 builds
 behind this cloop`), whether the project follows new builds (`Follow:`), and a
 pending adoption request (`Adopt:`). With `--json`, the same information is in
-`run_build`, `run_owner`, `follow_builds` and `adopt_request`.
+`run_build`, `run_owner`, `follow_builds` and `adopt_request`. A project that
+[shows what its agent thinks](../guides/watching-an-agent.md) has a `Thinking:`
+line, and `expose_thinking` with `--json`.
 
 ```
 Goal:     Build a REST API with auth

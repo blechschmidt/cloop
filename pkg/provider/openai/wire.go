@@ -1,6 +1,10 @@
 package openai
 
-import "github.com/blechschmidt/cloop/pkg/provider"
+import (
+	"strings"
+
+	"github.com/blechschmidt/cloop/pkg/provider"
+)
 
 // The chat-completions wire format, shared with the providers whose APIs
 // speak it too (pkg/provider/openrouter): the messages a request carries, and
@@ -34,6 +38,31 @@ type Choice struct {
 // Content is a message's or a delta's text.
 type Content struct {
 	Content string `json:"content"`
+	// Reasoning and ReasoningDetails are the thinking behind it, from an API
+	// that returns it; see Thinking.
+	Reasoning        string            `json:"reasoning"`
+	ReasoningDetails []ReasoningDetail `json:"reasoning_details"`
+}
+
+// ReasoningDetail is one piece of a model's thinking: Text or Summary, whichever
+// the model gives. An encrypted piece has neither.
+type ReasoningDetail struct {
+	Text    string `json:"text"`
+	Summary string `json:"summary"`
+}
+
+// Thinking returns the readable thinking in c, from OpenRouter's plain field or
+// its list of details, which repeats it.
+func (c Content) Thinking() string {
+	if c.Reasoning != "" {
+		return c.Reasoning
+	}
+	var sb strings.Builder
+	for _, d := range c.ReasoningDetails {
+		sb.WriteString(d.Text)
+		sb.WriteString(d.Summary)
+	}
+	return sb.String()
 }
 
 // Usage is a response's token counts.

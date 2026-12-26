@@ -495,12 +495,13 @@ jobs:
         # Includes the hub-restart circuit (Task 20382, hubrestart_test.go): a
         # real hub stopped with SIGTERM and with SIGKILL under a real agent's
         # run, for a plain project and a feature — about 12 s here, bash and
-        # git only. -timeout 300s rather than 120s because each of its waits is
-        # bounded at up to 90 s, and a wait that fails should report what it
-        # was waiting for, not be cut off by the package timeout.
+        # git only. The suite takes about four minutes on a runner. -timeout
+        # 480s leaves room above that because each of its waits is bounded at
+        # up to 90 s, and a wait that fails should report what it was waiting
+        # for, not be cut off by the package timeout.
         run: |
           go build -o cloop .
-          go test -v -timeout 300s ./tests/e2e/
+          go test -v -timeout 480s ./tests/e2e/
 
       - name: A hostile run reaches no other project on the hub's host or a device
         # Task 20504: tests/isolation, whose stand-in harness has turned on the

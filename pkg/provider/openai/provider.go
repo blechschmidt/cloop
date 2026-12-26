@@ -147,7 +147,7 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	start := time.Now()
 
 	if useStream {
-		return p.completeStreaming(ctx, url, data, model, start, opts.OnToken)
+		return p.completeStreaming(ctx, url, data, model, start, opts.StreamText())
 	}
 
 	var result *provider.Result

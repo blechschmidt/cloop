@@ -32,6 +32,9 @@ type ResponseRule struct {
 	Hash string `yaml:"hash"`
 	// Response is the canned output returned when this rule matches.
 	Response string `yaml:"response"`
+	// Thinking, if non-empty, is shown as the model's thinking before the
+	// response to whoever watches the call (provider.Options.OnActivity).
+	Thinking string `yaml:"thinking"`
 }
 
 // ResponsesConfig is the structure of the mock_responses.yaml file.
@@ -80,8 +83,15 @@ func (p *Provider) Complete(_ context.Context, prompt string, opts provider.Opti
 	}
 	cfg := p.loadConfig(workDir)
 
-	response := p.match(cfg, prompt)
+	rule := p.match(cfg, prompt)
+	response := rule.Response
 
+	if opts.OnActivity != nil {
+		if rule.Thinking != "" {
+			opts.OnActivity(provider.Activity{Kind: provider.ActivityThinking, Text: rule.Thinking, End: true})
+		}
+		opts.OnActivity(provider.Activity{Kind: provider.ActivityText, Text: response, End: true})
+	}
 	if opts.OnToken != nil {
 		opts.OnToken(response)
 	}
@@ -136,24 +146,24 @@ func (p *Provider) resolvedPath(workDir string) string {
 	return p.responsesFile
 }
 
-// match finds the first matching rule for prompt, returning its response.
-// If no rule matches, the config default (or DefaultResponse) is used.
-func (p *Provider) match(cfg ResponsesConfig, prompt string) string {
+// match finds the first rule that matches prompt. If none does, the config
+// default (or DefaultResponse) is the response.
+func (p *Provider) match(cfg ResponsesConfig, prompt string) ResponseRule {
 	promptHash := hashPrompt(prompt)
 
 	for _, rule := range cfg.Rules {
 		if rule.Hash != "" && strings.EqualFold(rule.Hash, promptHash) {
-			return rule.Response
+			return rule
 		}
 		if rule.Substring != "" && strings.Contains(prompt, rule.Substring) {
-			return rule.Response
+			return rule
 		}
 	}
 
 	if cfg.Default != "" {
-		return cfg.Default
+		return ResponseRule{Response: cfg.Default}
 	}
-	return DefaultResponse
+	return ResponseRule{Response: DefaultResponse}
 }
 
 // hashPrompt returns the lowercase hex SHA-256 digest of prompt.

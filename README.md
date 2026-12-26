@@ -64,6 +64,11 @@ cloop log        # what the agent did, step by step
 cloop ui         # the same in a web dashboard, updated live
 ```
 
+They show the steps that are over. To follow a task while the agent works on it,
+start the run with `cloop run --expose-thinking`, or turn on *Expose Thinking* in
+the dashboard: you then see what the agent is thinking and which tools it calls.
+[Watching an agent think](docs/guides/watching-an-agent.md) has the details.
+
 [Your first project](docs/getting-started/first-project.md) goes through a
 first run in more detail, including what to do when a task fails.
 [The dashboard walkthrough](docs/getting-started/walkthrough.md) shows the same

@@ -121,6 +121,12 @@ const (
 	// EventReviewGate tags a run stopping at a human review gate in its
 	// task list (Task 20477), and a gate it went past once approved.
 	EventReviewGate Event = "review_gate"
+
+	// EventActivity tags what an agent thinks, says and does while it works,
+	// for a project that exposes it (Task 20559): the entry's message is the
+	// text, and "kind" says which it is. With "more" set, the next entry of the
+	// same task, agent and kind continues the text.
+	EventActivity Event = "activity"
 )
 
 // Entry is the legacy JSON schema for a log line. Kept for callers that

@@ -313,6 +313,12 @@ output as it arrives. The hub pushes both over a WebSocket, so they stay current
 without a refresh. Behind a proxy that blocks the WebSocket upgrade, the page
 falls back to server-sent events and keeps working.
 
+By default an agent's output arrives when it has finished a task. Press
+💭 **Expose Thinking** under *Active Options* and Live Output shows what it
+thinks and which tools it calls as it works, and so do the running task's row
+and its details. [Watching an agent think](../guides/watching-an-agent.md)
+explains what you see and who else sees it.
+
 A run on an enrolled device reports back when it ends. The plan on the
 dashboard belongs to the hub, and a run on a device works on a copy that is sent
 with it. While the run is going, Live Output streams from the device, but the

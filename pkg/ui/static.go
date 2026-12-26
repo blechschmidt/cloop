@@ -154,6 +154,10 @@ var deferredScripts = []struct{ token, path string }{
 	// and the credit of the person's own key on an OpenRouter project's
 	// Overview and the Budget tab.
 	{"openrouter.js", "assets/js/deferred/openrouter.js"},
+	// What an agent thinks and does while it works (Task 20559): the view of
+	// Live Output, of a running task's row and of its details that a project
+	// with the option on gets, fetched when one is opened.
+	{"thinking.js", "assets/js/deferred/thinking.js"},
 	// The offboarding form in the Secrets tab (Task 20261), deferred by Task
 	// 20379 to pay for the line above.
 	{"offboard.js", "assets/js/deferred/offboard.js"},

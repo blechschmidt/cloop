@@ -58,6 +58,9 @@ type message struct {
 type thinkingConfig struct {
 	Type         string `json:"type"`
 	BudgetTokens int    `json:"budget_tokens,omitempty"`
+	// Display is how thinking comes back: "summarized", or empty for the
+	// model's default, which from Claude Opus 4.7 on is not at all.
+	Display string `json:"display,omitempty"`
 }
 
 type requestBody struct {
@@ -141,7 +144,7 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	useStream := opts.OnToken != nil
+	useStream := opts.OnToken != nil || opts.OnActivity != nil
 
 	body := requestBody{
 		Model:     model,
@@ -172,6 +175,13 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 		body.Temperature = opts.Temperature
 		body.TopP = opts.TopP
 	}
+	// A call somebody watches (Task 20559) asks a model that thinks for a
+	// summary of it, which the newer ones otherwise leave out. That changes what
+	// comes back, not how much the model thinks or what the call costs; a model
+	// that would not have thought is not made to.
+	if opts.OnActivity != nil && adaptiveThinking(model) && (opts.ExtendedThinking || thinksByDefault(model)) {
+		body.Thinking = &thinkingConfig{Type: "adaptive", Display: "summarized"}
+	}
 
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -181,11 +191,21 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	url := p.BaseURL + "/messages"
 	start := time.Now()
 
-	if useStream {
-		return p.completeStreaming(ctx, url, data, model, start, opts.OnToken)
-	}
-
 	var result *provider.Result
+
+	if useStream {
+		if opts.OnToken != nil {
+			result, _, err = p.completeStreaming(ctx, url, data, model, start, opts)
+			return result, err
+		}
+		// Streamed only to be watched: a failed attempt is repeated as it is for
+		// a call that does not stream, since nobody was handed part of an answer.
+		err = provider.DoWithRetry(ctx, provider.RetryConfig{BreakerKey: ProviderName}, func() (status int, err error) {
+			result, status, err = p.completeStreaming(ctx, url, data, model, start, opts)
+			return status, err
+		})
+		return result, err
+	}
 
 	retryErr := provider.DoWithRetry(ctx, provider.RetryConfig{BreakerKey: ProviderName}, func() (int, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
@@ -249,10 +269,27 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	return result, retryErr
 }
 
-func (p *Provider) completeStreaming(ctx context.Context, url string, data []byte, model string, start time.Time, onToken func(string)) (*provider.Result, error) {
+// streamErrorStatus is the HTTP status the API answers with for an error it
+// sent inside a stream instead.
+func streamErrorStatus(kind string) int {
+	switch kind {
+	case "overloaded_error":
+		return 529
+	case "rate_limit_error":
+		return http.StatusTooManyRequests
+	case "api_error":
+		return http.StatusInternalServerError
+	}
+	return http.StatusBadRequest
+}
+
+// completeStreaming makes a streaming call, passing the text to opts.OnToken
+// and the text and thinking to opts.OnActivity, whichever are set. The status
+// is the one DoWithRetry decides a retry by.
+func (p *Provider) completeStreaming(ctx context.Context, url string, data []byte, model string, start time.Time, opts provider.Options) (*provider.Result, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("x-api-key", p.APIKey)
 	req.Header.Set("anthropic-version", apiVersion)
@@ -261,7 +298,7 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("anthropic: request failed: %w", err)
+		return nil, 0, fmt.Errorf("anthropic: request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -272,9 +309,9 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 		body, _, _ := provider.ReadResponseBodyTruncated(resp.Body, provider.MaxErrorBodyBytes)
 		var errResp responseBody
 		if jsonErr := json.Unmarshal(body, &errResp); jsonErr == nil && errResp.Error != nil {
-			return nil, fmt.Errorf("anthropic API error (%s): %s", errResp.Error.Type, errResp.Error.Message)
+			return nil, resp.StatusCode, fmt.Errorf("anthropic API error (%s): %s", errResp.Error.Type, errResp.Error.Message)
 		}
-		return nil, fmt.Errorf("anthropic: HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, resp.StatusCode, fmt.Errorf("anthropic: HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
 	var sb strings.Builder
@@ -283,6 +320,31 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 	// Track which content block type is currently streaming.
 	// Blocks are indexed; we detect type from content_block_start events.
 	currentBlockIsThinking := false
+	// ended says that the message did, not only the connection.
+	ended := false
+
+	// shown is the kind of the stretch being shown, until it ends.
+	var shown provider.ActivityKind
+	show := func(kind provider.ActivityKind, text string, end bool) {
+		if opts.OnActivity == nil || (text == "" && !end) {
+			return
+		}
+		opts.OnActivity(provider.Activity{Kind: kind, Text: text, End: end})
+		if shown = kind; end {
+			shown = ""
+		}
+	}
+	say := func(token string) {
+		sb.WriteString(token)
+		if opts.OnToken != nil {
+			opts.OnToken(token)
+		}
+		show(provider.ActivityText, token, false)
+	}
+	think := func(text string) {
+		thinkingSb.WriteString(text)
+		show(provider.ActivityThinking, text, false)
+	}
 
 	scanner := provider.NewStreamScanner(resp.Body)
 	for scanner.Scan() {
@@ -292,6 +354,7 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 		}
 		payload := strings.TrimPrefix(line, "data: ")
 		if payload == "[DONE]" {
+			ended = true
 			break
 		}
 
@@ -301,7 +364,7 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 		}
 
 		if event.Error != nil {
-			return nil, fmt.Errorf("anthropic stream error (%s): %s", event.Error.Type, event.Error.Message)
+			return nil, streamErrorStatus(event.Error.Type), fmt.Errorf("anthropic stream error (%s): %s", event.Error.Type, event.Error.Message)
 		}
 
 		switch event.Type {
@@ -316,36 +379,50 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 			if event.Delta != nil {
 				switch event.Delta.Type {
 				case "text_delta":
-					token := event.Delta.Text
-					sb.WriteString(token)
-					onToken(token)
+					say(event.Delta.Text)
 				case "thinking_delta":
-					thinkingSb.WriteString(event.Delta.Thinking)
+					think(event.Delta.Thinking)
 				default:
 					if currentBlockIsThinking && event.Delta.Thinking != "" {
-						thinkingSb.WriteString(event.Delta.Thinking)
+						think(event.Delta.Thinking)
 					} else if !currentBlockIsThinking && event.Delta.Text != "" {
-						token := event.Delta.Text
-						sb.WriteString(token)
-						onToken(token)
+						say(event.Delta.Text)
 					}
 				}
 			}
+		case "content_block_stop":
+			if shown != "" {
+				show(shown, "", true)
+			}
 		case "message_delta":
+			// It comes after the last block, with why the message stopped.
+			ended = true
 			if event.Usage != nil {
 				outputTokens = event.Usage.OutputTokens
 			}
+		case "message_stop":
+			ended = true
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {
-			return nil, fmt.Errorf("anthropic: stream event exceeded %d-byte cap: %w", provider.MaxStreamLineBytes, err)
+			return nil, resp.StatusCode, fmt.Errorf("anthropic: stream event exceeded %d-byte cap: %w", provider.MaxStreamLineBytes, err)
 		}
-		return nil, fmt.Errorf("anthropic: reading stream: %w", err)
+		return nil, 0, fmt.Errorf("anthropic: reading stream: %w", err)
+	}
+	if !ended {
+		// Part of an answer, which must not pass for one. A gateway that gives
+		// up on the API closes the connection as if all had been said.
+		return nil, 0, errors.New("anthropic: the stream ended before the message did")
 	}
 
 	thinkingText := thinkingSb.String()
+	if opts.OnActivity != nil && omitsThinkingText(model) {
+		// A summary asked for only to be shown: unwatched, this model returns
+		// none, and what is counted must not depend on who is watching.
+		thinkingText = ""
+	}
 	return &provider.Result{
 		Output:         sb.String(),
 		Duration:       time.Since(start),
@@ -354,5 +431,5 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 		InputTokens:    inputTokens,
 		OutputTokens:   outputTokens,
 		ThinkingTokens: len([]rune(thinkingText)) / 4,
-	}, nil
+	}, resp.StatusCode, nil
 }

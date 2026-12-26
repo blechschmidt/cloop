@@ -61,6 +61,8 @@ type responseBody struct {
 	Message struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
+		// Thinking is a reasoning model's, before its answer.
+		Thinking string `json:"thinking"`
 	} `json:"message"`
 	Error           string `json:"error"`
 	Done            bool   `json:"done"`
@@ -87,7 +89,9 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	}
 	messages = append(messages, ollamaMessage{Role: "user", Content: prompt})
 
-	useStream := opts.OnToken != nil
+	// Streamed for a caller that takes the answer as it is written, or for
+	// people watching the model think (Task 20559).
+	useStream := opts.OnToken != nil || opts.OnActivity != nil
 
 	reqBody := requestBody{
 		Model:    model,
@@ -110,11 +114,21 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	url := p.BaseURL + "/api/chat"
 	start := time.Now()
 
-	if useStream {
-		return p.completeStreaming(ctx, url, data, model, start, opts.OnToken)
-	}
-
 	var result *provider.Result
+
+	if useStream {
+		if opts.OnToken != nil {
+			result, _, err = p.completeStreaming(ctx, url, data, model, start, opts)
+			return result, err
+		}
+		// Streamed only to be watched: a failed attempt is repeated as it is for
+		// a call that does not stream, since nobody was handed part of an answer.
+		err = provider.DoWithRetry(ctx, provider.RetryConfig{BreakerKey: ProviderName}, func() (status int, err error) {
+			result, status, err = p.completeStreaming(ctx, url, data, model, start, opts)
+			return status, err
+		})
+		return result, err
+	}
 
 	retryErr := provider.DoWithRetry(ctx, provider.RetryConfig{BreakerKey: ProviderName}, func() (int, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
@@ -160,27 +174,32 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	return result, retryErr
 }
 
-// completeStreaming uses Ollama's newline-delimited JSON streaming.
-func (p *Provider) completeStreaming(ctx context.Context, url string, data []byte, model string, start time.Time, onToken func(string)) (*provider.Result, error) {
+// completeStreaming uses Ollama's newline-delimited JSON streaming, passing the
+// answer to opts.OnToken and the answer and the thinking before it to
+// opts.OnActivity, whichever are set. The status is the one DoWithRetry decides
+// a retry by.
+func (p *Provider) completeStreaming(ctx context.Context, url string, data []byte, model string, start time.Time, opts provider.Options) (*provider.Result, int, error) {
+	onToken := opts.StreamText()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("ollama: request failed (is ollama running at %s?): %w", p.BaseURL, err)
+		return nil, 0, fmt.Errorf("ollama: request failed (is ollama running at %s?): %w", p.BaseURL, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _, _ := provider.ReadResponseBodyTruncated(resp.Body, provider.MaxErrorBodyBytes)
-		return nil, fmt.Errorf("ollama: HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, resp.StatusCode, fmt.Errorf("ollama: HTTP %d: %s", resp.StatusCode, string(body))
 	}
 
 	var sb strings.Builder
 	var inputTokens, outputTokens int
+	done := false
 
 	scanner := provider.NewStreamScanner(resp.Body)
 	for scanner.Scan() {
@@ -195,9 +214,12 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 		}
 
 		if chunk.Error != "" {
-			return nil, fmt.Errorf("ollama error: %s", chunk.Error)
+			return nil, resp.StatusCode, fmt.Errorf("ollama error: %s", chunk.Error)
 		}
 
+		if thought := chunk.Message.Thinking; thought != "" && opts.OnActivity != nil {
+			opts.OnActivity(provider.Activity{Kind: provider.ActivityThinking, Text: thought})
+		}
 		token := chunk.Message.Content
 		if token != "" {
 			sb.WriteString(token)
@@ -207,15 +229,21 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 		if chunk.Done {
 			inputTokens = chunk.PromptEvalCount
 			outputTokens = chunk.EvalCount
+			done = true
 			break
 		}
 	}
 
 	if err := scanner.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {
-			return nil, fmt.Errorf("ollama: stream event exceeded %d-byte cap: %w", provider.MaxStreamLineBytes, err)
+			return nil, resp.StatusCode, fmt.Errorf("ollama: stream event exceeded %d-byte cap: %w", provider.MaxStreamLineBytes, err)
 		}
-		return nil, fmt.Errorf("ollama: reading stream: %w", err)
+		return nil, 0, fmt.Errorf("ollama: reading stream: %w", err)
+	}
+	if !done {
+		// Ollama marks its last chunk. Without the mark this is part of an
+		// answer, which must not pass for one.
+		return nil, 0, errors.New("ollama: the stream ended before the answer did")
 	}
 
 	return &provider.Result{
@@ -225,5 +253,5 @@ func (p *Provider) completeStreaming(ctx context.Context, url string, data []byt
 		Model:        model,
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
-	}, nil
+	}, resp.StatusCode, nil
 }

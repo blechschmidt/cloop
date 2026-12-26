@@ -7,23 +7,36 @@ function appendLiveLog(chunk) {
   if (lines.length > 500) {
     liveLogText = lines.slice(lines.length - 500).join('\n');
   }
-  renderLiveLog();
+  renderLiveLog(chunk);
 }
 
-function renderLiveLog() {
+// liveView draws the output of a project that exposes its agent's thinking (Task
+// 20559), once one has been opened: deferred/thinking.js.
+let liveView;
+
+// renderLiveLog shows liveLogText. chunk is what was just appended to it, if
+// that is all that changed.
+function renderLiveLog(chunk) {
   const box = document.getElementById('liveOutputBox');
   if (!box) return;
-  // Use a text node for safe rendering of raw output.
-  box.textContent = liveLogText;
-  // Blinking cursor appended when running.
   const wrap = document.getElementById('liveOutputWrap');
   const isRunning = !!appState && isActiveRunStatus(appState.status);
   if (wrap) wrap.classList.toggle('live-output-running', isRunning);
-  if (isRunning) {
-    const cur = document.createElement('span');
-    cur.className = 'live-cursor';
-    cur.setAttribute('aria-hidden', 'true');
-    box.appendChild(cur);
+  if (liveView) liveView.draw(liveLogText, isRunning, chunk);
+  else {
+    // Use a text node for safe rendering of raw output.
+    box.textContent = liveLogText;
+    // Blinking cursor appended when running.
+    if (isRunning) {
+      const cur = document.createElement('span');
+      cur.className = 'live-cursor';
+      cur.setAttribute('aria-hidden', 'true');
+      box.appendChild(cur);
+    }
+    // Asked for with a state push, not with every chunk, should it be missing.
+    if (!chunk && appState && appState.expose_thinking) deferredPanel('thinking').then(p => {
+      if (!liveView) { liveView = p; renderLiveLog(); }
+    }, () => {});
   }
   if (liveLogAutoScroll) {
     box.scrollTop = box.scrollHeight;

@@ -19,6 +19,21 @@ type Options struct {
 	// The full output is still returned in Result.Output.
 	OnToken func(token string)
 
+	// OnActivity, if set, is called with what the model is doing while the
+	// call runs: its thinking as it is written, what it says between tool
+	// calls, the tools it calls, and the same of the sub-agents it starts
+	// (Task 20559). A project that exposes thinking sets it; without it the
+	// provider is asked for nothing it was not asked for before.
+	//
+	// It is for people watching, never for judging the call: Result is the
+	// same with and without it. For one Complete the calls come one at a time
+	// and in order, on a goroutine of the provider's, and must return quickly,
+	// since the harness's output waits for them. claudecode streams the CLI's
+	// events for it; anthropic and openrouter report the thinking their models
+	// return and what they say; the others what the model says, as far as the
+	// call streams (StreamText).
+	OnActivity func(Activity)
+
 	// OnBackgroundWait, if set, is called once when the provider starts
 	// waiting for work an agent harness left running after it exited. The
 	// activity passed in is provisional: Waited and Drained are not yet known.
@@ -140,6 +155,11 @@ type Result struct {
 	// SessionID names the conversation this call ran in, for a provider that
 	// can continue it through Options.ResumeSession. Empty when it cannot.
 	SessionID string
+
+	// Shown reports that people watching the call have read its Output already,
+	// as it was written (Options.OnActivity). Set by whoever showed it, not by
+	// the provider, so that a caller about to print Output need not repeat it.
+	Shown bool
 }
 
 // AddCost adds a further call's reported cost to r's, for a caller that sums

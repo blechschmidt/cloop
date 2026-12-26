@@ -523,6 +523,10 @@ function _renderTaskDetails(d) {
   // Drawn by deferred/tdreview.js since Task 20496.
   if (t.review && t.review.verdict) html += '<div class="td-section" id="td-review"></div>';
 
+  // What its agent is doing, where the project shows it (Task 20559):
+  // deferred/thinking.js.
+  if (status === 'in_progress' && appState && appState.expose_thinking) html += '<div class="td-section" id="td-think" data-task="'+t.id+'"></div>';
+
   if (t.description) {
     html += '<div class="td-section"><h3>Description</h3>'+
       '<div class="td-text">'+esc(t.description)+'</div></div>';
@@ -600,6 +604,7 @@ function _renderTaskDetails(d) {
     '<div id="td-repro-list"><div class="td-empty">Loading…</div></div></div>';
 
   body.innerHTML = html;
+  if (liveView) liveView.section();
   _tdLoadReproductions(t.id);
   if (files) panelAct('attachments', 'show', t.id);
   if (d.network) panelAct('network', 'task', t.id);

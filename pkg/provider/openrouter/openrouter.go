@@ -392,8 +392,8 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	}
 	start := time.Now()
 	result := &provider.Result{Provider: ProviderName, Model: model}
-	if opts.OnToken != nil {
-		err = p.stream(ctx, data, result, opts.OnToken)
+	if streamed(opts) {
+		err = p.stream(ctx, data, result, opts)
 	} else {
 		err = p.complete(ctx, data, result)
 	}
@@ -404,6 +404,10 @@ func (p *Provider) Complete(ctx context.Context, prompt string, opts provider.Op
 	return result, nil
 }
 
+// streamed reports whether a call streams: for a caller that takes the answer
+// as it is written, or for people watching the model think (Task 20559).
+func streamed(opts provider.Options) bool { return opts.OnToken != nil || opts.OnActivity != nil }
+
 // request builds the body for one call.
 func (p *Provider) request(model, prompt string, opts provider.Options) request {
 	req := request{
@@ -411,7 +415,7 @@ func (p *Provider) request(model, prompt string, opts provider.Options) request 
 		// OpenRouter passes a system message on to every model, converting it
 		// for those without a system role, so it is always sent.
 		Messages:            openai.Messages(opts.SystemPrompt, prompt, true),
-		Stream:              opts.OnToken != nil,
+		Stream:              streamed(opts),
 		MaxCompletionTokens: opts.MaxTokens,
 		Temperature:         opts.Temperature,
 		TopP:                opts.TopP,
@@ -533,12 +537,16 @@ func (p *Provider) complete(ctx context.Context, data []byte, result *provider.R
 	})
 }
 
-// stream makes a streaming call. Tokens reach onToken as they arrive, so a
+// stream makes a streaming call. Tokens reach opts.OnToken as they arrive, so a
 // failed attempt is retried only while none has: once the caller has seen
 // part of an answer, starting another would hand it a second one. An error
 // OpenRouter sends part-way through ends the call with that error, and a
 // stream that stops before the model finished ends it with ErrStreamCut.
-func (p *Provider) stream(ctx context.Context, data []byte, result *provider.Result, onToken func(string)) error {
+//
+// opts.OnActivity is shown the answer too, and the model's reasoning before it
+// where OpenRouter passes that on. People who saw part of an answer lose
+// nothing by seeing it start over, so showing one never rules a retry out.
+func (p *Provider) stream(ctx context.Context, data []byte, result *provider.Result, opts provider.Options) error {
 	emitted := false
 	// final turns a failure after tokens were emitted into one the retry
 	// loop neither repeats nor counts against the breaker: the call cannot
@@ -565,6 +573,21 @@ func (p *Provider) stream(ctx context.Context, data []byte, result *provider.Res
 		var out strings.Builder
 		var streamErr *APIError
 		finish := ""
+		// shown is the kind of the stretch being shown. The wire has no mark
+		// between reasoning and answer: one ends where the other begins.
+		var shown provider.ActivityKind
+		show := func(kind provider.ActivityKind, text string) {
+			if opts.OnActivity == nil {
+				return
+			}
+			if shown != "" && shown != kind {
+				opts.OnActivity(provider.Activity{Kind: shown, End: true})
+			}
+			if shown = kind; text != "" {
+				opts.OnActivity(provider.Activity{Kind: kind, Text: text})
+			}
+		}
+		defer show("", "")
 		done, readErr := provider.ReadSSEData(resp.Body, func(payload []byte) error {
 			var chunk completion
 			if err := decode(payload, &chunk); err != nil {
@@ -579,10 +602,16 @@ func (p *Provider) stream(ctx context.Context, data []byte, result *provider.Res
 				attempt.Model = chunk.Model
 			}
 			for _, c := range chunk.Choices {
+				if thought := c.Delta.Thinking(); thought != "" {
+					show(provider.ActivityThinking, thought)
+				}
 				if tok := c.Delta.Content; tok != "" {
 					out.WriteString(tok)
-					emitted = true
-					onToken(tok)
+					if opts.OnToken != nil {
+						emitted = true
+						opts.OnToken(tok)
+					}
+					show(provider.ActivityText, tok)
 				}
 				if c.FinishReason == "error" {
 					streamErr = &APIError{Status: http.StatusBadGateway, MidStream: true,

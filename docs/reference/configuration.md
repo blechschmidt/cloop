@@ -134,6 +134,15 @@ See [Requirement-gated completion](../guides/requirements.md#requirement-gated-c
 for what a check does, how a task is sent back, and how a regression is
 reported.
 
+## Exposing thinking
+
+| Setting | Where | Default | What it does |
+| --- | --- | --- | --- |
+| **Expose Thinking** | Per project: the Overview's Active Options badge, `cloop run --expose-thinking` (`=false` to turn off), `POST /api/options/toggle` `{"flag":"expose_thinking"}`. Stored in the project's `state.db` (metadata key `expose_thinking`), not in `config.yaml` | off | While a run works, its output shows what the agent thinks and says and which tools it calls. Everyone who may see the project sees it. |
+
+[Watching an agent think](../guides/watching-an-agent.md) has the details: what
+each provider shows, when a change takes effect, and what is masked.
+
 ## Following new builds
 
 A deploy replaces the cloop binary but not the runs started from it, and a run

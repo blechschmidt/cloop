@@ -229,7 +229,8 @@ FUZZ_TARGETS := \
 	./pkg/requirements/:FuzzParseDraftAnswer \
 	./pkg/egressbroker/:FuzzParseAuthChallenges \
 	./pkg/schedule/:FuzzParse \
-	./pkg/schedule/:FuzzNext
+	./pkg/schedule/:FuzzNext \
+	./pkg/provider/claudecode/:FuzzEventStream
 
 ## Through scripts/fuzz-ci.sh rather than a `go test -fuzz` per line, because
 ## two of its distinctions matter locally as much as in CI: Go intermittently

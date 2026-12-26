@@ -308,10 +308,10 @@ func (p *Provider) run(ctx context.Context, prompt string, opts provider.Options
 	var stdout bytes.Buffer
 	stderr := &cappedBuffer{max: maxStderr}
 	cmd.Stdout = io.Writer(&stdout)
-	if opts.OnToken != nil {
+	if opts.OnToken != nil || opts.OnActivity != nil {
 		// The CLI writes the agent's words as they arrive; passing them on
 		// makes a live log of a call that may run for an hour.
-		cmd.Stdout = io.MultiWriter(&stdout, tokenWriter(opts.OnToken))
+		cmd.Stdout = io.MultiWriter(&stdout, tokenWriter(opts.StreamText()))
 	}
 	cmd.Stderr = stderr
 

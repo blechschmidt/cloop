@@ -188,6 +188,7 @@ harness, and a seed that has started crashing again.
 | `pkg/forgehost` | `FuzzCanonical` | The one host comparison every credential path uses: canonical forms are stable, `Equal` agrees with them, and nothing equal to `github.com` is a suffix, prefix or look-alike of it. |
 | `pkg/requirements` | `FuzzParseSpecFile` | `.cloop/requirements.yaml`, which the hub parses as a project's executor sent it: any input either reads as requirements within the database's bounds (which then export and read back) or is refused with line-numbered problems, and never causes a panic. |
 | `pkg/requirements` | `FuzzSpecFileRoundTrip` | Every requirement the database can hold comes back from an exported spec file exactly as it went in. |
+| `pkg/provider/claudecode` | `FuzzEventStream` | The events a watched Claude Code call prints: on any input and any chunking the reader neither panics nor holds more than one line, and what the call returns and what is shown are the same however the pipe cut it. |
 
 ### Adding a new fuzz target
 

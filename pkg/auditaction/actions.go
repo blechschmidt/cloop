@@ -889,6 +889,11 @@ const (
 	// innermost level, which a project's maintainers edit and which may only
 	// narrow the executor's.
 	ActionProjectFirewall Action = "project.firewall"
+	// ActionProjectExposeThinking records the project's "expose thinking"
+	// option being switched on or off in the dashboard (Task 20559): from then
+	// on whoever may see the project is, or no longer is, shown what its agent
+	// thinks and does while it works.
+	ActionProjectExposeThinking Action = "project.expose_thinking"
 
 	// ── project.move ───────────────────────────────────────────────────────
 

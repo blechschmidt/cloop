@@ -390,6 +390,35 @@ func TestStreamedOutputReachesOnToken(t *testing.T) {
 	}
 }
 
+// TestAWatchedCallShowsWhatTheAgentSays (Task 20559): the CLI prints no
+// thinking, so what there is to watch is the agent's words, while it works.
+func TestAWatchedCallShowsWhatTheAgentSays(t *testing.T) {
+	fakeCLI(t, `printf 'first '; sleep 0.2; printf 'second\nTASK_DONE\n'`)
+	var mu sync.Mutex
+	var shown strings.Builder
+	pieces := 0
+	res, err := New().Complete(context.Background(), "x", provider.Options{OnActivity: func(a provider.Activity) {
+		mu.Lock()
+		defer mu.Unlock()
+		if a.Kind != provider.ActivityText || a.Agent != "" {
+			t.Errorf("shown as %+v", a)
+		}
+		shown.WriteString(a.Text)
+		pieces++
+	}})
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if shown.String() != "first second\nTASK_DONE\n" || pieces < 2 {
+		t.Errorf("shown %q in %d pieces", shown.String(), pieces)
+	}
+	if res.Output != "first second\nTASK_DONE" {
+		t.Errorf("Output = %q; watching must not change the answer", res.Output)
+	}
+}
+
 func TestWorkDirIsTheCLIsWorkingDirectory(t *testing.T) {
 	work := t.TempDir()
 	fakeCLI(t, `pwd`)
