@@ -314,9 +314,12 @@ async function main() {
     over.gone = await waitFor(cdp, `!!document.querySelector('#taskListFull .task-item.done[data-task-id="1"]') && !${row(1)}`);
     await cdp.eval(`switchTab('overview')`);
 
-    // off
+    // off: the badge says so at once, before the hub has stored it
     await click(cdp, badge);
-    results.off = {badge: await waitFor(cdp, `(${badge}).className.split(' ').includes('off')`)};
+    results.off = {
+      badge: await waitFor(cdp, `(${badge}).className.split(' ').includes('off')`),
+      stored: await waitFor(cdp, `fetch('/api/state').then(r => r.json()).then(st => !st.expose_thinking)`),
+    };
 
     results.exceptions = cdp.exceptions;
     process.stdout.write(JSON.stringify(results, null, 2));

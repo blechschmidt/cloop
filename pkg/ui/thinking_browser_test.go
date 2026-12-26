@@ -97,7 +97,8 @@ type thinkingBrowserResults struct {
 		Gone   bool `json:"gone"`
 	} `json:"over"`
 	Off struct {
-		Badge bool `json:"badge"`
+		Badge  bool `json:"badge"`
+		Stored bool `json:"stored"`
 	} `json:"off"`
 }
 
@@ -259,7 +260,7 @@ func TestThinking_DashboardInBrowser(t *testing.T) {
 	if !got.Over.Before || !got.Over.Gone {
 		t.Errorf("once the task is done its row goes on saying what the agent does: %+v", got.Over)
 	}
-	if !got.Off.Badge || loadStateOrFail(t, dir).ExposeThinking {
-		t.Errorf("switched off again: badge %v, stored %v", got.Off.Badge, loadStateOrFail(t, dir).ExposeThinking)
+	if on := loadStateOrFail(t, dir).ExposeThinking; !got.Off.Badge || !got.Off.Stored || on {
+		t.Errorf("switched off again: %+v; still on in the project: %v", got.Off, on)
 	}
 }
