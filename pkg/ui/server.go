@@ -3448,7 +3448,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		// project with no output must get an empty replay rather than whatever
 		// ran most recently (Task 20189).
 		if lines := s.liveLogReplay(c.workDir); len(lines) > 0 {
-			if d, err := json.Marshal(map[string]string{"chunk": strings.Join(lines, "")}); err == nil {
+			if d, err := json.Marshal(liveLogReplayFrame(lines)); err == nil {
 				if werr := writeSSE(w, flusher, "event: log\ndata: %s\n\n", d); werr != nil {
 					return
 				}
@@ -3845,7 +3845,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		// so a tab opening on project B never receives project A's backlog
 		// (Task 20189).
 		if lines := s.liveLogReplay(workDir); len(lines) > 0 {
-			if d, err := json.Marshal(map[string]string{"chunk": strings.Join(lines, "")}); err == nil {
+			if d, err := json.Marshal(liveLogReplayFrame(lines)); err == nil {
 				if msg, err := json.Marshal(wsMessage{Type: "step_output", Data: d}); err == nil {
 					_ = wsWrite(ctx, conn, msg)
 				}
@@ -4231,6 +4231,25 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	_ = s.followRun(workDir, ex, handle.ID, releaseSlot)
+
+	jsonOK(w, map[string]interface{}{"ok": true, "command": "cloop " + strings.Join(args, " ")})
+}
+
+// followRun shows a run this process has just dispatched in the project's live
+// output, from its first line, and settles it when it ends. releaseSlot gives the
+// run's concurrency slot back, then or here.
+//
+// Every run a person starts is followed by it, wherever they start it. The
+// projects grid's Run button and a new project's first run used to print into
+// the hub's own log instead, and the Live Output of a project started that way
+// stayed empty for as long as it ran (Task 20559).
+//
+// An error means the run's output cannot be streamed. The run is live and
+// nobody will say when it ends, so it is not left shown as running for ever,
+// and its slot comes back now: the cap exists to stop a tenant starving the
+// fleet, and a counter that can only go up would do that on its own.
+func (s *Server) followRun(workDir string, ex executor.Executor, handleID string, releaseSlot func()) error {
 	// Clear this project's old log and mark it running.
 	s.liveLogStartRun(workDir)
 	// Remember the workload behind that flag, so if it dies without saying so
@@ -4238,33 +4257,23 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 	// kept with it so that, should another hub member take the run over, this
 	// one can let go without settling it.
 	streamCtx, cancelStream := context.WithCancel(context.Background())
-	s.trackRunWithCancel(workDir, ex, handle.ID, cancelStream)
+	s.trackRunWithCancel(workDir, ex, handleID, cancelStream)
 	s.broadcastRunState(workDir, true, true)
 	s.publishRunState(workDir, true)
 
-	lines, streamErr := ex.Stream(streamCtx, handle.ID)
-	if streamErr != nil {
-		// We can no longer observe the run, so we cannot tell when it ends.
-		// Clear the running flag rather than leaving the UI wedged showing a
-		// run in progress forever.
-		fmt.Fprintf(os.Stderr, "ui: cannot stream run output: %v\n", streamErr)
+	lines, err := ex.Stream(streamCtx, handleID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ui: cannot stream the output of the run of %s: %v\n", workDir, err)
 		cancelStream()
 		s.liveLogSetRunning(workDir, false)
 		s.untrackRun(workDir)
 		s.broadcastRunState(workDir, false, true)
 		s.publishRunState(workDir, false)
-		// The run is live but unobservable, so nothing will ever tell us it
-		// ended. Release the slot now rather than hold one forever: the cap
-		// exists to stop a tenant starving the fleet, and a counter that can
-		// only go up would do that on its own.
 		releaseSlot()
-		jsonOK(w, map[string]interface{}{"ok": true, "command": "cloop " + strings.Join(args, " ")})
-		return
+		return err
 	}
-
-	go s.consumeRunOutput(workDir, ex, handle.ID, lines, releaseSlot)
-
-	jsonOK(w, map[string]interface{}{"ok": true, "command": "cloop " + strings.Join(args, " ")})
+	go s.consumeRunOutput(workDir, ex, handleID, lines, releaseSlot)
+	return nil
 }
 
 // consumeRunOutput drains a dispatched run's output and settles it when the
@@ -7743,36 +7752,10 @@ func (s *Server) handleProjectRun(w http.ResponseWriter, r *http.Request) {
 		jsonWorkloadErr(w, err)
 		return
 	}
-	// Echo the run's output into the server log, which is what
-	// cmd.Stdout = os.Stderr used to do.
-	streamCtx, cancelStream := context.WithCancel(context.Background())
-	if lines, streamErr := ex.Stream(streamCtx, handle.ID); streamErr == nil {
-		s.trackRunWithCancel(entry.Path, ex, handle.ID, cancelStream)
-		go func() {
-			defer releaseSlot()
-			stopDrain := s.startSpendDrain(entry.Path)
-			defer stopDrain()
-			defer func() { _, _ = s.drainSpend(entry.Path) }() // run over; next start is the gate
-			drainToStderr(lines, "project-run "+entry.Name)
-			if s.takeHandedOver(handle.ID) {
-				return // adopted by another hub member, which settles it
-			}
-			s.publishRunState(entry.Path, false)
-			s.runEnded(entry.Path, ex, handle.ID)
-		}()
-	} else {
-		// Live but unobservable: nothing will say when it ends, so the slot
-		// comes back now rather than never (handleRun does the same).
-		releaseSlot()
-		cancelStream()
-		s.releaseRunClaim(entry.Path)
-	}
-	// Push immediate run_state + projects events so the UI updates the
-	// Run/Stop button and project card without waiting for the 2s
-	// watchProjects ticker. Replaces the client-side setTimeout(loadProjects)
-	// pseudo-poll (Task 20126).
-	s.broadcastRunState(entry.Path, true, true)
-	s.publishRunState(entry.Path, true)
+	// Followed as handleRun follows a run, which also pushes the run_state the
+	// Run/Stop button waits for. The projects push updates the project's card
+	// without waiting for the 2s watchProjects ticker (Task 20126).
+	_ = s.followRun(entry.Path, ex, handle.ID, releaseSlot)
 	s.refreshProjectStatuses()
 	s.broadcastProjectsUpdate()
 	jsonOK(w, map[string]interface{}{"ok": true, "project": entry.Name, "command": strings.Join(args, " ")})
@@ -8198,7 +8181,6 @@ func (s *Server) handleProjectNew(w http.ResponseWriter, r *http.Request) {
 				abs, append([]string{exe}, runArgs...),
 				map[string]string{"handler": "project-new-autorun"},
 				s.recordingRunHolding(abs, "project-new-autorun", slot))
-			streamCtx, cancelStream := context.WithCancel(context.Background())
 			if refused, ok := asHarnessRefusal(startErr); ok {
 				autorunRefused = map[string]any{
 					"code": refused.Code, "error": refused.Error(), "remediation": refused.Remediation(),
@@ -8210,28 +8192,10 @@ func (s *Server) handleProjectNew(w http.ResponseWriter, r *http.Request) {
 				// optional immediate run failed. Surfacing it in the server log
 				// beats silently swallowing it as the pre-executor code did.
 				releaseSlot()
-				cancelStream()
 				s.releaseRunClaim(abs)
 				fmt.Fprintf(os.Stderr, "ui: auto-run for new project %s failed to start: %v\n", abs, startErr)
-			} else if lines, streamErr := runEx.Stream(streamCtx, runHandle.ID); streamErr == nil {
-				s.trackRunWithCancel(abs, runEx, runHandle.ID, cancelStream)
-				s.publishRunState(abs, true)
-				go func() {
-					defer releaseSlot()
-					stopDrain := s.startSpendDrain(abs)
-					defer stopDrain()
-					defer func() { _, _ = s.drainSpend(abs) }() // run over; next start is the gate
-					drainToStderr(lines, "auto-run "+abs)
-					if s.takeHandedOver(runHandle.ID) {
-						return
-					}
-					s.publishRunState(abs, false)
-					s.runEnded(abs, runEx, runHandle.ID)
-				}()
 			} else {
-				releaseSlot()
-				cancelStream()
-				s.releaseRunClaim(abs)
+				_ = s.followRun(abs, runEx, runHandle.ID, releaseSlot)
 			}
 		}
 	}

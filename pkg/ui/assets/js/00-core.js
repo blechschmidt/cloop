@@ -398,7 +398,8 @@ act('switchTab', function(name) {
   // bindings live in the control plane's database rather than in project
   // state.
   if (name === 'overview') loadExecutors();
-  if (name === 'overview') { loadProjectRepositories(); loadProjectMembers(); }
+  // Live Output could not follow its end while it was out of sight.
+  if (name === 'overview') { renderLiveLog(); loadProjectRepositories(); loadProjectMembers(); }
   if (name === 'projects') loadProjects();
 
   // In multi-project mode, show/hide breadcrumb and project selector: the

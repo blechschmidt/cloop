@@ -73,6 +73,13 @@ schema and the hub's HTTP API may change in any release.
   behind a Live Output that had stopped. The restarted hub now opens the pipe
   again and goes on from there, scrubbed of the run's credentials as before, and
   a line says where the gap is (Task 20559).
+- **A run started from the Projects tab, and a new project's first run, show
+  their output.** Both printed it into the hub's own log only, and Live Output
+  stayed empty for as long as they ran (Task 20559).
+- **Live Output no longer shows a run's output twice after the page loads or
+  reconnects.** The hub sends what a page has missed as the connection opens,
+  and the page asked for it as well; whichever came last was added to the other
+  (Task 20559).
 
 ### Added
 

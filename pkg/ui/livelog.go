@@ -21,11 +21,19 @@ package ui
 // read one; `TestLiveLogBufferIsUnreachableWithoutAWorkDir` holds that
 // property against future edits.
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // liveLogMaxLines caps one project's replay buffer. Reached by dropping the
 // oldest lines, so replay always shows the most recent output.
 const liveLogMaxLines = 500
+
+// liveLogLineBytes is how long a line put together from the chunks it arrived in
+// may get. A program that never ends one, drawing a progress bar, begins another
+// there.
+const liveLogLineBytes = 8 << 10
 
 // liveLogMaxRooms caps how many projects may hold a replay buffer at once.
 //
@@ -108,6 +116,11 @@ func (s *Server) evictLiveLogRoomLocked() {
 }
 
 // liveLogAppend records a chunk of workDir's output in its replay buffer.
+//
+// A chunk ends where a read ended, in the middle of a line as often as not, and
+// the next one continues it. They are kept as the one line they are: what the
+// buffer holds is bounded in lines, and an answer streamed word by word would
+// otherwise push everything before it out.
 func (s *Server) liveLogAppend(workDir, chunk string) {
 	if workDir == "" {
 		return
@@ -118,7 +131,12 @@ func (s *Server) liveLogAppend(workDir, chunk string) {
 	if room == nil {
 		return
 	}
-	for _, line := range splitAfterNewline(chunk) {
+	for i, line := range splitAfterNewline(chunk) {
+		if last := len(room.lines) - 1; i == 0 && last >= 0 && !strings.HasSuffix(room.lines[last], "\n") &&
+			len(room.lines[last])+len(line) <= liveLogLineBytes {
+			room.lines[last] += line
+			continue
+		}
 		room.lines = append(room.lines, line)
 	}
 	if len(room.lines) > liveLogMaxLines {
@@ -144,6 +162,13 @@ func (s *Server) liveLogReplay(workDir string) []string {
 	out := make([]string, len(room.lines))
 	copy(out, room.lines)
 	return out
+}
+
+// liveLogReplayFrame is the frame a stream is primed with: the output so far. It
+// says so, because a page that reconnects has most of it already, and takes this
+// in place of what it has where every other frame is added to it.
+func liveLogReplayFrame(lines []string) map[string]any {
+	return map[string]any{"chunk": strings.Join(lines, ""), "replay": true}
 }
 
 // liveLogStartRun clears workDir's buffer and marks it running. Called when

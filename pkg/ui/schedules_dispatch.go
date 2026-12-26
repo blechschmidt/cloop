@@ -748,27 +748,13 @@ func (s *Server) startScheduledRun(f statedb.Firing, sc statedb.Schedule, acct *
 		s.releaseRunClaim(workDir)
 		return workloadDecision(err)
 	}
-	s.liveLogStartRun(workDir)
-	streamCtx, cancelStream := context.WithCancel(context.Background())
-	s.trackRunWithCancel(workDir, ex, handle.ID, cancelStream)
-	s.broadcastRunState(workDir, true, true)
-	s.publishRunState(workDir, true)
 	s.log().Info(logger.EventSessionStart, 0, "schedules: started a run for a schedule's task",
 		map[string]interface{}{"component": "schedules", "project": workDir, "schedule": f.ScheduleID,
 			"task": f.TaskID, "acted_for": acct.actedFor()})
-	lines, streamErr := ex.Stream(streamCtx, handle.ID)
-	if streamErr != nil {
-		// As handleRun: a run nobody can watch is not left marked running.
-		cancelStream()
-		s.liveLogSetRunning(workDir, false)
-		s.untrackRun(workDir)
-		s.broadcastRunState(workDir, false, true)
-		s.publishRunState(workDir, false)
-		slot.giveBack()
+	if err := s.followRun(workDir, ex, handle.ID, slot.giveBack); err != nil {
 		return scheduler.Decision{Run: schedule.RunStarted,
-			Reason: "the run started, and its output cannot be followed: " + streamErr.Error()}
+			Reason: "the run started, and its output cannot be followed: " + err.Error()}
 	}
-	go s.consumeRunOutput(workDir, ex, handle.ID, lines, slot.giveBack)
 	return scheduler.Decision{Run: schedule.RunStarted}
 }
 

@@ -7,15 +7,13 @@
 // decision instead of a hard-coded assumption. no_direct_exec_test.go
 // enforces that no exec.Command creeps back into this package.
 //
-// This file holds the three things the UI needs from that abstraction:
+// This file holds the two things the UI needs from that abstraction:
 //
 //   - bootstrap: registering the built-in host driver and wiring the
 //     persistent project→executor binding lookup to statedb;
 //   - startWorkload / runWorkload: the two call shapes the handlers use
-//     (detached-with-streaming, and synchronous-collect-output);
-//   - drainToStderr: the "echo the child's output to the server log"
-//     behavior the pre-abstraction handlers got for free by assigning
-//     cmd.Stdout = os.Stderr.
+//     (detached-with-streaming, and synchronous-collect-output). A run is
+//     followed by followRun (server.go).
 
 package ui
 
@@ -23,7 +21,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -1057,8 +1054,8 @@ func watchWorkload(ex executor.Executor, handleID string) bool {
 
 	if lines, err := ex.Stream(ctx, handleID); err == nil {
 		for range lines {
-			// Drain without buffering: another subscriber (drainToStderr,
-			// the live log panel) is the one that cares about the content.
+			// Drain without buffering: another subscriber (the live log
+			// panel) is the one that cares about the content.
 		}
 		return ctx.Err() == nil || !stillThere(ex, handleID)
 	}
@@ -1366,16 +1363,3 @@ type workloadEndedError struct{ err error }
 
 func (e *workloadEndedError) Error() string { return e.err.Error() }
 func (e *workloadEndedError) Unwrap() error { return e.err }
-
-// drainToStderr copies a workload's output stream to the UI server's stderr,
-// reproducing what `cmd.Stdout = os.Stderr` did before. Runs until the
-// workload finishes and the driver closes the channel.
-func drainToStderr(lines <-chan executor.LogLine, prefix string) {
-	defer recoverGoroutine("executor stderr drain: " + prefix)
-	for line := range lines {
-		if line.Text == "" {
-			continue
-		}
-		_, _ = io.WriteString(os.Stderr, line.Text)
-	}
-}

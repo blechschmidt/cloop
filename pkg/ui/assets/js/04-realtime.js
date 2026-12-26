@@ -271,7 +271,12 @@ function handleRealtimeMsg(type, data, scope) {
       try { applyStateDiff(data); } catch(_) {}
       break;
     case 'step_output':
-      try { if (data.chunk) appendLiveLog(data.chunk); } catch(_) {}
+      // What the hub replays to a stream as it opens is the output so far, not
+      // more of it.
+      try {
+        if (data.replay) { liveLogText = data.chunk; renderLiveLog(); }
+        else if (data.chunk) appendLiveLog(data.chunk);
+      } catch(_) {}
       break;
     case 'history_append':
       // Journal rows written since the last push (Task 20384). The Event
@@ -584,19 +589,12 @@ function connectWS() {
     refreshApprovals();
     refreshHubHealth();
     if (streamOpens++ && activeTab === 'billing') panelIf('billing', 'open');
-    // A socket for a project the user has already navigated away from must not
-    // hydrate the log panel: pUrl() would resolve against the *current*
-    // selection, pulling the new project's log on the old project's event.
+    // A socket for a project the user has already navigated away from says
+    // nothing about the one on screen: pUrl() would resolve against the
+    // *current* selection, and the panels read it on the old one's event.
     if (!_scopeAccepts(scope)) return;
     // A readers list may have changed while no socket was there (Task 20503).
     panelIf('readers', 'refresh'); panelIf('egress', 'refresh'); panelIf('schedules', 'refresh');
-    // On reconnect also refresh the live log buffer in case we missed output.
-    api(pUrl('/api/livelog')).then(d => {
-      if (d.lines && d.lines.length) {
-        liveLogText = d.lines.join('');
-        renderLiveLog();
-      }
-    }).catch(() => {});
   };
 
   ws.onmessage = (e) => {
@@ -689,12 +687,6 @@ function connectSSE() {
     if (streamOpens++ && activeTab === 'billing') panelIf('billing', 'open');
     if (!_scopeAccepts(scope)) return;
     panelIf('readers', 'refresh'); panelIf('egress', 'refresh'); panelIf('schedules', 'refresh');
-    api(pUrl('/api/livelog')).then(d => {
-      if (d.lines && d.lines.length) {
-        liveLogText = d.lines.join('');
-        renderLiveLog();
-      }
-    }).catch(() => {});
   };
   evtSource.onmessage = (e) => {
     try {
