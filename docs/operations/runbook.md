@@ -3259,8 +3259,11 @@ warns that workloads dispatched by that process won't survive a restart.
 
 `localprocess` is the driver that recovers least, and you see that in the run's
 own log, not the hub's. A host workload that survived a restart has a `[cloop]`
-line saying its live output was lost with the pipe that carried it, and that
-the process is still being watched. A workload whose pid was recycled, or whose
+line where the restart was. As a rule it says that what the workload printed in
+between is lost and that its live output continues there. If the hub can't open
+the workload's output again, the line says that the output is lost and that the
+process is still being watched, and the hub's log has the reason (`cannot be
+picked up again`). A workload whose pid was recycled, or whose
 host rebooted, is reported `failed` with exit code `-1` and a message saying
 which. The hub can't collect the exit status of a process that isn't its own
 child, and reporting `exited(0)` would mark failed work as done.

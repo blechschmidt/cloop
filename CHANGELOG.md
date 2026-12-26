@@ -67,6 +67,12 @@ schema and the hub's HTTP API may change in any release.
   was numbered from the hub's own copy of the plan, which is empty for a project
   whose run planned its tasks, so it became task #1 at the front of the queue
   and the run's own tasks were renumbered (Task 57).
+- **A run on the hub's own host is heard again after the hub restarts.** The
+  output of such a run went to a pipe that died with the hub, so a run that was
+  going when the hub was restarted, which every deploy does, worked on for hours
+  behind a Live Output that had stopped. The restarted hub now opens the pipe
+  again and goes on from there, scrubbed of the run's credentials as before, and
+  a line says where the gap is (Task 20559).
 
 ### Added
 

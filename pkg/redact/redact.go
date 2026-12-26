@@ -444,7 +444,11 @@ const LeaseDirKey = "CLOOP_LEASE_DIR"
 // Unreadable files are skipped rather than reported. A missing lease directory
 // is the ordinary case for a project with no grants, and failing to redact is
 // not a reason to fail a run.
-func FromEnviron(environ []string) *Set {
+func FromEnviron(environ []string) *Set { return New(EnvironValues(environ)...) }
+
+// EnvironValues returns the values FromEnviron builds its Set from, for a caller
+// that adds them to one it already has.
+func EnvironValues(environ []string) []string {
 	lookup := make(map[string]string, len(environ))
 	for _, kv := range environ {
 		if eq := strings.IndexByte(kv, '='); eq > 0 {
@@ -457,8 +461,7 @@ func FromEnviron(environ []string) *Set {
 			values = append(values, lookup[name])
 		}
 	}
-	values = append(values, leaseDirValues(lookup[LeaseDirKey])...)
-	return New(values...)
+	return append(values, leaseDirValues(lookup[LeaseDirKey])...)
 }
 
 // maxLeaseFileBytes bounds one credential file read back off disk. It matches

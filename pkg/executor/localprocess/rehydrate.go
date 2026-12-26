@@ -21,11 +21,11 @@
 //	Liveness/Status  recoverable. procfs answers for any process, not just
 //	                 our children.
 //	Signal           recoverable, but only once identity is proven — see below.
-//	Stream           NOT recoverable. The child's stdout and stderr were an
-//	                 os.Pipe whose read end died with the previous process; the
-//	                 write end the child still holds now goes nowhere. There is
-//	                 no way to re-open it, so adopt says so in one line and does
-//	                 not pretend otherwise.
+//	Stream           recoverable from here on, for a process this one may look
+//	                 into: the pipe the child writes to can be opened again
+//	                 through procfs (output.go). What it printed while nobody
+//	                 held the read end is gone, and the stream says so in its
+//	                 first line.
 //	Exit status      NOT recoverable. wait4 reports only to a parent, and this
 //	                 process is not one. An adopted workload that exits is
 //	                 finished as StateFailed with exit code -1 and an error that
@@ -516,6 +516,11 @@ func (e *Executor) adopt(saved executor.HandleRecord) {
 		// is watching it then (Task 20480).
 		sandboxDir: saved.Meta[metaSandboxDir],
 	}
+	if verifyErr == nil {
+		// Now, though its output is not asked for yet: by the time it is, the
+		// hub has wiped the run's credential files.
+		rec.redactor, rec.unfollowed = e.prepareToFollow(pid, want)
+	}
 
 	e.mu.Lock()
 	if _, exists := e.handles[rec.id]; exists {
@@ -542,6 +547,8 @@ func (e *Executor) adopt(saved executor.HandleRecord) {
 	e.leases.Adopt(saved)
 
 	if verifyErr != nil {
+		// Nothing is left to follow.
+		rec.follow.Do(func() {})
 		msg := adoptionFailureMessage(pid, verifyErr)
 		rec.emit("[cloop] " + msg + "\n")
 		// Terminal, so finish drops the row — which is the point. A row nothing
@@ -551,13 +558,8 @@ func (e *Executor) adopt(saved executor.HandleRecord) {
 		return
 	}
 
-	// The one honest line this driver can offer in place of the lost pipe. It
-	// goes through emit, so it lands in the replay buffer and is delivered to
-	// every subscriber that attaches later, exactly like real output would be —
-	// there is no separate "notice" channel to keep in step with the log path.
-	rec.emit(fmt.Sprintf("[cloop] the control plane restarted while this workload was running. Its live "+
-		"output was lost with the pipe that carried it and cannot be recovered; the process (pid %d) is "+
-		"still running and is being watched, and this stream will close when it exits.\n", pid))
+	// What became of its output is said, and read, once somebody asks for the
+	// stream: see output.go for why not now.
 
 	// Re-arm the timeout. The deadline is persisted as an absolute instant, so
 	// what resumes is the *remaining* time: a hub down for twenty minutes gives
@@ -631,6 +633,8 @@ func (e *Executor) watchAdopted(rec *record) {
 			return
 		}
 		if err := rec.adopted.verify(rec.pid); err != nil {
+			// Its last words are in the pipe still, and belong before this.
+			rec.awaitOutput()
 			msg := watchFailureMessage(rec.pid, err)
 			rec.emit("[cloop] " + msg + "\n")
 			e.finish(rec, executor.StateFailed, -1, msg)

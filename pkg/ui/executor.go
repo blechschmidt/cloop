@@ -153,6 +153,11 @@ func bootstrapExecutors(dir string, port int) {
 	// configured container and Kubernetes executor to probe (Task 20439), and
 	// before anything can dispatch: placement reads its evidence.
 	startIsolationVerifier(dir)
+	// The runs an earlier hub process left on this host are followed by this one
+	// from here on, their output included (Task 20559). Said before the host
+	// driver is shown them, and by the hub alone: every other cloop command run
+	// in this directory is shown them too.
+	localprocess.Shared().FollowAdopted()
 	reconcileConfiguredExecutors(dir, cfg)
 	// The host driver's copy of the same backstop (Task 20418).
 	localprocess.Shared().SetControlPlaneDir(dir)

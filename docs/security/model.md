@@ -6214,6 +6214,7 @@ of the **workload's** output (see
 | The driver scrubs `LogLine.Text` and `RunResult.Output` before the hub broadcasts a frame or stores them, tested with a real child process that echoes its own environment | `TestExecutorScrubsTheFramesItBroadcasts` |
 | A credential split across two writes is still matched, and a trailing fragment that never becomes one is released instead of being swallowed | `pkg/redact`: `TestWriter_CatchesASecretSplitAcrossWrites`, `TestWriter_FlushReleasesATrailingPartial` |
 | The marker proves delivery of a credential file into a container and onto an edge device: the same run checks that the sandbox read the file and that the value didn't come back out | `pkg/executor/container`: `TestSecretFilesReachTheContainer`; `pkg/executor/remote`: `TestLoopbackWorkloadReadsItsPlacedCredential` |
+| A host run picked up again after a hub restart is scrubbed of the credentials it was started with, and is not shown when they can't be read | `pkg/executor/localprocess`: `TestAnAdoptedProcessIsHeardAgain`, `TestOutputThatCannotBePickedUpIsSaidToBeLost` |
 
 ### Credential shapes — `credentialpatterns_test.go` and the package suites
 
@@ -7361,6 +7362,13 @@ its own lease. So what is exposed is the part of a workload's output produced
 outside the provider path between a restart and the end of the task. Closing
 that completely would mean storing plaintext to survive a restart, which is
 what the store exists to avoid.
+
+A run on the hub's own host is a simpler case, because the run itself still has
+the values. The process that adopts it reads them from the environment the run
+was started with and from its lease directory before it wipes that directory,
+and if it can't, it shows nothing the run prints
+(`TestAnAdoptedProcessIsHeardAgain`). A credential file that the stopped process
+wiped as it stopped is not among them.
 
 **DEKs live in process memory.** The suite checks that a plaintext DEK never
 reaches disk or a log (`TestPlaintextDataKeysNeverReachDiskOrLogs`). It can't

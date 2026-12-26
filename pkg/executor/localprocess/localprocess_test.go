@@ -52,6 +52,10 @@ const (
 	// modeBlast writes blastLines numbered lines as fast as the pipe takes
 	// them — several times what a subscriber's buffer holds — and exits.
 	modeBlast = "blast"
+	// modeParrot is a run whose hub can die (output_test.go): it says on
+	// stdout what it is told on stdin, reports on stderr what became of each
+	// line, and lives on when nobody listens. It ends with its stdin.
+	modeParrot = "parrot"
 	// exitCodeEnv carries the exit code the modeExit fixture should use.
 	exitCodeEnv = "CLOOP_LOCALPROCESS_EXIT_CODE"
 )
@@ -100,6 +104,8 @@ func TestMain(m *testing.M) {
 	case modeBlast:
 		_, _ = os.Stdout.WriteString(blastOutput())
 		os.Exit(0)
+	case modeParrot:
+		os.Exit(parrot())
 	default:
 		fmt.Fprintf(os.Stderr, "unknown fixture mode %q\n", os.Getenv(fixtureEnv))
 		os.Exit(2)

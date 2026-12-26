@@ -109,6 +109,10 @@ type Executor struct {
 	// rootless podman can run puts both back on what the hub runs. Guarded by
 	// mu.
 	restrictPayloads bool
+
+	// followsAdopted makes the workloads this executor adopts heard again
+	// (output.go). Guarded by mu.
+	followsAdopted bool
 }
 
 // SetRestrictPayloads makes every process this executor starts outside the
@@ -158,6 +162,14 @@ type record struct {
 	// init the moment it exited, and the pid became free for anyone. See
 	// rehydrate.go's header.
 	adopted *procIdentity
+	// follow makes the first Stream call on an adopted record pick its output
+	// up again, and output is what is then being read, guarded by mu.
+	// unfollowed is why that must not happen: this process is not the one that
+	// follows it, or what the output would have to be scrubbed of could not be
+	// read. See output.go.
+	follow     sync.Once
+	output     *adoptedOutput
+	unfollowed error
 
 	// killTimer enforces Spec.TimeoutMinutes; nil when unbounded.
 	killTimer *time.Timer
@@ -818,6 +830,7 @@ func (e *Executor) Signal(ctx context.Context, handleID string, sig executor.Sig
 	// dropped, so the next Status says why instead of claiming it is still up.
 	if adopted != nil {
 		if err := adopted.verify(pid); err != nil {
+			rec.awaitOutput()
 			msg := watchFailureMessage(pid, err)
 			rec.emit("[cloop] " + msg + "\n")
 			e.finish(rec, executor.StateFailed, -1, msg)
@@ -913,6 +926,12 @@ func (e *Executor) Stream(ctx context.Context, handleID string) (<-chan executor
 	rec, err := e.lookup(handleID)
 	if err != nil {
 		return nil, err
+	}
+
+	if rec.adopted != nil {
+		// Whoever asks for the stream of a workload an earlier control plane
+		// started is the one that follows it from here on (output.go).
+		e.followOutput(rec)
 	}
 
 	sub := newSubscriber(false)
@@ -1212,6 +1231,7 @@ func (e *Executor) finish(rec *record, state executor.State, exitCode int, errMs
 	// whole identity check exists to make impossible, arriving by the back door.
 	timer := rec.killTimer
 	rec.killTimer = nil
+	output := rec.output
 	subs := make([]*subscriber, 0, len(rec.subscribers))
 	for sub := range rec.subscribers {
 		subs = append(subs, sub)
@@ -1221,6 +1241,10 @@ func (e *Executor) finish(rec *record, state executor.State, exitCode int, errMs
 
 	if timer != nil {
 		timer.Stop()
+	}
+	if output != nil {
+		// Read to its end already, unless the watcher failed.
+		_ = output.pipe.Close()
 	}
 
 	// The workload is over, so its durable identity has nobody left to serve —

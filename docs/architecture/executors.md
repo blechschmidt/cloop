@@ -3575,7 +3575,7 @@ type switch, so a driver added later can't be skipped by mistake.
 | | `container` | `kubernetes` | `remote` | `localprocess` |
 | --- | --- | --- | --- | --- |
 | Status / liveness | yes | yes | yes, once the agent reconnects | yes, from `/proc` |
-| Output stream | yes, re-read from the start | yes, re-read from the start | whatever the device still retains | **no** |
+| Output stream | yes, re-read from the start | yes, re-read from the start | whatever the device still retains | from the adoption on |
 | Exit code | yes | yes | yes | **no** |
 | Signal / stop | yes | yes | yes | yes, after re-verifying identity |
 | Timeout | yes, re-armed from `deadline` | yes, the API server enforces it | yes, the agent's own timer never stopped | yes, re-armed from `deadline` |
@@ -3639,12 +3639,28 @@ killed when its parent dies. The kernel reparents it to init, and it keeps using
 the CPU, the network and the project directory. Only what the kernel tracks
 independently of the parent survives.
 
-- **The stream can't be recovered.** The child's stdout and stderr were an
-  `os.Pipe` whose read end died with the previous process. The write end the
-  child still holds now goes nowhere, and it can't be reopened. The adopted
-  handle emits one `[cloop]` line saying so, through the same path as real
-  output, so it lands in the replay buffer for every subscriber that attaches
-  later.
+- **The stream continues, with a gap.** The child's stdout and stderr are a
+  pipe whose read end died with the previous process. The kernel keeps the pipe
+  as long as the child holds the write end, and the new process opens the read
+  end again through `/proc/<pid>/fd/1`. What the child wrote while nobody held
+  the read end is gone. One `[cloop]` line says so, through the same path as
+  real output, so it lands in the replay buffer for every subscriber that
+  attaches later. Three rules keep this safe:
+  - *Only the hub reads it.* Every `cloop` command run in the hub's directory
+    adopts the hub's rows as it starts, and a pipe gives each byte to one
+    reader. A command that read it would take the output away from the hub that
+    is streaming it. So the process that serves the hub says that it follows
+    what it adopts (`FollowAdopted`), and opens the pipe with the first `Stream`
+    call (`TestAdoptingTakesNoOutputAway`).
+  - *The output is scrubbed as before.* The `Spec` that named the workload's
+    credentials is gone, so they are read from the workload itself: the
+    environment it was started with and its lease directory. That happens at
+    adoption, because the hub wipes the directory when it takes the run over. If
+    they can't be read, the output isn't picked up, and the line says it is
+    lost.
+  - *Only an unnamed pipe is read.* By then the workload may have put something
+    else in its place, and the hub opens it with its own rights. A file, a
+    device or a named pipe is refused.
 - **The exit status can't be recovered.** `wait4` reports only to a parent. An
   adopted workload that exits is finished as `failed` with exit code `-1` and an
   error giving the reason, never as `exited(0)`. Callers read the exit code to
