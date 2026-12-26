@@ -860,6 +860,7 @@ func startWorkloadAs(envFor func(executor.Executor) []string, clear *harnessClea
 		// A pool runner's run: what it leaves waiting is queued for a runner
 		// only when someone starts it.
 		prov.Pooled = opts.poolRun
+		prov.ExecutorPool, prov.ExecutorRunner = opts.placement.PoolName, opts.placement.RunnerName
 		// How often in a row the hub has started this run again after its
 		// agent was restarted under it (Task 57).
 		prov.Restarts = opts.restarts
@@ -918,8 +919,10 @@ type dispatchOptions struct {
 	// is a refusal like a session that cannot be written (Task 20419).
 	record func(ex executor.Executor, handleID string) error
 	// poolRun says target is the executor pool runner a queued run was
-	// assigned (Task 20482): the one dispatch a runner takes.
-	poolRun bool
+	// assigned (Task 20482): the one dispatch a runner takes. placement names
+	// its pool and it, for the tasks the run works on.
+	poolRun   bool
+	placement statedb.PoolPlacementRow
 	// restarts is how many times in a row, this one included, the hub has
 	// started the run again because its agent was restarted under it, no task
 	// finished in between (Task 57; agent_restart.go).

@@ -514,6 +514,86 @@ func TestPoolPlacementNamesTheRunnerOnTheTask(t *testing.T) {
 	}
 }
 
+// The tasks of a pool's run name the pool and the runner while the run is
+// going, from what its runner has reported so far, as they do once it has ended
+// and the hub's own database is read. Until then they named the runner's id,
+// which says nothing to a person.
+func TestAPoolRunsTasksNameItsRunnerWhileItIsGoing(t *testing.T) {
+	r := newPoolRig(t)
+	setProvider(t, r.dir, "mock") // one that needs no credential in a sandbox
+	st, err := state.Load(r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.PMMode = true
+	st.Plan = &pm.Plan{Goal: st.Goal, Tasks: []*pm.Task{
+		{ID: 1, Title: "done on the runner", Status: pm.TaskPending, Priority: 1},
+		{ID: 2, Title: "still to come", Status: pm.TaskPending, Priority: 2},
+	}}
+	if err := st.SaveDirect(); err != nil {
+		t.Fatal(err)
+	}
+	id, token := r.createPool(map[string]any{"name": "k8s", "max_runners": 1})
+	r.bind(id)
+	if code, body := r.call(http.MethodPost, "/api/run", "", map[string]any{}); code != http.StatusAccepted {
+		t.Fatalf("queue a run: %d %v", code, body)
+	}
+	store, err := r.srv.poolStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, ok, err := store.DB().OpenPoolQueueEntry(r.dir)
+	if err != nil || !ok {
+		t.Fatalf("the queued run: %v %v", ok, err)
+	}
+	node := newSeedNode(t, "agent-runner-1")
+	r.enrollRunner(token, node.ID(), "member")
+	if ok, err := store.DB().AssignPoolQueueEntry(q.ID, node.ID(), "member", time.Now()); err != nil || !ok {
+		t.Fatalf("assign: %v %v", ok, err)
+	}
+	if q, err = store.DB().GetPoolQueueEntry(q.ID); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := store.RunnerByExecutor(node.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.srv.startQueuedPoolRun(q, node, "")
+	const handle = "h-agent-runner-1-1"
+	if _, ok := node.workload(handle); !ok {
+		t.Fatalf("the run was not started on its runner: %+v", r.projectPause())
+	}
+
+	finished := func(st *state.ProjectState) {
+		st.Plan.Tasks[0].Status, st.Plan.Tasks[0].Result = pm.TaskDone, "set up"
+	}
+	names := func(when string) {
+		t.Helper()
+		tasks := tasksFrom(t, apiGET(t, r.ts, "/api/state"))
+		if len(tasks) != 2 {
+			t.Fatalf("%s: %d tasks, want 2", when, len(tasks))
+		}
+		ran, _ := tasks[0].(map[string]interface{})
+		if ran["status"] != "done" || ran["executor_id"] != node.ID() || ran["executor_pool"] != "k8s" || ran["executor_runner"] != runner.Name {
+			t.Errorf("%s the task it did is %v on %v, of pool %v and runner %v; want done on %s, k8s and %s", when,
+				ran["status"], ran["executor_id"], ran["executor_pool"], ran["executor_runner"], node.ID(), runner.Name)
+		}
+		if waits, _ := tasks[1].(map[string]interface{}); waits["executor_pool"] != nil || waits["executor_id"] != nil {
+			t.Errorf("%s the task it has not come to is said to have run on %v of %v", when, waits["executor_id"], waits["executor_pool"])
+		}
+	}
+	node.reports(t, handle, finished)
+	names("while the run is going")
+
+	node.complete(t, handle, finished)
+	waitFor(t, 30*time.Second, "the ended run to be settled", func() bool {
+		_, going := r.srv.trackedRun(r.dir)
+		return !going
+	})
+	settleRuns(t, r.srv)
+	names("once the run has ended")
+}
+
 // A pool change reaches every open dashboard as one executor_update a moment
 // later, however many changes the moment held.
 func TestPoolChangesReachTheDashboardsCoalesced(t *testing.T) {

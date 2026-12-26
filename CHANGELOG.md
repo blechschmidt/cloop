@@ -86,6 +86,9 @@ schema and the hub's HTTP API may change in any release.
 - **An answer that breaks off is an error.** With `--stream`, the `anthropic` and
   `ollama` providers took the part that had arrived for the whole of it when the
   server closed the connection early (Task 20559).
+- **A task running on an executor pool names its pool and runner.** Until the run
+  had ended, a task's details named the runner's random id instead, or the pool
+  an earlier run of it had used (Task 20559).
 
 ### Added
 

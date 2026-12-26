@@ -149,6 +149,14 @@ type Provenance struct {
 	// person starts them, so work found when the run comes back waits for
 	// that person (Task 20516).
 	Pooled bool `json:",omitempty"`
+	// ExecutorPool and ExecutorRunner name that pool and that runner, whose
+	// ExecutorID says nothing to a person (Task 20486). The hub's own tasks
+	// have the names joined in as they are read; a task merged into a view of
+	// the run while it is going is not read again, and has them from here.
+	// Empty for a run on no pool, and in a dispatch recorded by a build that
+	// predates them.
+	ExecutorPool   string `json:",omitempty"`
+	ExecutorRunner string `json:",omitempty"`
 	// Restarts is how many times in a row the hub has started the run again
 	// because its agent was restarted under it, without a task being finished
 	// in between (Task 57): 0 for a run a person started. It is what stops the
@@ -1488,6 +1496,7 @@ func stamp(t *pm.Task, prov Provenance) {
 		return
 	}
 	t.ExecutorID, t.ExecutorKind, t.Isolation = prov.ExecutorID, prov.ExecutorKind, prov.Isolation
+	t.ExecutorPool, t.ExecutorRunner = prov.ExecutorPool, prov.ExecutorRunner
 	if prov.RunID != "" {
 		t.RunID = prov.RunID
 	}

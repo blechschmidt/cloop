@@ -418,7 +418,7 @@ func (s *Server) startQueuedPoolRun(q statedb.PoolQueueRow, ex executor.Executor
 
 	// The tasks this run starts record the runner's id as their executor; the
 	// project keeps which pool and runner that is (Task 20486).
-	s.recordPoolPlacement(store, workDir, q.PoolID, ex.ID())
+	placement := s.recordPoolPlacement(store, workDir, q.PoolID, ex.ID())
 
 	// Acting for the person who started it, as recorded when it was queued:
 	// on their grants, and refused rather than run on anyone else's.
@@ -429,7 +429,7 @@ func (s *Server) startQueuedPoolRun(q statedb.PoolQueueRow, ex executor.Executor
 		labels[executor.LabelPoolTenant] = tenant
 	}
 	started, handle, err := startWorkloadAs(acct.envFor, newResumeClearance(acct), q.Payer, workDir,
-		[]string{s.selfExe(), "run"}, labels, onPoolRunner(ex), s.recordingRunHolding(workDir, q.Handler, slot))
+		[]string{s.selfExe(), "run"}, labels, onPoolRunner(ex, placement), s.recordingRunHolding(workDir, q.Handler, slot))
 	if err != nil {
 		s.releaseRunClaim(workDir)
 		reason := "the run could not be started on its runner: " + err.Error()
@@ -500,29 +500,31 @@ func (s *Server) startQueuedPoolRun(q statedb.PoolQueueRow, ex executor.Executor
 // id as its executor, and the task readers name the pool and the runner from
 // this row long after the control plane has pruned the retired runner.
 // Bookkeeping: a run whose placement could not be written runs all the same,
-// and its tasks show the runner's id.
-func (s *Server) recordPoolPlacement(store *executorpool.Store, workDir, poolID, executorID string) {
+// and its tasks show the runner's id. It returns the row, zero when the pool or
+// the runner could not be read.
+func (s *Server) recordPoolPlacement(store *executorpool.Store, workDir, poolID, executorID string) statedb.PoolPlacementRow {
 	if !hasProjectDB(workDir) {
-		return
+		return statedb.PoolPlacementRow{}
 	}
 	pool, err := store.Get(poolID)
 	if err != nil {
-		return
+		return statedb.PoolPlacementRow{}
 	}
 	runner, err := store.RunnerByExecutor(executorID)
 	if err != nil {
-		return
+		return statedb.PoolPlacementRow{}
 	}
+	row := statedb.PoolPlacementRow{ExecutorID: executorID, PoolID: pool.ID, PoolName: pool.Name, RunnerName: runner.Name}
 	db, err := statedb.Open(state.DBPath(workDir))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ui: record the pool placement of %s's run: %v\n", workDir, err)
-		return
+		return row
 	}
 	defer func() { _ = db.Close() }()
-	if err := db.RecordPoolPlacement(statedb.PoolPlacementRow{ExecutorID: executorID, PoolID: pool.ID,
-		PoolName: pool.Name, RunnerName: runner.Name}); err != nil {
+	if err := db.RecordPoolPlacement(row); err != nil {
 		fmt.Fprintf(os.Stderr, "ui: record the pool placement of %s's run: %v\n", workDir, err)
 	}
+	return row
 }
 
 // poolRunFault reports whether a queued run's start failed for a reason that
@@ -562,8 +564,8 @@ const (
 )
 
 // onPoolRunner pins a dispatch to ex, the runner a queued run was assigned.
-func onPoolRunner(ex executor.Executor) dispatchOption {
-	return func(o *dispatchOptions) { o.target, o.poolRun = ex, true }
+func onPoolRunner(ex executor.Executor, placement statedb.PoolPlacementRow) dispatchOption {
+	return func(o *dispatchOptions) { o.target, o.poolRun, o.placement = ex, true, placement }
 }
 
 // settleClosedPoolRun finishes a run that left the queue without starting —

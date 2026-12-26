@@ -687,6 +687,51 @@ func TestTokenTotalsNeitherOverflowNorWrap(t *testing.T) {
 	}
 }
 
+// The tasks a run worked on are said to have run where the hub sent it, by the
+// names of the pool and the runner when it was a pool's (Task 20486) and by no
+// pool's when it was not, whatever a task's previous run was on.
+func TestTheRunsTasksNameThePoolItWasGivenTo(t *testing.T) {
+	now := time.Now().UTC()
+	merged := func(prov Provenance) []*pm.Task {
+		st := &state.ProjectState{Goal: "g", Plan: &pm.Plan{Goal: "g", Tasks: []*pm.Task{
+			{ID: 1, Title: "again", Status: pm.TaskPending, ExecutorID: "agent-0", ExecutorKind: "remote",
+				ExecutorPool: "gpu", ExecutorRunner: "gpu-old"},
+			{ID: 2, Title: "not this time", Status: pm.TaskPending, ExecutorID: "agent-0", ExecutorKind: "remote",
+				ExecutorPool: "gpu", ExecutorRunner: "gpu-old"},
+		}}}
+		before := *st.Plan.Tasks[0]
+		after := before
+		after.Status, after.StartedAt = pm.TaskInProgress, &now
+		Merge(st, &Result{Tasks: []TaskChange{
+			{Before: &before, After: &after},
+			{After: &pm.Task{ID: 3, Title: "the run's own", Status: pm.TaskDone, StartedAt: &now, CompletedAt: &now}},
+		}}, prov, func(s string) string { return s }, now)
+		return st.Plan.Tasks
+	}
+	for _, c := range []struct {
+		name, pool, runner string
+		prov               Provenance
+	}{
+		{"a pool's run", "k8s", "k8s-a1", Provenance{ExecutorID: "agent-1", ExecutorKind: "remote", Pooled: true,
+			ExecutorPool: "k8s", ExecutorRunner: "k8s-a1"}},
+		{"a device's run", "", "", Provenance{ExecutorID: "agent-1", ExecutorKind: "remote"}},
+	} {
+		tasks := merged(c.prov)
+		if len(tasks) != 3 {
+			t.Fatalf("%s: %d tasks, want 3", c.name, len(tasks))
+		}
+		for _, i := range []int{0, 2} {
+			if got := tasks[i]; got.ExecutorID != "agent-1" || got.ExecutorPool != c.pool || got.ExecutorRunner != c.runner {
+				t.Errorf("%s: task #%d ran on %s, of pool %q and runner %q; want agent-1, %q and %q", c.name, got.ID,
+					got.ExecutorID, got.ExecutorPool, got.ExecutorRunner, c.pool, c.runner)
+			}
+		}
+		if got := tasks[1]; got.ExecutorID != "agent-0" || got.ExecutorPool != "gpu" || got.ExecutorRunner != "gpu-old" {
+			t.Errorf("%s: the task it did not touch is now said to have run on %s of %q", c.name, got.ExecutorID, got.ExecutorPool)
+		}
+	}
+}
+
 // A task that ran on a pool's runner carries its pool and runner from the hub
 // (Task 20486), joined in from placements a device's database does not have:
 // reading it back there without them is no change, and the run does not
