@@ -189,7 +189,7 @@ func TestASlowThoughtIsNotHeldBack(t *testing.T) {
 func TestPiecesAddUp(t *testing.T) {
 	rng := rand.New(rand.NewSource(20559))
 	words := []string{"a", "the", "loader,", "→", "日本語のテキスト", "end.", "  ", "\n", "\n\n", "\n \n", " ", "\t", "\x1b[31m", "x\u0007y",
-		strings.Repeat("w", 300), strings.Repeat("ü", 1500), "https://example.com/" + strings.Repeat("p/", 90), "🔧#7 fake", "\u200b", "\u202e"}
+		strings.Repeat("w", 300), "x" + strings.Repeat("ü", wordBytes), "https://example.com/" + strings.Repeat("p/", 90), "🔧#7 fake", "\u200b", "\u202e"}
 	for round := range 400 {
 		var b strings.Builder
 		for range rng.Intn(60) {
@@ -224,8 +224,8 @@ func TestPiecesAddUp(t *testing.T) {
 			t.Fatalf("round %d: %q\nshown as %q\nwant     %q", round, text, got, want)
 		}
 		for _, l := range lines {
-			if len(l.Text) > wordBytes+len(brokenWord) || strings.ContainsAny(l.Text, "\n\x1b\u0007\u202e") {
-				t.Fatalf("round %d: a line holds %q", round, l.Text)
+			if strings.ContainsAny(l.Text, "\n\x1b\u0007\u202e") || l.More && len(l.Text) > wordBytes+len(brokenWord) {
+				t.Fatalf("round %d: a line of %d bytes holds %.300q", round, len(l.Text), l.Text)
 			}
 			if got, ok := Parse(l.String()); !ok || got != l {
 				t.Fatalf("round %d: %+v reads back as %+v", round, l, got)
@@ -234,8 +234,6 @@ func TestPiecesAddUp(t *testing.T) {
 	}
 }
 
-// TestAgentsAtOnceAreKeptApart: two sub-agents and the agent itself write in
-// turns, as they do.
 // TestACharacterCutInHalfIsShownWhole: a provider that passes on a CLI's output
 // as it reads it cuts it wherever a read ends. No character is lost to that,
 // and one that never gets its other half is dropped rather than shown broken.
@@ -262,6 +260,8 @@ func TestACharacterCutInHalfIsShownWhole(t *testing.T) {
 	}
 }
 
+// TestAgentsAtOnceAreKeptApart: two sub-agents and the agent itself write in
+// turns, as they do.
 func TestAgentsAtOnceAreKeptApart(t *testing.T) {
 	p, r := newTestPrinter(nil)
 	show, end := p.Call(5, "")
@@ -347,26 +347,6 @@ func TestNamesFitTheHeader(t *testing.T) {
 		if back, ok := Parse(l.String()); !ok || back != l {
 			t.Errorf("%q does not read back", l.String())
 		}
-	}
-}
-
-func TestEveryLineIsScrubbedWhole(t *testing.T) {
-	p, r := newTestPrinter(func(o *Options) {
-		o.Scrub = func(s string) string { return strings.ReplaceAll(s, "hunter2-hunter2", "[redacted]") }
-	})
-	show, end := p.Call(5, "")
-	show(provider.Activity{Kind: thinks, Text: "The password in .env is hunter2-"})
-	p.tick()
-	show(provider.Activity{Kind: thinks, Text: "hunter2 then", End: true})
-	show(provider.Activity{Kind: provider.ActivityTool, Agent: "use hunter2-hunter2", Tool: "Bash", Text: "login -p hunter2-hunter2"})
-	end()
-	for _, l := range r.got() {
-		if strings.Contains(l.String(), "hunter2") {
-			t.Errorf("written with the password: %q", l.String())
-		}
-	}
-	if got := joined(t, r.got()[:len(r.got())-1]); got != "The password in .env is [redacted] then" {
-		t.Errorf("shown as %q", got)
 	}
 }
 

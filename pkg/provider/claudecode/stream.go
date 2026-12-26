@@ -118,10 +118,10 @@ const (
 	// maxPlainBytes bounds what is kept of lines that are not events, which
 	// are read only when the CLI printed no result.
 	maxPlainBytes = 64 << 10
-	// maxSubjectRunes and maxLabelRunes bound the line a tool call is shown as
-	// and the name a sub-agent goes by.
-	maxSubjectRunes = 200
-	maxLabelRunes   = 48
+	// maxSubjectRunes and maxLabelRunes bound what is reported of a tool call
+	// and of a sub-agent's name. Less of either is shown (provider.Activity).
+	maxSubjectRunes = 4 << 10
+	maxLabelRunes   = 1 << 10
 )
 
 // eventStream reads the CLI's stream-json output. It is the command's Stdout:

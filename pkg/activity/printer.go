@@ -15,9 +15,11 @@ const (
 	// has at work, and is short enough to read as live.
 	defaultEvery = 200 * time.Millisecond
 	// pieceBytes is what a text that has not reached the end of its line is cut
-	// into; wordBytes bounds a piece in which there is no space to cut at.
+	// into; wordBytes bounds a piece in which there is no space to cut at. Few
+	// words are longer than a line, and one that is may be a token, of which
+	// half would not be recognised (mask.go): an identity provider's take 3 KB.
 	pieceBytes = 160
-	wordBytes  = 1 << 10
+	wordBytes  = 4 << 10
 	// waitBytes is the shortest piece worth a line of its own while the text is
 	// still coming, and stale how long less than that waits for more.
 	waitBytes = 60
@@ -34,8 +36,6 @@ type Options struct {
 	// that stops exposing thinking stops at once, not at the end of the call.
 	// Nil means always.
 	On func() bool
-	// Scrub is applied to the text of every line, whole.
-	Scrub func(string) string
 	// Every overrides how often lines are written; 0 means the default.
 	Every time.Duration
 }
@@ -49,7 +49,7 @@ type Printer struct {
 	calls int
 	texts map[textKey]*text
 	order []textKey // the keys of texts, oldest first
-	ready []Line
+	ready []pending
 	timer *time.Timer // armed while something waits to be written
 	now   func() time.Time
 }
@@ -76,6 +76,12 @@ type text struct {
 	// line is owed before the next one: blank lines at a stretch's beginning
 	// and end say nothing, nor do several in a row.
 	begun, blank bool
+
+	// shown is the end of what was written of the text, as it was before
+	// anything in it was masked. hidden says the last line written ended in a
+	// credential, and open that it is one the next continues (mask.go).
+	shown        string
+	hidden, open bool
 }
 
 // NewPrinter returns a Printer.
@@ -135,8 +141,8 @@ func (p *Printer) add(call, task int, agent string, a provider.Activity) {
 		for _, kind := range []provider.ActivityKind{provider.ActivityThinking, provider.ActivityText} {
 			p.finish(textKey{call, kind, agent})
 		}
-		p.ready = append(p.ready, Line{Kind: a.Kind, Task: task, Agent: agent,
-			Tool: strings.ReplaceAll(name(a.Tool), " ", "_"), Text: strings.TrimSpace(strings.ReplaceAll(clean(a.Text), "\n", " "))})
+		p.ready = append(p.ready, pending{Line: Line{Kind: a.Kind, Task: task, Agent: agent,
+			Tool: strings.ReplaceAll(name(a.Tool), " ", "_"), Text: oneLine(a.Text, oneLineRunes)}})
 		p.arm()
 		return
 	}
@@ -247,14 +253,14 @@ func (p *Printer) line(key textKey, t *text, s string, more bool) {
 		}
 	}
 	if t.blank {
-		p.ready = append(p.ready, Line{Kind: key.kind, Task: t.task, Agent: key.agent})
+		p.ready = append(p.ready, pending{Line{Kind: key.kind, Task: t.task, Agent: key.agent}, t})
 		t.blank = false
 	}
 	if more && !strings.HasSuffix(s, " ") {
 		s += brokenWord
 	}
 	l.Text = s
-	p.ready = append(p.ready, l)
+	p.ready = append(p.ready, pending{l, t})
 	t.begun = true
 }
 
@@ -319,16 +325,13 @@ func (p *Printer) write() {
 	if len(p.ready) == 0 {
 		return
 	}
-	lines := p.ready
-	p.ready = nil
 	if !p.on() {
 		p.drop()
 		return
 	}
-	if p.opts.Scrub != nil {
-		for i := range lines {
-			lines[i].Text, lines[i].Agent = p.opts.Scrub(lines[i].Text), p.opts.Scrub(lines[i].Agent)
-		}
+	lines := p.masked()
+	p.ready = nil
+	if len(lines) > 0 {
+		p.opts.Write(lines)
 	}
-	p.opts.Write(lines)
 }

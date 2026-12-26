@@ -278,6 +278,8 @@ func TestToolCallsAndNotices(t *testing.T) {
 		{"an MCP server's tool", call("mcp__cloop__search_knowledge", `{"query":"retention","limit":3}`), provider.Activity{Kind: provider.ActivityTool, Tool: "cloop/search_knowledge", Text: "retention"}},
 		{"a tool with nothing to say", call("TaskList", `{}`), provider.Activity{Kind: provider.ActivityTool, Tool: "TaskList"}},
 		{"input that is no object", call("Odd", `["a"]`), provider.Activity{Kind: provider.ActivityTool, Tool: "Odd"}},
+		// More than is shown: who shows it takes the credentials out first.
+		{"a long command", call("Bash", `{"command":"`+long[:3000]+`"}`), provider.Activity{Kind: provider.ActivityTool, Tool: "Bash", Text: long[:3000]}},
 		{"a very long command", call("Bash", `{"command":"`+long+`"}`), provider.Activity{Kind: provider.ActivityTool, Tool: "Bash", Text: long[:maxSubjectRunes] + "…"}},
 		{"a command that failed", fail(`"Exit code 2\n\nmake: *** No rule to make target"`), provider.Activity{Kind: provider.ActivityToolError, Tool: "Bash", Text: "Exit code 2: make: *** No rule to make target"}},
 		{"one that printed nothing", fail(`"Exit code 1"`), provider.Activity{Kind: provider.ActivityToolError, Tool: "Bash", Text: "Exit code 1"}},

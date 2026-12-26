@@ -41,7 +41,9 @@ type Activity struct {
 	Agent string
 	// Tool is the tool's name, for ActivityTool and ActivityToolError.
 	Tool string
-	// Text is the next piece of a text that streams, and one line otherwise.
+	// Text is the next piece of a text that streams, and one line otherwise:
+	// long, if need be. It is cut to what fits a screen by who shows it, once
+	// no credential is in it that a cut could leave the half of.
 	Text string
 	// End marks the last piece of one stretch of a text that streams. Its Text
 	// may be empty.

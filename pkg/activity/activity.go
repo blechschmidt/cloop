@@ -179,7 +179,7 @@ const maxNameRunes = 60
 
 // name makes s fit between a header's brackets.
 func name(s string) string {
-	return provider.OneLine(strings.NewReplacer("‹", "", "›", "").Replace(clean(s)), maxNameRunes)
+	return oneLine(strings.NewReplacer("‹", "", "›", "").Replace(s), maxNameRunes)
 }
 
 // Filter passes what is written to it on to a writer without the lines of

@@ -1470,6 +1470,8 @@ requirements:
       - name: a run shows it only while the option is on, for every call and under the right task, and masks credentials
         command: go test ./pkg/orchestrator -run '^(TestExposeThinkingIsOptIn|TestExposeThinkingShowsTheWorkAsItHappens|TestExposeThinkingSwitchedWhileACallRuns|TestExposeThinkingCoversEveryCallOfATask|TestExposeThinkingInParallelRounds|TestExposureMasksWhatNobodyLentTheRun)$'
         timeout: 20m
+      - name: no known credential shape is shown, however slowly the text with it arrives
+        command: go test ./pkg/activity -run '^(TestNoCredentialIsShown|TestAPrivateKeyIsOneMark|TestALongTokenIsNotShownByHalves|TestACutLeavesNoHalfOfACredential|TestALineIsJudgedWithItsOwnText)$'
       - name: watching a Claude Code call changes nothing about what it returns
         command: go test ./pkg/provider/claudecode -run '^(TestOnlyAWatchedCallAsksForEvents|TestThinkingIsShownPieceByPieceAndOnce|TestSubAgentsAreNamed|TestOutputIsWhatTheTextFormatPrints|TestAWatchedCallFailsLikeAnUnwatchedOne|TestFlagsAnOlderCLIRejectsAreGivenUp)$'
       - name: the option travels to an executor of its own, and no save of a run undoes it

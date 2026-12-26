@@ -30,7 +30,6 @@ import (
 	"github.com/blechschmidt/cloop/pkg/logger"
 	"github.com/blechschmidt/cloop/pkg/provider"
 	"github.com/blechschmidt/cloop/pkg/provideraudit"
-	"github.com/blechschmidt/cloop/pkg/redact"
 )
 
 // exposure is a run's side of the project's "expose thinking" option.
@@ -48,12 +47,7 @@ type exposure struct {
 func newExposure() *exposure {
 	e := &exposure{write: writeActivity}
 	e.printer = activity.NewPrinter(activity.Options{
-		On: e.on.Load,
-		// The provider already scrubbed every credential the run was lent. This
-		// is for the ones nobody lent it: an agent that reads a project's .env
-		// may think aloud about what is in it. Lines are for people only, so
-		// masking one too many costs nothing.
-		Scrub: redact.Scrub,
+		On:    e.on.Load,
 		Write: func(lines []activity.Line) { e.write(lines) },
 	})
 	return e
