@@ -316,6 +316,17 @@ async function main() {
         deviceScaleFactor: view.dpr, mobile: view.mobile});
       await openSettings(cdp, 'ada');
       await waitFor(cdp, SECTION_READY, 'the Customer section', `(document.getElementById('customerBody') || {}).innerText`);
+      // Settings was opened twice, by its address and by openSettings, and each
+      // time draws the section anew: empty first, until its people arrive. So
+      // what it lists is read in the same look that finds it filled.
+      await waitFor(cdp, `(window.__lists = !(${SECTION_READY}) ? null : {
+        badge: document.getElementById('customerBadge').textContent,
+        people: [...document.querySelectorAll('#cuPeople .cu-person')].map(e => e.getAttribute('data-person')),
+        teams: [...document.querySelectorAll('#cuTeams .cu-team')].map(e => e.getAttribute('data-team')),
+        roles_explained: document.querySelectorAll('#customerBody .cu-roles dt').length,
+        text: document.getElementById('customerSection').innerText,
+      }) !== null`, 'the Customer section with its people');
+      const lists = await cdp.eval(`window.__lists`);
       const r = {
         // The page as served names no customers.js; the script arrived after
         // Settings asked the hub which customers its person keeps.
@@ -327,11 +338,7 @@ async function main() {
           return !!asked && !!script && script.startTime >= asked.responseEnd;
         })()`),
         scripts: await cdp.eval(SCRIPTS),
-        badge: await cdp.eval(`document.getElementById('customerBadge').textContent`),
-        people: await cdp.eval(`[...document.querySelectorAll('#cuPeople .cu-person')].map(e => e.getAttribute('data-person'))`),
-        teams: await cdp.eval(`[...document.querySelectorAll('#cuTeams .cu-team')].map(e => e.getAttribute('data-team'))`),
-        roles_explained: await cdp.eval(`document.querySelectorAll('#customerBody .cu-roles dt').length`),
-        text: await cdp.eval(`document.getElementById('customerSection').innerText`),
+        ...lists,
       };
       r.fit = await cdp.eval(FIT);
       out[view.name] = r;
