@@ -13,10 +13,12 @@
 // picked with a new task.
 //
 // Bytes are never put on the page as markup. An image preview is the
-// response's own bytes as a data: URL in an <img>, text is set as textContent,
-// and anything else is only ever downloaded. The hub decides what may be shown
-// at all: a preview asks for ?inline=1, and a file the hub will not serve
-// inline comes back as a download, which this panel then does not display.
+// response's own bytes as a data: URL in an <img>, text is set as textContent
+// and, where it is Markdown, drawn by deferred/markdown.js, which makes no
+// markup of it either, and anything else is only ever downloaded. The hub
+// decides what may be shown at all: a preview asks for ?inline=1, and a file
+// the hub will not serve inline comes back as a download, which this panel then
+// does not display.
 (function () {
   'use strict';
 
@@ -230,11 +232,17 @@
         }
         return resp.text().then(text => {
           if (shown !== id) return;
-          const pre = document.createElement('pre');
+          const md = /\bmarkdown\b/.test(r.media_type) || /\.(md|markdown)$/i.test(r.name);
+          const pre = document.createElement(md ? 'div' : 'pre');
           pre.className = 'td-pre';
           pre.textContent = text.length > TEXT_PREVIEW ? text.slice(0, TEXT_PREVIEW) : text;
           pane.textContent = '';
           pane.appendChild(pre);
+          // A report is drawn as the Markdown it is (Task 20560).
+          if (md) {
+            pre.dataset.md = '';
+            h.panel('markdown').then(p => p.show([pre]), () => {});
+          }
           if (text.length > TEXT_PREVIEW) {
             const note = document.createElement('div');
             note.className = 'td-trunc-note';

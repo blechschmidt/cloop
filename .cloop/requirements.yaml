@@ -1476,8 +1476,34 @@ requirements:
         command: go test ./pkg/provider/claudecode -run '^(TestOnlyAWatchedCallAsksForEvents|TestThinkingIsShownPieceByPieceAndOnce|TestSubAgentsAreNamed|TestOutputIsWhatTheTextFormatPrints|TestAWatchedCallFailsLikeAnUnwatchedOne|TestFlagsAnOlderCLIRejectsAreGivenUp)$'
       - name: the option travels to an executor of its own, and no save of a run undoes it
         command: go test ./pkg/state ./pkg/executor/projectseed -run '^(TestSetExposeThinkingReachesARunningProcess|TestLegacyStateCarriesExposeThinking|TestSeedCarriesExposeThinking)$'
-      - name: the hub follows every run in its project, records who switched the option, and draws what a model wrote as text
+      - name: the hub follows every run in its project, records who switched the option, and makes no markup of what a model wrote
         command: go test ./pkg/ui -run '^(TestOptionsToggle_ExposeThinking|TestRunsAreFollowedWhereverTheyAreStarted|TestTheHubsOwnLogLeavesTheAgentsThoughtsOut|TestThinking_DashboardInBrowser)$'
         timeout: 20m
       - name: a run of the hub's host is heard again after a restart, scrubbed, and nothing but its own pipe is read
         command: go test ./pkg/executor/localprocess -run '^(TestAnAdoptedProcessIsHeardAgain|TestAdoptingTakesNoOutputAway|TestOutputThatCannotBePickedUpIsSaidToBeLost)$'
+  - id: R-59
+    title: What an agent writes shall be drawn as the Markdown it is without being able to do more than it could as text.
+    status: approved
+    priority: must
+    tags: [dashboard, security]
+    details: |-
+      A task's description, summary, failure diagnosis, notes and output log,
+      an opened step of the event history, what an agent says while it works,
+      the preview of a Markdown attachment and a task on the glasses page show
+      headings, lists, tables, code, emphasis and links instead of their
+      marks. Plain text shows each as it was written, and so does a page that
+      cannot fetch the script that draws them. A model wrote these texts,
+      about things nobody vouched for: HTML in one stays text, nothing it
+      names is loaded, a link goes to an http, https or mail address only and
+      says so when its text claims another site, and drawing takes time in
+      proportion to the text. No word of it is lost. Promised in
+      docs/getting-started/web-ui.md, "Reading what an agent wrote", and in
+      docs/security/model.md.
+    tests:
+      - name: a text is drawn as what it means, and keeps its line breaks, its indentation and its paths
+        command: go test ./pkg/ui -run '^(TestMarkdown_DrawsWhatAgentsWrite|TestMarkdown_InALine)$'
+      - name: a hostile text makes no markup, loads nothing, hangs nothing and loses no word
+        command: go test ./pkg/ui -run '^(TestMarkdown_HostileText|TestMarkdown_MakesNoMarkup)$'
+      - name: the dashboard and the glasses draw it wherever they show what an agent wrote, and Plain text undoes it
+        command: go test ./pkg/ui -run '^(TestMarkdown_DashboardInBrowser|TestThinking_DashboardInBrowser)$'
+        timeout: 20m

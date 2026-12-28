@@ -16,7 +16,9 @@
 // it as well as any.
 //
 // Everything it draws was written by a model, about files it was not told to
-// trust. None of it is ever markup: it goes into text nodes.
+// trust. None of it is ever markup: it goes into text nodes, those of
+// deferred/markdown.js for what an agent thinks and says, which is Markdown
+// (Task 20560). Until that script is here, and without it, that is text too.
 (function () {
   'use strict';
 
@@ -52,8 +54,21 @@
     let list, rest, cursor, note, only;
     // The live section of the task details, while they are open on a task.
     let open = null;
+    // What draws Markdown, once it is here, and the blocks whose text has grown
+    // since they were drawn: a block is drawn once for all the lines that came
+    // together.
+    let md = null;
+    const grown = new Set();
 
     styles();
+    h.panel('markdown').then(p => {
+      md = p;
+      blocks.forEach(b => grown.add(b));
+      // Drawn anew it is higher or lower: whoever was at the end stays there.
+      const ends = [$('liveOutputBox'), open && open.list].filter(el => el && atEnd(el));
+      write();
+      ends.forEach(el => { el.scrollTop = el.scrollHeight; });
+    }, () => {});
     setInterval(() => { if (running && !document.hidden) tick(); }, 1000);
 
     function styles() {
@@ -65,6 +80,9 @@
         '.tv-think,.tv-say{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13px;line-height:1.5;' +
           'margin:6px 0;padding-left:10px;border-left:2px solid #39c5cf}' +
         '.tv-think{color:#a9b8c9;font-style:italic;border-color:#bc8cff}' +
+        // The mark an answer or a thought begins with is on its first line.
+        '.tv>div,.tv .md>p:first-child{display:inline}.tv .md>p:first-child+*{margin-top:9px}' +
+        '.tv .md a{color:#79c0ff}' +
         '.tv-tool,.tv-wait{color:#8b949e}' +
         '.tv-tool b{color:#79c0ff}' +
         '.tv-fail{color:#ffa198}' +
@@ -87,6 +105,7 @@
       const all = (tail + text).split('\n');
       tail = all.pop();
       all.forEach(line);
+      write();
       while (lines > MAX_LINES && blocks.length > 1) {
         const b = blocks.shift();
         lines -= b.n;
@@ -147,14 +166,35 @@
         el.appendChild(mk('span', 'tv-head', head));
       }
       if (b.tool) el.appendChild(mk('b', '', b.tool));
-      b.nodes.push(el.appendChild(document.createTextNode(b.text)));
+      if (prose(b)) {
+        b.nodes.push(el.appendChild(mk('div')));
+        grown.add(b);
+      } else b.nodes.push(el.appendChild(document.createTextNode(b.text)));
       b.els.push(parent.appendChild(el));
     }
+
+    const prose = b => b.kind === 'think' || b.kind === 'say';
 
     function grow(b, text) {
       b.n++;
       b.text += text;
-      b.nodes.forEach(n => n.appendData(text));
+      if (prose(b)) grown.add(b);
+      else b.nodes.forEach(n => n.appendData(text));
+    }
+
+    // write puts on screen what the blocks of thoughts and answers have come to.
+    // One that goes on may have opened a mark whose end is still to come.
+    function write() {
+      grown.forEach(b => {
+        if (!prose(b)) return;
+        // Those of a task's details closed since are gone from the page.
+        b.nodes = b.nodes.filter(n => n.isConnected);
+        b.nodes.forEach(n => {
+          if (md) md.into(n, b.text, {cut: b.more});
+          else n.textContent = b.text;
+        });
+      });
+      grown.clear();
     }
 
     // ── Live Output ─────────────────────────────────────────────────────────
@@ -258,8 +298,9 @@
 
     // doing is b in one line: the sentence a thought has got to, or the tool.
     function doing(b) {
-      let s = b.text.replace(/\s+/g, ' ').trim();
+      let s = b.text.slice(-600).replace(/\s+/g, ' ').trim();
       if (!b.tool) {
+        if (md) s = md.line(s);
         const at = s.lastIndexOf('. ', s.length - 30);
         if (at >= 0) s = s.slice(at + 2);
         if (s.length > 160) s = '…' + s.slice(-160);
@@ -290,6 +331,7 @@
       el.appendChild(open.list);
       if (!mine.length) open.list.appendChild(mk('div', 'tv tv-wait', 'Nothing yet. What it thinks, says and does appears here as it happens.'));
       mine.forEach(b => put(b, open.list));
+      write();
       open.list.scrollTop = open.list.scrollHeight;
     }
 

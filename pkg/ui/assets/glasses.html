@@ -20,8 +20,10 @@
        because a device on a phone's link pays dearly for each request; the
        script is the one asset beside it (js/page/glasses.js), since the hub's
        policy runs no inline script (Task 20408), and its content-hashed URL is
-       cached for good after the first load. Data comes from /api/glasses/*,
-       which projects records down to the handful of fields drawn here.
+       cached for good after the first load. What draws a task's Markdown is
+       fetched when the first task is opened, and cached the same way (Task
+       20560). Data comes from /api/glasses/*, which projects records down to
+       the handful of fields drawn here.
 
   The credential arrives in the query string, because adding an app by URL is
   the only input channel the device has. The script lifts it out on load and
@@ -64,6 +66,7 @@
      gets its icon from tags that cannot rewrite where it opens. -->
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<meta name="cloop-markdown-src" content="{{asset:markdown.js}}">
 <style>
   :root {
     --fg: #f2f4f8;
@@ -251,6 +254,11 @@
     margin-top: 6px; white-space: pre-wrap; word-break: break-word;
     -webkit-user-select: text; user-select: text;
   }
+  /* The same, drawn as Markdown (Task 20560): this page's type, and nothing
+     wider than the column, since nothing here scrolls sideways. */
+  .detail .body.md { font: inherit; }
+  .detail .md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .detail .md :is(th, td) { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; padding: 3px 7px; }
   /* Host execution (Task 20244). The hub's claim is that it never spawns a
      harness on the host; a task that did is an exception, and on a display
      this small it has to be findable without reading. */

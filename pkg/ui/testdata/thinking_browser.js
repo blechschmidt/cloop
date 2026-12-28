@@ -7,7 +7,9 @@
 //   * live     — pressing the Expose Thinking badge draws it: thoughts, answers,
 //                tool calls and the run's own lines apart, pieces of one thought
 //                put together, a sub-agent under its name, and nothing of what a
-//                model wrote as markup. "Thinking only" leaves the thoughts.
+//                model wrote as markup. "Thinking only" leaves the thoughts. What
+//                an agent thinks and says is drawn as the Markdown it is (Task
+//                20560) while it comes, a mark whose end is to come included.
 //   * row      — the running task's row says what its agent does now, and for how
 //                long once that is a while.
 //   * details  — the details of the running task show that task's alone, and go on
@@ -141,7 +143,8 @@ async function waitFor(cdp, expr) {
 async function say(cdp, text) {
   const r = await fetch(BASE + '/__say', {method: 'POST', body: text});
   if (!r.ok) throw new Error('/__say answered ' + r.status);
-  const last = text.trimEnd().split('\n').pop().split(' ').pop();
+  // Without its marks, which are drawn and not shown.
+  const last = text.trimEnd().split('\n').pop().split(' ').pop().replace(/[*`]/g, '');
   if (!await waitFor(cdp, `document.getElementById('liveOutputBox').textContent.includes(${JSON.stringify(last)})`)) {
     throw new Error('the page never showed ' + JSON.stringify(last));
   }
@@ -178,10 +181,11 @@ async function boot(cdp) {
     await waitFor(cdp, `document.getElementById('liveOutputBox').textContent.includes('━━━ Task 1/2')`);
 }
 
-// blocks is what is on screen in sel, as [class, head, tool, text].
+// blocks is what is on screen in sel, as [class, head, tool, text]: the text a
+// node of its own, or for what is thought and said the paragraphs drawn of it.
 const blocks = sel => `[...document.querySelectorAll('${sel} .tv')].map(e => {
-  const q = s => (e.querySelector(s) || {}).textContent || '';
-  return [e.className.replace('tv tv-', ''), q('.tv-head'), q('b'),
+  const q = s => (e.querySelector(s) || {}).textContent || '', md = e.querySelector(':scope > .md');
+  return [e.className.replace('tv tv-', ''), q('.tv-head'), q('b'), md ? [...md.children].map(p => p.textContent).join('\\n\\n') :
     [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join('')]; })`;
 const fetched = `performance.getEntriesByType('resource').some(r => /\\/thinking\\.[0-9a-f]+\\.js/.test(r.name))`;
 const badge = `[...document.querySelectorAll('#activeOptionsGrid button')].find(b => b.dataset.arg === 'expose_thinking')`;
@@ -209,7 +213,7 @@ async function main() {
     // live
     const live = results.live = {};
     await click(cdp, badge);
-    live.drawn = await waitFor(cdp, `!!document.querySelector('#liveOutputBox .tv-think')`);
+    live.drawn = await waitFor(cdp, `!!document.querySelector('#liveOutputBox .tv-think .md')`);
     live.fetched = await cdp.eval(fetched);
     live.badge = await cdp.eval(`(${badge}).className`);
     await say(cdp, '  💭#1 The loader rejects unknown keys, \n  💭#1 so the field has to be added.\n  💭#1 \n  💭#1 Then the te\u200b\n  💭#1 sts.\n');
@@ -233,6 +237,15 @@ async function main() {
     await say(cdp, '  🔧#2 Read 1\n  🔧#2 Read 2\n  🔧#2 Read 3\n  🔧#2 Read 4\n  🔧#2 Read 5\n  🔧#2 Read 6\n  💭#1‹a› Later.\n');
     live.later = await cdp.eval(blocks('#liveOutputBox') + '.slice(-1)');
 
+    // An answer in Markdown, in the middle of a mark and after it.
+    const answer = `[...document.querySelectorAll('#liveOutputBox .tv-say')].pop()`;
+    await say(cdp, '  💬#1‹writer› The **loader** reads `config.go`:\n  💬#1‹writer› - one **thing \n');
+    live.open = await cdp.eval(`${answer}.querySelector('.md').innerHTML`);
+    await say(cdp, '  💬#1‹writer› more** and\n  💬#1‹writer› - another\n');
+    live.closed = await cdp.eval(`${answer}.querySelector('.md').innerHTML`);
+    live.level = await cdp.eval(`Math.abs(${answer}.querySelector('.tv-head').getBoundingClientRect().top - ${answer}.querySelector('strong').getBoundingClientRect().top) < 8`);
+    await shot(cdp, 'live-answer', '#liveOutputWrap');
+
     // row
     const r = results.row = {};
     await cdp.eval(`switchTab('tasks')`);
@@ -245,12 +258,14 @@ async function main() {
     await shot(cdp, 'task-row', '#taskListFull');
     await say(cdp, '  💭#1 That passes. Next is the sentence the thought has got to, which is the one to show.\n');
     r.sentence = await cdp.eval(`${row(1)}.textContent`);
+    await say(cdp, '  💭#1 Now **the loader** in `config.go` is read again, \n');
+    r.unmarked = await cdp.eval(`${row(1)}.textContent`);
 
     // details
     const d = results.details = {};
     await cdp.eval(`openTaskDetails(1)`);
     d.opened = await waitFor(cdp, `!!document.querySelector('#td-think .tv-task .tv')`);
-    d.before = await cdp.eval(blocks('#td-think') + `.filter(b => !/ [ab]$/.test(b[1]))`);
+    d.before = await cdp.eval(blocks('#td-think') + `.filter(b => !/ ([ab]|writer)$/.test(b[1]))`);
     await say(cdp, '  🔧#1 Edit pkg/config/config.go\n  🔧#2 Read not-of-this-task.md\n  💬#1 Done, \n  💬#1 all of it.\n');
     d.after = await cdp.eval(blocks('#td-think') + '.slice(-2)');
     d.text = await cdp.eval(`document.getElementById('td-think').textContent`);
@@ -263,7 +278,7 @@ async function main() {
     // reload
     const again = results.reload = {};
     again.booted = await boot(cdp);
-    again.drawn = await waitFor(cdp, `document.querySelectorAll('#liveOutputBox .tv-think').length > 2`);
+    again.drawn = await waitFor(cdp, `document.querySelectorAll('#liveOutputBox .tv-think .md').length > 2`);
     again.first = await cdp.eval(blocks('#liveOutputBox') + '.slice(0, 2)');
     again.last = await cdp.eval(blocks('#liveOutputBox') + '.slice(-1)');
 

@@ -271,6 +271,12 @@ var deferredScripts = []struct{ token, path string }{
 	// the dashboard's addresses. Opening a task's details still fetches
 	// nothing.
 	{"attach.js", "assets/js/deferred/attach.js"},
+	// What agents write drawn as the Markdown it is (Task 20560): a task's
+	// result and output, a step of the event history, a Markdown attachment,
+	// what an agent says while it works. Fetched for the first text there is to
+	// draw, and by the glasses page for a task's; without it the text is shown
+	// as it was written.
+	{"markdown.js", "assets/js/deferred/markdown.js"},
 }
 
 // pageScripts are scripts a page loads with a script element of its own

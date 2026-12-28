@@ -97,6 +97,10 @@ var DashboardScrollAllowlist = []ScrollAllowed{
 		"would show YAML indentation that is not in the file."},
 	{Selector: "#ciRunsSnippet", MaxWidth: 768, Reason: "the workflow for a rule with sandboxes, copied " +
 		"verbatim like #ciSnippet, for the same reason (Task 20548)."},
+	{Selector: ".md pre", Reason: "code an agent wrote (Task 20560): its lines are as long as they are, and " +
+		"wrapped they no longer line up. The box they are in scrolls, at every width; the page does not."},
+	{Selector: ".md-table", Reason: "a table an agent wrote (Task 20560), of as many columns as it chose, " +
+		"scrolls inside its own frame for the same reason."},
 }
 
 // ── What the probe reports ───────────────────────────────────────────────────

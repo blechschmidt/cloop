@@ -92,6 +92,7 @@ var hostileSweepStrings = sweepStrings{
 	TokenName:   hostileName("token"),
 
 	ResultMarker: hostileName("result"),
+	Report:       strings.ReplaceAll(markdownHostile, "__pwned", "__xss"),
 	PromptMarker: hostileName("prompt"),
 	ReplayOutput: hostileName("replay"),
 	FeatureTitle: hostile("feature"),

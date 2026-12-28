@@ -1,0 +1,625 @@
+What deferred/markdown.js draws of what agents write (Task 20560), read by
+TestMarkdown_DrawsWhatAgentsWrite. Everything above the first case is prose.
+
+A case is its name, the text, and the elements drawn of it:
+
+  @@ name          "| cut" after it draws it as a text that goes on after its
+  text             end, "| nolinks" with links as their text
+  @@ =
+  <p>elements</p>  a line break between two tags counts for nothing
+
+Left out of the elements, because they are the same for every link: that it
+opens in a tab of its own, without a referrer, and has its address in its
+tooltip.
+
+@@ a paragraph keeps its line breaks and its indentation
+App ID: 499
+Client ID: Iv2
+error: no such file
+    at open (fs.js:12)
+@@ =
+<p>App ID: 499
+Client ID: Iv2
+error: no such file
+    at open (fs.js:12)</p>
+
+@@ blank lines separate paragraphs, and trailing spaces and a backslash are breaks too
+one  
+two\
+three
+
+four
+@@ =
+<p>one  
+two
+three</p>
+<p>four</p>
+
+@@ text indented as a whole is flush
+   one
+   two
+     three
+@@ =
+<p>one
+two
+  three</p>
+
+@@ emphasis
+**bold**, *italic*, ***both***, __bold__, _italic_, ~~gone~~, **bold with *italic* in it**
+@@ =
+<p><strong>bold</strong>, <em>italic</em>, <em><strong>both</strong></em>, <strong>bold</strong>, <em>italic</em>, <del>gone</del>, <strong>bold with <em>italic</em> in it</strong></p>
+
+@@ marks that are none
+2 * 3 * 4, snake_case_name, a ** b, 5 ~ 6, ~~~three~~~, *open, **open, _open
+@@ =
+<p>2 * 3 * 4, snake_case_name, a ** b, 5 ~ 6, ~~~three~~~, *open, **open, _open</p>
+
+@@ marks beside a slash, as agents write them
+**Suspend**/**Release**, P-256/384/**521**, and/*or*
+@@ =
+<p><strong>Suspend</strong>/<strong>Release</strong>, P-256/384/<strong>521</strong>, and/<em>or</em></p>
+
+@@ globs and paths keep their stars and underscores
+**/*.go, pkg/*/x.go and cmd/*/y.go, *.yaml/*.yml/*.json, pkg/__init__.py, __init__.py, __exit__/aclose
+@@ =
+<p>**/*.go, pkg/*/x.go and cmd/*/y.go, *.yaml/*.yml/*.json, pkg/__init__.py, __init__.py, __exit__/aclose</p>
+
+@@ marks in words
+un**frigging**believable, foo*bar*baz, foo_bar_baz
+@@ =
+<p>un<strong>frigging</strong>believable, foo<em>bar</em>baz, foo_bar_baz</p>
+
+@@ code spans keep what is in them
+`cloop run <id>`, `` `x` ``, `**not bold**`, `a  b`, `\d`, ``a`b``
+@@ =
+<p><code>cloop run &lt;id&gt;</code>, <code>`x`</code>, <code>**not bold**</code>, <code>a  b</code>, <code>\d</code>, <code>a`b</code></p>
+
+@@ a run of backticks that nothing closes is backticks
+it`s, and ``x
+@@ =
+<p>it`s, and ``x</p>
+
+@@ code spans win over emphasis
+*a `b* c`*
+@@ =
+<p><em>a <code>b* c</code></em></p>
+
+@@ headings of each level
+# One
+## Two
+### Three #
+#### Four ###
+####### seven
+#hashtag
+@@ =
+<h4 class="md-h1">One</h4>
+<h5 class="md-h2">Two</h5>
+<h6 class="md-h3">Three</h6>
+<h6 class="md-h4">Four</h6>
+<p>####### seven
+#hashtag</p>
+
+@@ headings underlined
+One
+===
+
+Two
+---
+@@ =
+<h4 class="md-h1">One</h4>
+<h5 class="md-h2">Two</h5>
+
+@@ a rule
+a
+
+---
+
+* * *
+@@ =
+<p>a</p>
+<hr>
+<hr>
+
+@@ bullets, nested, with numbers inside
+- a
+  - b
+    1. c
+    2. d
+  - e
+- f
+@@ =
+<ul>
+<li>a<ul>
+<li>b<ol>
+<li>c</li>
+<li>d</li>
+</ol>
+</li>
+<li>e</li>
+</ul>
+</li>
+<li>f</li>
+</ul>
+
+@@ a list right after its introduction
+What you see:
+- one
+- two
+@@ =
+<p>What you see:</p>
+<ul>
+<li>one</li>
+<li>two</li>
+</ul>
+
+@@ numbers start where they start, skip where they skip, and are counted when all the same
+3. three
+4. four
+7. seven
+
+1) a
+1) b
+@@ =
+<ol start="3">
+<li>three</li>
+<li>four</li>
+<li value="7">seven</li>
+</ol>
+<ol>
+<li>a</li>
+<li>b</li>
+</ol>
+
+@@ a year at the start of a line of prose is no list
+It was finished in
+2026. Then it was not.
+@@ =
+<p>It was finished in
+2026. Then it was not.</p>
+
+@@ a list with blank lines between its items has paragraphs
+- a
+
+- b
+
+  more of b
+@@ =
+<ul>
+<li>
+<p>a</p>
+</li>
+<li>
+<p>b</p>
+<p>more of b</p>
+</li>
+</ul>
+
+@@ code and text in a list item
+1. Run this:
+
+   ```sh
+   go test ./...
+   ```
+   and wait.
+2. Done
+@@ =
+<ol>
+<li>
+<p>Run this:</p>
+<pre title="sh"><code>go test ./...</code></pre>
+<p>and wait.</p>
+</li>
+<li>
+<p>Done</p>
+</li>
+</ol>
+
+@@ a list of things to do
+- [x] unit tests
+- [ ] an end-to-end test
+- [link] is not a box
+@@ =
+<ul>
+<li class="md-task"><span class="md-box" aria-label="done">☑</span>unit tests</li>
+<li class="md-task"><span class="md-box" aria-label="to do">☐</span>an end-to-end test</li>
+<li>[link] is not a box</li>
+</ul>
+
+@@ a fence keeps its text, tabs and all, and says its language
+```go
+if x {
+	y()
+}
+
+# not a heading, **not bold**
+```
+@@ =
+<pre title="go"><code>if x {
+	y()
+}
+
+# not a heading, **not bold**</code></pre>
+
+@@ a fence that is not closed runs to the end
+```
+a
+
+b
+@@ =
+<pre><code>a
+
+b</code></pre>
+
+@@ a fence of tildes, and one of four backticks with three in it
+~~~
+``` in here
+~~~
+````
+```
+````
+@@ =
+<pre><code>``` in here</code></pre>
+<pre><code>```</code></pre>
+
+@@ indented code
+Run:
+
+    make
+      test
+
+then wait
+@@ =
+<p>Run:</p>
+<pre><code>make
+  test</code></pre>
+<p>then wait</p>
+
+@@ quotes, nested and continued
+> a
+> > b
+c
+
+> d
+@@ =
+<blockquote>
+<p>a</p>
+<blockquote>
+<p>b
+c</p>
+</blockquote>
+</blockquote>
+<blockquote>
+<p>d</p>
+</blockquote>
+
+@@ a table
+| Name | n | ok |
+|:-----|--:|:--:|
+| `a` | 1 | **y** |
+| b | 22 | n |
+@@ =
+<div class="md-table">
+<table>
+<thead>
+<tr><th align="left">Name</th><th align="right">n</th><th align="center">ok</th></tr>
+</thead>
+<tbody>
+<tr><td align="left"><code>a</code></td><td align="right">1</td><td align="center"><strong>y</strong></td></tr>
+<tr><td align="left">b</td><td align="right">22</td><td align="center">n</td></tr>
+</tbody>
+</table>
+</div>
+
+@@ a table without outer pipes, right after a line
+Results:
+a | b
+--|--
+1 | 2
+@@ =
+<p>Results:</p>
+<div class="md-table">
+<table>
+<thead>
+<tr><th>a</th><th>b</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td>2</td></tr>
+</tbody>
+</table>
+</div>
+
+@@ a pipe in a cell, escaped or in code
+| flag | type |
+|---|---|
+| a \| b | `x \| y` |
+| c | `cat f | sort` |
+@@ =
+<div class="md-table">
+<table>
+<thead>
+<tr><th>flag</th><th>type</th></tr>
+</thead>
+<tbody>
+<tr><td>a | b</td><td><code>x | y</code></td></tr>
+<tr><td>c</td><td><code>cat f | sort</code></td></tr>
+</tbody>
+</table>
+</div>
+
+@@ rows shorter and longer than the header keep what they have
+| a | b |
+|---|---|
+| 1 |
+| 1 | 2 | 3 |
+@@ =
+<div class="md-table">
+<table>
+<thead>
+<tr><th>a</th><th>b</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</tbody>
+</table>
+</div>
+
+@@ a table ends at a blank line or another block
+| a |
+|---|
+| 1 |
+> q
+@@ =
+<div class="md-table">
+<table>
+<thead>
+<tr><th>a</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td></tr>
+</tbody>
+</table>
+</div>
+<blockquote>
+<p>q</p>
+</blockquote>
+
+@@ a line of dashes under too few cells is no table
+| a | b |
+|---|
+@@ =
+<p>| a | b |
+|---|</p>
+
+@@ a list marker before a pipe is a list
+a
+- | b
+@@ =
+<p>a</p>
+<ul>
+<li>| b</li>
+</ul>
+
+@@ links
+[docs](https://e.x/a?b=1&c=2), [with title](https://e.x/ "The title"), [mail](mailto:a@e.x), [*em* `code`](https://e.x/)
+@@ =
+<p><a href="https://e.x/a?b=1&amp;c=2">docs</a>, <a href="https://e.x/" title="The title">with title</a>, <a href="mailto:a@e.x">mail</a>, <a href="https://e.x/"><em>em</em> <code>code</code></a></p>
+
+@@ an address that is just there, without what follows it
+See https://e.x/a_b_c/(d), (https://e.x/e), **https://e.x/f**, "https://e.x/g". <https://e.x/h> http://e.x:80/i?j=k#l!
+@@ =
+<p>See <a href="https://e.x/a_b_c/(d)">https://e.x/a_b_c/(d)</a>, (<a href="https://e.x/e">https://e.x/e</a>), <strong><a href="https://e.x/f">https://e.x/f</a></strong>, &quot;<a href="https://e.x/g">https://e.x/g</a>&quot;. <a href="https://e.x/h">https://e.x/h</a> <a href="http://e.x/i?j=k#l">http://e.x:80/i?j=k#l</a>!</p>
+
+@@ an address that cannot be one is text
+https://…:8888, **https://…:8888**, https://, xhttps://e.x/a
+@@ =
+<p>https://…:8888, <strong>https://…:8888</strong>, https://, xhttps://e.x/a</p>
+
+@@ references, and a definition nothing refers to
+[the docs][d], [d] and [nothing][x].
+
+[d]: https://e.x/d "Docs"
+[unused]: https://e.x/u
+@@ =
+<p><a href="https://e.x/d" title="Docs">the docs</a>, <a href="https://e.x/d" title="Docs">d</a> and [nothing][x].</p>
+<p>[unused]: <a href="https://e.x/u">https://e.x/u</a></p>
+
+@@ a definition of nothing is text, and nothing refers to it
+[ ]: https://e.x/n
+
+[a [b] c] and [d][ ]
+@@ =
+<p>[ ]: <a href="https://e.x/n">https://e.x/n</a></p>
+<p>[a [b] c] and [d][ ]</p>
+
+@@ a log line is no definition
+[WARN]: retrying
+[error]: timeout
+@@ =
+<p>[WARN]: retrying
+[error]: timeout</p>
+
+@@ links to anywhere else are shown with where they go
+[server.go:12](pkg/ui/server.go:12), [pkg/a.go](pkg/a.go), [x](javascript:alert(1)), [x](/api/tasks "t"), [x](data:text/html,y), [x](#top)
+@@ =
+<p><span>server.go:12</span><span class="md-to"> (pkg/ui/server.go:12)</span>, <span>pkg/a.go</span>, <span>x</span><span class="md-to"> (javascript:alert(1))</span>, <span>x</span><span class="md-to"> (/api/tasks &quot;t&quot;)</span>, <span>x</span><span class="md-to"> (data:text/html,y)</span>, <span>x</span><span class="md-to"> (#top)</span></p>
+
+@@ a link that hides where it goes says so
+[https://github.com/x](https://e.x/login), [https://e.x/a](https://e.x/b), [www.github.com](https://e.x/), [x](https://github.com@e.x/)
+@@ =
+<p><a href="https://e.x/login">https://github.com/x</a><span class="md-to"> (e.x)</span>, <a href="https://e.x/b">https://e.x/a</a>, <a href="https://e.x/">www.github.com</a><span class="md-to"> (e.x)</span>, <span>x</span><span class="md-to"> (https://github.com@e.x/)</span></p>
+
+@@ an image is a link to it
+![a chart](https://e.x/c.png), ![](https://e.x/d.png), ![local](plots/c.png), [![badge](https://e.x/b.svg)](https://e.x/ci)
+@@ =
+<p><a href="https://e.x/c.png">🖼 a chart</a>, <a href="https://e.x/d.png">🖼 https://e.x/d.png</a>, <span>🖼 local</span><span class="md-to"> (plots/c.png)</span>, <a href="https://e.x/ci"><span>🖼 badge</span></a></p>
+
+@@ a link holds no link
+[a [b](https://e.x/b) c](https://e.x/a), [https://e.x/c](https://e.x/c)
+@@ =
+<p>[a <a href="https://e.x/b">b</a> c](<a href="https://e.x/a">https://e.x/a</a>), <a href="https://e.x/c">https://e.x/c</a></p>
+
+@@ HTML is text, but for a line break
+<b>x</b> <script>alert(1)</script> <!-- c --> a<br>b<br/>c
+@@ =
+<p>&lt;b&gt;x&lt;/b&gt; &lt;script&gt;alert(1)&lt;/script&gt; &lt;!-- c --&gt; a
+b
+c</p>
+
+@@ character references, and backslashes
+&lt;b&gt; &amp; &#39; &#x2713; &hellip; &nope; &#0; \*a\* \_b\_ C:\dir \\ \[x\](y) `&lt;`
+@@ =
+<p>&lt;b&gt; &amp; ' ✓ … &amp;nope; � *a* _b_ C:\dir \ [x](y) <code>&amp;lt;</code></p>
+
+@@ metadata at the beginning of a file is code
+---
+title: Report
+tags:
+  - a
+---
+# Report
+@@ =
+<pre><code>title: Report
+tags:
+  - a</code></pre>
+<h4 class="md-h1">Report</h4>
+
+@@ a rule at the beginning is a rule
+---
+Report
+@@ =
+<hr>
+<p>Report</p>
+
+@@ HTML in every place it could be
+# <i>a</i>
+- <i>b</i>
+> <i>c</i>
+
+| <i>d</i> |
+|---|
+| <i>e</i> |
+
+```<i>f</i>
+<i>g</i>
+```
+@@ =
+<h4 class="md-h1">&lt;i&gt;a&lt;/i&gt;</h4>
+<ul>
+<li>&lt;i&gt;b&lt;/i&gt;</li>
+</ul>
+<blockquote>
+<p>&lt;i&gt;c&lt;/i&gt;</p>
+</blockquote>
+<div class="md-table">
+<table>
+<thead>
+<tr><th>&lt;i&gt;d&lt;/i&gt;</th></tr>
+</thead>
+<tbody>
+<tr><td>&lt;i&gt;e&lt;/i&gt;</td></tr>
+</tbody>
+</table>
+</div>
+<pre title="&lt;i&gt;f&lt;/i&gt;"><code>&lt;i&gt;g&lt;/i&gt;</code></pre>
+
+@@ quotes and lists nest as deep as this
+> - > - a
+@@ =
+<blockquote>
+<ul>
+<li>
+<blockquote>
+<ul>
+<li>a</li>
+</ul>
+</blockquote>
+</li>
+</ul>
+</blockquote>
+
+@@ a text that was cut closes what its last line left open | cut
+**a** b
+
+- **Live Output:** the agent's `cloop ru...
+@@ =
+<p><strong>a</strong> b</p>
+<ul>
+<li><strong>Live Output:</strong> the agent's <code>cloop ru...</code></li>
+</ul>
+
+@@ a text that was cut in a table's cell | cut
+| a | b |
+|---|---|
+| 1 | honours `Retry...
+@@ =
+<div class="md-table">
+<table>
+<thead>
+<tr><th>a</th><th>b</th></tr>
+</thead>
+<tbody>
+<tr><td>1</td><td>honours <code>Retry...</code></td></tr>
+</tbody>
+</table>
+</div>
+
+@@ a text that was cut in the line under a table's header | cut
+Results:
+
+| Run | `p99` |
+|-----|--...
+@@ =
+<p>Results:</p>
+<div class="md-table">
+<table>
+<thead>
+<tr><th>Run</th><th><code>p99</code></th></tr>
+</thead>
+</table>
+</div>
+<p>…</p>
+
+@@ a text that was cut in a table's header | cut
+Results:
+| Run | **p9...
+@@ =
+<p>Results:</p>
+<div class="md-table">
+<table>
+<thead>
+<tr><th>Run</th><th><strong>p9...</strong></th></tr>
+</thead>
+</table>
+</div>
+
+@@ a line with a pipe in it is no table for having been cut | cut
+run `a` | b...
+@@ =
+<p>run <code>a</code> | b...</p>
+
+@@ a text that was cut in the middle of a character | cut
+Straße ��...
+@@ =
+<p>Straße ...</p>
+
+@@ a mark left open before the last line stays a mark | cut
+**a
+
+b *c...
+@@ =
+<p>**a</p>
+<p>b <em>c...</em></p>
+
+@@ in a text that was not cut, a mark left open is a mark
+- **Live Output:** the agent's `cloop ru...
+@@ =
+<ul>
+<li><strong>Live Output:</strong> the agent's `cloop ru...</li>
+</ul>
+
+@@ without links, their text | nolinks
+[docs](https://e.x/a) https://e.x/b ![chart](https://e.x/c.png) [x](y)
+@@ =
+<p><span>docs</span> <span>https://e.x/b</span> <span>🖼 chart</span> <span>x</span><span class="md-to"> (y)</span></p>
+

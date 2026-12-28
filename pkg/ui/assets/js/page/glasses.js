@@ -1067,14 +1067,58 @@ function loadTask() {
     // this in daylight.
     fillBlock(d._blocks.Executor, t.executor);
     setClass(d._blocks.Executor, t.on_host ? 'block host' : 'block');
-    fillBlock(d._blocks.Description, t.description);
-    fillBlock(d._blocks.Result, t.result);
+    fillProse(d._blocks.Description, t.description);
+    fillProse(d._blocks.Result, t.result);
   });
 }
 
 function fillBlock(block, text) {
   block.hidden = !text;
   setText(block._body, text || '');
+}
+
+// A task's description and result are Markdown, and are drawn as that by the
+// script the dashboard draws them with (Task 20560), fetched when the first
+// task with either is opened and cached until the next deploy. The text is on
+// screen as it was written until the script is here, and if it does not come.
+//
+// Links are drawn as their text: this display has nothing to follow one with,
+// and a link would be a stop for a browser's focus that the ring knows nothing
+// of. Like every block, one whose text has not changed is left alone.
+var prose = { draw: null, asked: false };
+
+function fillProse(block, text) {
+  text = text ? String(text) : '';
+  block.hidden = !text;
+  if (text && !prose.draw) { askForProse(); }
+  if (block._text === text && block._by === prose.draw) { return; }
+  block._text = text;
+  block._by = prose.draw;
+  if (prose.draw) {
+    // The hub shortens a long text, and says so with an ellipsis.
+    prose.draw.into(block._body, text, { links: false, cut: /(\.\.\.|…)$/.test(text) });
+    return;
+  }
+  setText(block._body, text);
+}
+
+function askForProse() {
+  var meta = !prose.asked && document.querySelector && document.querySelector('meta[name="cloop-markdown-src"]');
+  if (!meta) { return; }
+  prose.asked = true;
+  var s = document.createElement('script');
+  s.src = meta.getAttribute('content');
+  s.onload = function() {
+    if (!window.cloopMarkdownPanel) { return; }
+    prose.draw = window.cloopMarkdownPanel();
+    var d = el('list').firstChild;
+    if (!d || !d._blocks) { return; }
+    fillProse(d._blocks.Description, d._blocks.Description._text);
+    fillProse(d._blocks.Result, d._blocks.Result._text);
+  };
+  // Asked for again by the next task opened, or the next refresh of this one.
+  s.onerror = function() { prose.asked = false; };
+  document.head.appendChild(s);
 }
 
 // ── adding a task ───────────────────────────────────────────────────────────

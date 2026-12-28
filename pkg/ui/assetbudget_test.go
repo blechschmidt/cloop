@@ -492,6 +492,12 @@ import (
 // deferred/schedules.js, fetched when the section is first opened or a badge
 // pressed — never by opening the Tasks tab. 113,495 B after. The ceiling stays:
 // 1,305 B of slack.
+//
+// Task 20560 draws what agents write as the Markdown it is. What reads and draws
+// it is deferred/markdown.js, 9.6 KB wire, fetched for the first text there is to
+// draw. First paint carries the mark on each place that holds such a text, the
+// function that hands those to the script, and its <meta>: 136 B on a set that
+// measured 114,238 B. 114,374 B after. The ceiling stays: 426 B of slack.
 const eagerWireBudgetBytes = 114_800
 
 // eagerAsset is one member of the first-paint set.

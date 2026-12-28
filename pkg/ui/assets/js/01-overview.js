@@ -138,6 +138,12 @@ function panelIf(name, fn, ...a) {
   const p = _deferred[name];
   if (p) p.then(x => { if (x[fn]) x[fn](...a); }, () => {}).catch(e => console.warn('cloop: ' + name + '.' + fn, e));
 }
+// formatText draws els, which hold what agents wrote as text, as the Markdown
+// it is (Task 20560): deferred/markdown.js, fetched for the first of them. Until
+// it is here, and where it cannot be fetched, the text stays as it is.
+function formatText(els) {
+  if (els.length) deferredPanel('markdown').then(p => p.show(els), () => {});
+}
 // No project on screen: none selected, or in single-project mode none loaded.
 const _noProject = () => isMultiProject ? selectedProjectIdx === null : !appState;
 const _overviewIdx = () => selectedProjectIdx === null ? 0 : selectedProjectIdx;
@@ -559,7 +565,7 @@ function _entryKey(e) {
 
 // An expanded row whose output or details the feed shortened loads in full.
 act('toggleStep', function(el) {
-  el.classList.toggle('expanded');
+  if (el.classList.toggle('expanded')) formatText(el.querySelectorAll('[data-md]'));
   const e = stepsState.loaded.find(x => _entryKey(x) === el.dataset.idx);
   if (e && e.cut) api(pUrl('/api/event-history?' + (e.kind === 'step' ? 'step=' + e.step : 'event=' + -e.id))).then(d => {
     Object.assign(e, d.entries[0], {cut: 0});
@@ -725,7 +731,9 @@ function _renderStepRow(e, expanded) {
       '</div>'+
       '<span class="step-chevron">&#9654;</span>'+
     '</div>'+
-    '<div class="step-output">'+esc(e.output||'')+'</div>'+
+    // data-action="": a click in here follows a link or selects text, and does
+    // not close the row.
+    '<div class="step-output" data-md data-action="">'+esc(e.output||'')+'</div>'+
   '</div>';
 }
 
@@ -818,6 +826,7 @@ function renderStepListPanel() {
   }
 
   stepListEl.innerHTML = html;
+  formatText(stepListEl.querySelectorAll('.expanded [data-md]'));
   _attachStepScrollObserver();
 }
 

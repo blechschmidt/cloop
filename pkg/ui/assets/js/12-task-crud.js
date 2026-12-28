@@ -529,14 +529,14 @@ function _renderTaskDetails(d) {
 
   if (t.description) {
     html += '<div class="td-section"><h3>Description</h3>'+
-      '<div class="td-text">'+esc(t.description)+'</div></div>';
+      '<div class="td-text" data-md>'+esc(t.description)+'</div></div>';
   }
 
   // Result / failure / skip section — driven by status.
   const lbl = _resultSectionLabel(status);
   if (t.result) {
     html += '<div class="td-section '+lbl.cls+'"><h3>'+lbl.label+'</h3>'+
-      '<div class="td-text">'+esc(t.result)+'</div></div>';
+      '<div class="td-text" data-md>'+esc(t.result)+'</div></div>';
   } else if (status === 'pending' || status === 'in_progress') {
     // No result yet — that's expected, not an error.
   } else {
@@ -546,7 +546,7 @@ function _renderTaskDetails(d) {
 
   if (t.failure_diagnosis) {
     html += '<div class="td-section fail"><h3>AI failure diagnosis</h3>'+
-      '<div class="td-text">'+esc(t.failure_diagnosis)+'</div></div>';
+      '<div class="td-text" data-md>'+esc(t.failure_diagnosis)+'</div></div>';
   }
 
   // Attachments (Task 20428) and input files (Task 20511): drawn by a
@@ -566,22 +566,24 @@ function _renderTaskDetails(d) {
     const annos = t.annotations.slice().reverse().map(a => {
       const when = a.timestamp ? _fmtDateTime(a.timestamp) : '';
       return '<div class="td-anno"><div class="td-anno-head">'+esc(a.author||'')+(when?' · '+esc(when):'')+'</div>'+
-        '<div>'+esc(a.text||'')+'</div></div>';
+        '<div data-md>'+esc(a.text||'')+'</div></div>';
     }).join('');
     html += '<div class="td-section"><h3>Annotations ('+t.annotations.length+')</h3>'+annos+'</div>';
   }
 
+  // The end of an output too long to show whole may begin inside a code block,
+  // so it is not drawn as Markdown.
   if (d.live_body) {
     html += '<div class="td-section"><h3>Live output'+
       (d.live_path ? ' <span class="td-trunc-note">'+esc(d.live_path)+'</span>' : '')+'</h3>'+
-      '<pre class="td-pre">'+esc(d.live_body)+'</pre>'+
+      '<div class="td-pre"'+(d.live_truncated ? '' : ' data-md')+'>'+esc(d.live_body)+'</div>'+
       (d.live_truncated ? '<div class="td-trunc-note">Output truncated; tail shown.</div>' : '')+'</div>';
   }
 
   if (d.artifact_body) {
     html += '<div class="td-section"><h3>Output log'+
       (d.artifact_path ? ' <span class="td-trunc-note">'+esc(d.artifact_path)+'</span>' : '')+'</h3>'+
-      '<pre class="td-pre">'+esc(d.artifact_body)+'</pre>'+
+      '<div class="td-pre"'+(d.artifact_truncated ? '' : ' data-md')+'>'+esc(d.artifact_body)+'</div>'+
       (d.artifact_truncated ? '<div class="td-trunc-note">Output truncated; tail shown.</div>' : '')+'</div>';
   } else if (!d.live_body && (status === 'done' || status === 'failed' || status === 'timed_out')) {
     html += '<div class="td-section"><h3>Output log</h3>'+
@@ -604,6 +606,7 @@ function _renderTaskDetails(d) {
     '<div id="td-repro-list"><div class="td-empty">Loading…</div></div></div>';
 
   body.innerHTML = html;
+  formatText(body.querySelectorAll('[data-md]'));
   if (liveView) liveView.section();
   _tdLoadReproductions(t.id);
   if (files) panelAct('attachments', 'show', t.id);

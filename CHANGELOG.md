@@ -92,6 +92,19 @@ schema and the hub's HTTP API may change in any release.
 
 ### Added
 
+- **What agents write is drawn as Markdown.** Task output showed its Markdown
+  marks as text in the dashboard: `` **Root cause:** the `timer` fires twice ``.
+  Headings, lists, tables, code, emphasis and links are now drawn in a task's
+  description, summary, failure diagnosis, notes and output log, in an opened
+  step of the Event History, in Live Output where a project exposes its agent's
+  thinking, in the preview of a Markdown attachment and on the glasses page.
+  *Plain text*, in a task's details and beside the Event History, shows the text
+  as it was written and is remembered by the browser. A text drawn this way can
+  still do nothing it could not do as text: HTML stays text, an image is a link
+  and is never loaded, and a link goes to a web or mail address only. See
+  [Reading what an agent
+  wrote](docs/getting-started/web-ui.md#reading-what-an-agent-wrote) (Task
+  20560).
 - **Watch an agent think.** With *Expose Thinking* on, a project shows what its
   agent thinks, what it says and which tools it calls while it works, and the
   same of its sub-agents: in Live Output, under the running task in the task

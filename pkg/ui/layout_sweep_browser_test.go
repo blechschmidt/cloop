@@ -29,6 +29,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -98,18 +99,21 @@ var layoutScrollAllowlist = layoutsweep.DashboardScrollAllowlist
 // layoutFixture holds the long strings the hub is seeded with; the driver
 // waits for them to be on screen before it measures anything.
 type layoutFixture struct {
-	Project          string              `json:"project"`
-	HiddenProject    string              `json:"hiddenProject"`
-	Goal             string              `json:"goal"`
-	Instructions     string              `json:"instructions"`
-	TaskID           int                 `json:"taskID"`
-	PendingTaskID    int                 `json:"pendingTaskID"`
-	TaskTitle        string              `json:"taskTitle"`
-	RiskTaskTitle    string              `json:"riskTaskTitle"`
-	Model            string              `json:"model"`
-	Secret           string              `json:"secret"`
-	Email            string              `json:"email"`
-	ResultMarker     string              `json:"resultMarker"`
+	Project       string `json:"project"`
+	HiddenProject string `json:"hiddenProject"`
+	Goal          string `json:"goal"`
+	Instructions  string `json:"instructions"`
+	TaskID        int    `json:"taskID"`
+	PendingTaskID int    `json:"pendingTaskID"`
+	TaskTitle     string `json:"taskTitle"`
+	RiskTaskTitle string `json:"riskTaskTitle"`
+	Model         string `json:"model"`
+	Secret        string `json:"secret"`
+	Email         string `json:"email"`
+	ResultMarker  string `json:"resultMarker"`
+	// ResultShown is the marker as the page shows it once the result is drawn
+	// as Markdown (Task 20560): character references are read.
+	ResultShown      string              `json:"resultShown"`
 	DeviceName       string              `json:"deviceName"`
 	VirtualName      string              `json:"virtualName"`
 	Image            string              `json:"image"`
@@ -183,6 +187,8 @@ type sweepStrings struct {
 	Tag, URL, RepoPath                                            string
 	Device, DeviceLabel, Virtual, Image, Email, Secret, TokenName string
 	ResultMarker, PromptMarker, ReplayOutput                      string
+	// Report is Markdown the done task's result goes on with (Task 20560).
+	Report string
 	// FeatureTitle names the features; empty leaves their default titles.
 	FeatureTitle string
 	// Output is a task's captured output; empty writes none.
@@ -216,6 +222,7 @@ var layoutSweepStrings = sweepStrings{
 	URL:              layoutURL, RepoPath: layoutRepoPath,
 	Device: layoutDevice, Virtual: layoutVirtual, Image: layoutImage, Email: layoutEmail, Secret: layoutSecret,
 	ResultMarker: layoutResultMarker, PromptMarker: layoutPromptMarker, ReplayOutput: layoutReplayOutput,
+	Report:    markdownReport,
 	TokenName: "ci_pipeline_for_" + layoutProject,
 	// Lint finds "fast", and "and alert" starting a second behaviour.
 	DraftTitle: "When_the_ingest_pipeline_backs_up_the_hub_shall_shed_load_fast_and_alert_the_on_call_rotation_of_" +
@@ -287,7 +294,7 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 			Description: layoutLong("Dispatch stalls when", s.Device, "stops answering. See", s.URL,
 				"and the worktree at", s.RepoPath),
 			Result: layoutLong("Committed a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0 to", s.RepoPath,
-				"— the regression test is", s.ResultMarker, "at", s.URL),
+				"— the regression test is", s.ResultMarker, "at", s.URL) + "\n\n" + s.Report,
 			Tags:      []string{s.Tag, "executor_registry"},
 			StartedAt: &started, CompletedAt: &done, EstimatedMinutes: 45, ActualMinutes: 60,
 			RiskScore: 8, ImpactScore: 9, Assignee: s.Email, ExternalURL: s.URL,
@@ -449,6 +456,7 @@ func seedSweepHub(t *testing.T, s sweepStrings) (*httptest.Server, *Server, layo
 	return ts, srv, layoutFixture{
 		Project: s.Project, HiddenProject: s.HiddenProject, Goal: goal, Instructions: instructions,
 		TaskID: 1, PendingTaskID: 2, TaskTitle: s.TaskTitle, ResultMarker: s.ResultMarker,
+		ResultShown:   html.UnescapeString(s.ResultMarker),
 		RiskTaskTitle: s.RiskTaskTitle, Model: "claude-opus-5-5", Secret: s.Secret, Email: s.Email,
 		DeviceName: s.Device, VirtualName: s.Virtual, Image: s.Image,
 		TokenName: s.TokenName, Token: "cloop_pat_" + strings.Repeat("a1b2c3d4", 8),

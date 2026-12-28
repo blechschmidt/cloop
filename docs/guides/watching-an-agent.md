@@ -34,7 +34,9 @@ a [feature](features.md) created while it is on starts with it on.
 | **The details of a running task** | That task's thinking, answers and tool calls alone, as they happen. |
 | **A terminal** | The same lines, from `cloop run` itself or from `cloop remote logs --follow` against a hub. |
 
-In a terminal it looks like this:
+The dashboard draws what an agent thinks and says as Markdown, as it does with [a
+task's output](../getting-started/web-ui.md#reading-what-an-agent-wrote). In a
+terminal it looks like this:
 
 ```text
   💭#12 The loader rejects unknown keys, so the struct needs the field.

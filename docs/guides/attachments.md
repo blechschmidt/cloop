@@ -129,7 +129,10 @@ they are uploaded as soon as the task is created. Adding files needs
 application/octet-stream`).
 
 - **Preview** shows a PNG, JPEG, GIF or WebP image, or a text file (plain text,
-  logs, Markdown, CSV, JSON, YAML, diffs), in the page.
+  logs, Markdown, CSV, JSON, YAML, diffs), in the page. A Markdown file is drawn
+  as Markdown, by the same rules as
+  [a task's output](../getting-started/web-ui.md#reading-what-an-agent-wrote);
+  **Plain text** at the top of the dialog shows its source.
 - **Download** saves the file under its own name.
 - **Delete** asks for confirmation, then removes the file and records who did it
   in the project's audit trail. It needs `task.mutate`. Listing, previewing and

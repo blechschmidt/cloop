@@ -56,6 +56,11 @@ type thinkingBrowserResults struct {
 		// one that is heard again when much has happened since.
 		Together []drawnBlock `json:"together"`
 		Later    []drawnBlock `json:"later"`
+		// Open is what is drawn of an answer that stops inside a mark, Closed
+		// once it has gone on, and Level that it begins beside its own mark.
+		Open   string `json:"open"`
+		Closed string `json:"closed"`
+		Level  bool   `json:"level"`
 	} `json:"live"`
 	Row struct {
 		Shown    bool   `json:"shown"`
@@ -63,6 +68,7 @@ type thinkingBrowserResults struct {
 		Other    bool   `json:"other"`
 		Waits    bool   `json:"waits"`
 		Sentence string `json:"sentence"`
+		Unmarked string `json:"unmarked"`
 	} `json:"row"`
 	Details struct {
 		Opened      bool         `json:"opened"`
@@ -211,6 +217,10 @@ func TestThinking_DashboardInBrowser(t *testing.T) {
 	if !slices.Equal(l.Later, []drawnBlock{{"think", "💭 #1 a", "", "Later."}}) {
 		t.Errorf("what an agent says after a while is drawn as %q, not at the end", l.Later)
 	}
+	const answer = "<p>The <strong>loader</strong> reads <code>config.go</code>:</p><ul><li>one <strong>thing"
+	if l.Open != answer+"</strong></li></ul>" || l.Closed != answer+" more</strong> and</li><li>another</li></ul>" || !l.Level {
+		t.Errorf("an answer in Markdown is drawn (beside its mark: %v) in the middle of a mark as\n%s\nand after it as\n%s", l.Level, l.Open, l.Closed)
+	}
 
 	r := got.Row
 	if !r.Shown || r.Text != "🔧 Bash go test ./pkg/config/ -run TestLoad" || r.Other {
@@ -221,6 +231,9 @@ func TestThinking_DashboardInBrowser(t *testing.T) {
 	}
 	if r.Sentence != "💭 Next is the sentence the thought has got to, which is the one to show." {
 		t.Errorf("a thought is shown as %q", r.Sentence)
+	}
+	if r.Unmarked != "💭 Now the loader in config.go is read again," {
+		t.Errorf("a thought in Markdown is shown as %q", r.Unmarked)
 	}
 
 	d := got.Details

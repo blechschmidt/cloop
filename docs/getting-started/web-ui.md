@@ -303,6 +303,33 @@ see them, with **Preview** for images and text, **Download** for any file, and
 **Delete**. An agent attaches a file by copying it into the outbox folder its
 prompt names. See [Task attachments](../guides/attachments.md).
 
+### Reading what an agent wrote
+
+Agents write Markdown, and the dashboard draws it as that, with headings, lists,
+tables, code and links. This applies to a task's description, its summary, the
+AI's failure diagnosis, the notes and the output log in its details, to a step
+you open in the Event History, to Live Output when the project
+[shows what its agent thinks](../guides/watching-an-agent.md), and to a Markdown
+file you preview.
+
+**Plain text**, at the top of a task's details and of the Event History, shows
+every text as the agent wrote it. Use it to copy the Markdown, or to read output
+that isn't Markdown. Your browser remembers the choice.
+
+Some things differ from Markdown elsewhere, because this is a run's output:
+
+- Line breaks and indentation are kept, so a stack trace or a list of `key:
+  value` lines stays readable outside a code block.
+- Images aren't loaded. `![chart](https://…)` is drawn as a link to the picture,
+  so opening a task tells nobody that you did. Attach a picture to the task to
+  see it here.
+- HTML is shown as text.
+- A link opens only a web or mail address, in a new browser tab. Any other
+  target, such as a file in the repository, is shown beside the link's text. If
+  the text names one site and the link goes to another, the other site is shown
+  too.
+- An output log longer than 256 KB is cut at the front and shown as plain text.
+
 Other tabs show the same plan differently: **Kanban** as four columns (Pending,
 In Progress, Done, Failed/Skipped) of draggable cards, **Timeline** as a Gantt
 chart, **Dependencies** as a graph, and **Activity** as a per-task log of every
@@ -383,7 +410,9 @@ however the browser handles focus. Nothing scrolls sideways: the layout is one
 column, so a sideways swipe always moves the selection. About once a
 minute the page fetches fresh data from the hub and updates only what changed,
 so a refresh doesn't move your selection or lose your place in a long task
-result.
+result. A task's description and result are [drawn as
+Markdown](#reading-what-an-agent-wrote) here too, with links as plain text,
+since nothing on the glasses can follow one.
 
 ### Adding a task from the glasses
 

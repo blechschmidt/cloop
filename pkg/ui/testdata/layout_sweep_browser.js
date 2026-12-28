@@ -261,6 +261,9 @@ const textOf = sel => `((document.querySelector(${q(sel)}) || {}).innerText || '
 const hasText = (sel, s) => `${textOf(sel)}.includes(${q(s)})`;
 // hasContent reads textContent, which an SVG's text has and innerText may not.
 const hasContent = (sel, s) => `((document.querySelector(${q(sel)}) || {}).textContent || '').includes(${q(s)})`;
+// taskDrawn: the open task's result is on screen, and as the Markdown it is
+// (Task 20560) rather than as the text it is until the script for that is here.
+const taskDrawn = () => `[...document.querySelectorAll('#td-body .md')].some(e => e.textContent.includes(${q(F.resultShown)}))`;
 
 let cdp;
 let inflight = new Map();   // requestId -> url, for the requests the page is waiting on
@@ -770,14 +773,14 @@ const OPENERS = {
     },
     // The knowledge its run cited (Task 20473) is drawn by a script of its
     // own, after the rest.
-    ready: `${hasText('#td-body', F.resultMarker)} && ${hasContent('#td-cite', F.source)}`,
+    ready: `${taskDrawn()} && ${hasContent('#td-cite', F.source)}`,
   },
   'at-overlay': {
     // Over the task details it is opened from, as the page does.
     open: async () => {
       await openTab('tasks');
       await cdp.eval(`window.openTaskDetails(${F.taskID})`);
-      await waitFor(hasText('#td-body', F.resultMarker), 'the task details');
+      await waitFor(taskDrawn(), 'the task details');
       await cdp.eval(`window.taskDetailsAttach()`);
     },
     ready: visible('#at-screen'),
